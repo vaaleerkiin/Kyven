@@ -360,6 +360,16 @@ TCP 127.0.0.1:8766 0.0.0.0:0 ESTABLISHED 13"""
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual(client.job.call_count, 3)
 
+    def test_nuke_client_wait_can_defer_to_worker_timeout(self) -> None:
+        client = NukeKyvenClient("http://127.0.0.1:1", "token")
+        client.job = mock.Mock(side_effect=[
+            {"status": "queued"}, {"status": "running"}, {"status": "succeeded"},
+        ])
+        with mock.patch("kyven_nuke.client.time.monotonic", side_effect=[0, 1, 1900, 3700]):
+            result = client.wait("job", poll_seconds=0, timeout_seconds=None)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(client.job.call_count, 3)
+
     def test_nuke_client_wait_sends_cancellation_once(self) -> None:
         client = NukeKyvenClient("http://127.0.0.1:1", "token")
         client.cancel = mock.Mock()

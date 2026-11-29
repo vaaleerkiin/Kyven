@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from kyven.errors import ErrorCode, KyvenError
+from kyven.hashing import cached_file_sha256
 from kyven.segment.providers.registry import ProviderRegistry
 
 
@@ -58,7 +59,8 @@ class ModelSpec:
         installed = (
             (path / "model_index.json").is_file()
             if self.download_type == "huggingface_snapshot"
-            else path.is_file()
+            else path.is_file() and path.stat().st_size == self.size_bytes
+            and cached_file_sha256(path) == self.sha256
         )
         if self.download_type == "verified_bundle":
             from kyven.generative_fill.assets import bundle_ready

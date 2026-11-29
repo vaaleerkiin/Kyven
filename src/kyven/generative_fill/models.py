@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 from kyven.errors import ErrorCode, KyvenError
 from kyven.inpaint.models import InpaintRequest
+from kyven.media import validate_output_paths
 
 PROVIDER_ID = "flux2-klein-4b-q4-lanpaint"
 MOSS_PROVIDER_ID = "moss-sft-int8-edit-lanpaint"
@@ -118,6 +120,17 @@ class GenerativeFillRequest(InpaintRequest):
         if self.fill.native_postprocess and (
                 self.provider_id != MAGE_PROVIDER_ID or self.patch_output is None):
             _invalid("Native postprocessing requires Mage and a patch output path.")
+        if self.lab_output is not None:
+            validate_output_paths(
+                (self.source, self.mask, self.model_mask, self.output, self.mask_output, self.patch_output),
+                (self.lab_output,),
+            )
+
+    @property
+    def lab_output(self) -> Path | None:
+        if self.fill.native_postprocess and self.patch_output is not None:
+            return self.patch_output.with_name(self.patch_output.stem + ".lab.png")
+        return None
 
     def canonical(self) -> dict[str, Any]:
         settings = asdict(self.fill)

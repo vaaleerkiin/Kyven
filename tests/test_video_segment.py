@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +25,41 @@ from kyven.segment.video import (
 
 
 class VideoSegmentRequestTests(unittest.TestCase):
+    def test_directional_cache_returns_only_produced_frames(self) -> None:
+        class DirectionalProvider:
+            capabilities = ProviderCapabilities(
+                "test", "Test", "1", "test", "test", "test", "CC0", "", True, True, True, 0, (),
+            )
+
+            def propagate_video(self, request, token):
+                first = request.key_frame if request.direction is VideoDirection.FORWARD else request.first_frame
+                last = request.key_frame if request.direction is VideoDirection.BACKWARD else request.last_frame
+                outputs = tuple(request.output_for_index(frame - request.first_frame)
+                                for frame in range(first, last + 1))
+                for output in outputs:
+                    write_mask_png_atomic(output, np.full((2, 2), 127, dtype=np.uint8))
+                return VideoSegmentResult(outputs, first, last, request.key_frame, request.direction, {})
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for frame in range(1, 4):
+                Image.new("RGB", (2, 2)).save(root / f"{frame:05d}.jpg")
+            registry = ProviderRegistry()
+            registry.register("test", DirectionalProvider)
+            service = VideoSegmentService(registry)
+            full = VideoSegmentRequest(
+                root, root / "matte.%04d.png", 1, 3, 2, VideoDirection.BOTH,
+                points=(PointPrompt(1, 1),), provider_id="test",
+            )
+            for direction, bounds in ((VideoDirection.FORWARD, (2, 3)), (VideoDirection.BACKWARD, (1, 2))):
+                service.run(full)
+                request = replace(full, direction=direction)
+                fresh = service.run(request)
+                cached = service.run(request)
+                self.assertEqual((cached.first_frame, cached.last_frame), bounds)
+                self.assertEqual(cached.outputs, fresh.outputs)
+                self.assertTrue(cached.metadata["cache_hit"])
+
     def test_key_frame_polish_prefers_forward_then_falls_back_backward(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

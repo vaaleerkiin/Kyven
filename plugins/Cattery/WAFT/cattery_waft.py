@@ -1,5 +1,6 @@
 """Cattery callbacks. No external Python packages are needed in Nuke."""
 from pathlib import Path
+
 import nuke
 
 _updating = False

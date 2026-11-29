@@ -34,6 +34,7 @@ from kyven_nuke.node import (
     _inside,
     _job_error_text,
     _job_timing_text,
+    _knob_value_at,
     _missing_sequence_frames,
     _nuke,
     _nuke_file_path,
@@ -258,12 +259,13 @@ def _apply_inpaint_cache_fields(node_name: str) -> None:
     _load_inpaint_cache(node)
 
 
-def _payload(node: Any, source: Any, source_path: Path, mask_path: Path, model_mask_path: Path, output_path: Path, processed_mask_path: Path, patch_path: Path, mask_channel: str, *, model_id: str | None = None) -> dict[str, Any]:
+def _payload(node: Any, source: Any, source_path: Path, mask_path: Path, model_mask_path: Path, output_path: Path, processed_mask_path: Path, patch_path: Path, mask_channel: str, *, model_id: str | None = None, frame: int | None = None) -> dict[str, Any]:
+    frame = int(_nuke().frame()) if frame is None else frame
     return inpaint_payload(
         source=str(source_path.resolve()), mask=str(mask_path.resolve()), model_mask=str(model_mask_path.resolve()), output=str(output_path.resolve()), mask_output=str(processed_mask_path.resolve()), patch_output=str(patch_path.resolve()),
         model_index=int(node["model"].getValue()), model_id=model_id, profile=str(node["profile"].value()),
         image_width=int(source.width()), image_height=int(source.height()),
-        crop_mode=str(node["crop_mode"].value()), roi=tuple(node["processing_roi"].value()),
+        crop_mode=str(node["crop_mode"].value()), roi=tuple(_knob_value_at(node["processing_roi"], frame, dimensions=4)),
         context_padding=int(node["context_padding"].value()), mask_grow=int(node["mask_grow"].value()),
         edge_color_match=(
             float(node["edge_color_match"].value())
@@ -706,7 +708,7 @@ def process_current_frame_for_node(
                     time.sleep(0.5)
                     continue
                 if job["status"] in ("succeeded", "failed", "cancelled"): break
-                if time.monotonic() - started > 1800.0:
+                if submit_method != "submit_generative_fill" and time.monotonic() - started > 1800.0:
                     raise RuntimeError(f"Timed out waiting for {display_name.lower()}.")
                 progress = float(job.get("progress") or 0.0)
                 message = str(job.get("progress_message") or "Inpainting")
@@ -808,7 +810,7 @@ def process_frame_range_for_node(
             _finish_progress(node_name); _set_busy(node_name, False); _set_status(node_name, f"Missing exported inpaint {kind} at frame {missing[0]}."); return
 
     payloads = [
-        payload_builder(node, source, Path(str(source_pattern) % frame), Path(str(mask_pattern) % frame), Path(str(model_mask_pattern) % frame), Path(str(output_pattern) % frame), Path(str(processed_mask_pattern) % frame), Path(str(patch_pattern) % frame), "alpha" if combined else "luminance")
+        payload_builder(node, source, Path(str(source_pattern) % frame), Path(str(mask_pattern) % frame), Path(str(model_mask_pattern) % frame), Path(str(output_pattern) % frame), Path(str(processed_mask_pattern) % frame), Path(str(patch_pattern) % frame), "alpha" if combined else "luminance", frame=frame)
         for frame in range(first, last + 1)
     ]
     def work() -> None:
@@ -825,6 +827,7 @@ def process_frame_range_for_node(
                 _nuke().executeInMainThread(_set_node_job_id, args=(node_name, job_id))
                 job = client.wait(
                     job_id,
+                    timeout_seconds=None if submit_method == "submit_generative_fill" else 600.0,
                     cancel_requested=lambda: _nuke().executeInMainThreadWithResult(
                         _progress_cancelled,
                         args=(node_name,),

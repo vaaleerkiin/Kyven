@@ -143,18 +143,24 @@ class NukeKyvenClient:
         timeout_seconds=600.0,
         cancel_requested=None,
     ):
-        deadline = time.monotonic() + timeout_seconds
+        # When the backend owns the execution timeout, waiting in its queue
+        # must not consume that budget. Still bound a continuous loss of contact.
+        deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+        last_contact = time.monotonic()
         last_error = None
         cancellation_sent = False
-        while time.monotonic() < deadline:
+        while deadline is None or time.monotonic() < deadline:
             if cancel_requested is not None and cancel_requested() and not cancellation_sent:
                 self.cancel(job_id)
                 cancellation_sent = True
             try:
                 job = self.job(job_id)
+                last_contact = time.monotonic()
                 last_error = None
             except NukeKyvenClientError as exc:
                 last_error = exc
+                if deadline is None and time.monotonic() - last_contact > 120.0:
+                    break
                 time.sleep(poll_seconds)
                 continue
             if job["status"] in ("succeeded", "failed", "cancelled"):

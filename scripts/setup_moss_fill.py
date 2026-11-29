@@ -40,7 +40,8 @@ def main() -> None:
     if Path(sys.prefix).resolve() != (root / ".venv").resolve():
         subprocess.run([str(core_python), "-I", str(Path(__file__).resolve()), *sys.argv[1:]], check=True)
         return
-    environment = root / ".runtime/moss-fill/venv"
+    runtime_root = Path(os.environ.get("KYVEN_RUNTIME_DIR", root / ".runtime")).resolve()
+    environment = runtime_root / "moss-fill/venv"
     venv.EnvBuilder(with_pip=True).create(environment)
     executable = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     # Reuse the already installed, pinned core Torch wheel. The private site's
@@ -71,7 +72,7 @@ def main() -> None:
     if args.download_models:
         sys.path.insert(0, str(root / "src"))
         from kyven.models.catalog import ModelCatalog
-        ModelCatalog.builtin().download("moss-sft-int8-edit-lanpaint", root / "models",
+        ModelCatalog.builtin().download("moss-sft-int8-edit-lanpaint", Path(os.environ.get("KYVEN_MODELS_DIR", root / "models")).resolve(),
                                        progress=lambda n, total: print(f"{n}/{total}", flush=True))
     print("MOSS Fill runtime is ready.")
 

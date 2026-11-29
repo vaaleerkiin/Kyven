@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256 as file_sha256
-from kyven.media import validate_image_file
+from kyven.media import validate_image_file, validate_output_paths
 from kyven.segment.models import BoxPrompt, ExecutionProfile
 
 
@@ -44,6 +44,10 @@ class InpaintRequest:
     refinement_scales: int = 3
 
     def validate(self) -> None:
+        validate_output_paths(
+            (self.source, self.mask, self.model_mask),
+            (self.output, self.mask_output, self.patch_output),
+        )
         for label, path in (("Source", self.source), ("Mask", self.mask)):
             validate_image_file(path, label)
         if self.model_mask is not None:

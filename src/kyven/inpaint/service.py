@@ -41,6 +41,28 @@ def _write_rgb_atomic(path: Path, pixels: np.ndarray) -> None:
         raise KyvenError(ErrorCode.OUTPUT_FAILED, f"Could not write inpaint output: {path}", technical_detail=str(exc)) from exc
 
 
+def _write_empty_result(
+    request: InpaintRequest,
+    source: np.ndarray,
+    mask: np.ndarray,
+    lab_output: Path | None,
+    cache_key: str,
+) -> InpaintResult:
+    if request.patch_output is not None:
+        patch = source
+        if lab_output is not None:
+            # With no generated pixels, the native compositor must see zero coverage.
+            patch = np.concatenate((source, np.zeros_like(mask)[..., None]), axis=-1)
+            _write_rgb_atomic(lab_output, patch)
+        _write_rgb_atomic(request.patch_output, patch)
+    if request.mask_output is not None:
+        write_mask_png_atomic(request.mask_output, np.zeros_like(mask))
+    _write_rgb_atomic(request.output, source)
+    return InpaintResult(
+        request.output, request.mask_output, request.patch_output, cache_key, {"empty_mask": True},
+    )
+
+
 def _auto_region(mask: np.ndarray, padding: int) -> ResolvedRegion | None:
     ys, xs = np.nonzero(mask >= 128)
     if not len(xs):
@@ -149,6 +171,7 @@ class InpaintService:
         mask_pixels = np.asarray(mask, dtype=np.uint8)
         strict_mask = bool(getattr(request, "preserve_input_mask", False))
         native_post = strict_mask and request.fill.native_postprocess
+        lab_output = request.lab_output if native_post else None
         if request.model_mask is not None:
             with Image.open(request.model_mask) as model_mask_file:
                 model_mask = model_mask_file.convert("L")
@@ -195,13 +218,10 @@ class InpaintService:
                 # and VAE fringe do not land on the final compositing boundary.
                 inference_full = expand_binary_mask(inference_full, request.fill.mask_overlap)
         if not np.any(inference_full):
-            _write_rgb_atomic(request.output, source_pixels)
-            if request.patch_output is not None:
-                _write_rgb_atomic(request.patch_output, source_pixels)
-            if request.mask_output is not None:
-                write_mask_png_atomic(request.mask_output, np.zeros_like(mask_pixels))
+            token.raise_if_cancelled()
+            result = _write_empty_result(request, source_pixels, mask_pixels, lab_output, "empty-mask")
             token.report_progress(1.0, "Mask is empty; Source copied unchanged")
-            return InpaintResult(request.output, request.mask_output, request.patch_output, "empty-mask", {"empty_mask": True})
+            return result
 
         if request.crop_mode == "manual":
             region = resolve_region(request.roi, source.width, source.height)  # type: ignore[arg-type]
@@ -234,17 +254,13 @@ class InpaintService:
             if request.preprocess_mask:
                 merge_crop_pixels = inference_mask.copy()
         if not np.any(inference_mask):
-            _write_rgb_atomic(request.output, source_pixels)
-            if request.patch_output is not None:
-                _write_rgb_atomic(request.patch_output, source_pixels)
-            if request.mask_output is not None:
-                write_mask_png_atomic(request.mask_output, np.zeros_like(mask_pixels))
-            return InpaintResult(request.output, request.mask_output, request.patch_output, "empty-roi-mask", {"empty_mask": True})
+            token.raise_if_cancelled()
+            result = _write_empty_result(request, source_pixels, mask_pixels, lab_output, "empty-roi-mask")
+            token.report_progress(1.0, "Mask is empty inside the ROI; Source copied unchanged")
+            return result
 
         provider = self._registry.activate(request.provider_id)
         capabilities = provider.capabilities
-        lab_output = (request.patch_output.with_name(request.patch_output.stem + ".lab.png")
-                      if native_post else None)
         required_outputs = (request.output, request.mask_output, request.patch_output, lab_output)
         cache_key = request.cache_key(capabilities.provider_version, capabilities.model_checksum)
         cached = read_valid_manifest(

@@ -176,7 +176,9 @@ Segment, Refine, Inpaint and DLSS share cache manifests and a content-addressed 
 `_kyven_work/manifests` holds current result manifests, `manifests/revisions` retains request-key
 revisions, and `artifacts` stores verified result bytes. Identical bytes within a work root share
 an artifact. Existing sidecars remain readable. Publication uses temporary files and replacement;
-artifacts and revision manifests are written before the current manifest.
+artifacts and revision manifests are written before the current manifest. If a Nuke Read or
+another process keeps the destination locked, Kyven retries briefly and then reports a write
+error while preserving the previous file. Release the Read or choose a new cache version to retry.
 
 Cache hits check request identity and SHA-256 of recorded required outputs. Missing, corrupt or
 replaced output files are restored individually from verified artifacts without rewriting intact
@@ -196,7 +198,8 @@ bytes, preserves private results, and remaps the public manifest. Repeating the 
 frame with identical inputs and an unchanged worker preserves history without another prediction.
 Replaying an earlier temporal chain still runs inference to reconstruct private GPU state, but
 verified cached outputs are not rewritten. SAM video similarly depends on the complete tracking
-request; changing its range does not reuse a serialized tracker.
+request; changing its range does not reuse a serialized tracker. A directional cache hit
+returns the same frame interval as the original pass, including the key frame.
 
 Cache hits avoid model prediction, but input validation still does I/O. Nuke graph exports are
 shared Cache Frames / Refresh Frames actions. Current Frame and range processing invoke

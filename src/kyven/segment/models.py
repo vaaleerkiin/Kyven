@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
-from kyven.media import validate_image_file
+from kyven.media import validate_image_file, validate_output_paths
 
 
 class PointLabel(str, Enum):
@@ -85,6 +85,10 @@ class SegmentRequest:
     confidence_width: float = 1.0
 
     def validate(self) -> None:
+        validate_output_paths(
+            (self.source,),
+            (self.output, self.raw_output, self.logits_output, self.trimap_output),
+        )
         validate_image_file(self.source, "Source")
         if not self.points and self.box is None:
             raise KyvenError(

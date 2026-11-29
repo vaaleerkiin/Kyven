@@ -233,3 +233,36 @@ def test_mage_runtime_bootstraps_lightweight_base_instead_of_sam(monkeypatch, tm
     assert probes == ["base", "mage-fill"]
     command = runtime._runtime_install_command("base", runtime.config.python_executable())
     assert command[-4:] == ["-Model", "none", "-RuntimeProfile", "base"]
+
+
+def test_onnx_first_setup_selects_lightweight_base(monkeypatch):
+    calls = []
+    monkeypatch.setattr(manager, "_nuke", FakeNuke)
+    monkeypatch.setattr(manager, "threading", SimpleNamespace(Thread=ImmediateThread))
+    monkeypatch.setattr(manager, "ensure_model_runtime", lambda name, **kwargs: calls.append(name))
+    monkeypatch.setattr(manager, "_finish_runtime", lambda *args: None)
+    manager._start_operation("runtime", {"model_id": "lama-2025jan-onnx",
+        "display_name": "LaMa", "needs_core": True})
+    assert calls == ["base", ""]
+
+
+def test_corrupt_onnx_is_available_for_repair(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from kyven.models.catalog import ModelCatalog
+
+    spec = ModelCatalog.builtin().get("lama-2025jan-onnx")
+    spec.path(tmp_path).write_bytes(b"partial download")
+    snapshot = spec.snapshot(tmp_path)
+    assert not snapshot["installed"]
+    panel = Mock()
+    panel.show.return_value = True
+    panel.value.side_effect = lambda key: "Install Selected" if key == "Action" else manager._choice_label(snapshot)
+    nuke = Mock()
+    nuke.Panel.return_value = panel
+    monkeypatch.setattr(manager, "_nuke", lambda: nuke)
+    monkeypatch.setattr(manager, "_manager_models", lambda: ([snapshot], True))
+    operation = Mock()
+    monkeypatch.setattr(manager, "_start_operation", operation)
+    manager.show_model_manager()
+    operation.assert_called_once_with("download", snapshot)

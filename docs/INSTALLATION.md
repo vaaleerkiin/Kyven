@@ -202,3 +202,7 @@ For optional RTX reconstruction, install **Kyven DLSS Runtime** from Model Manag
 
 See [Model selection](MODELS.md) for VRAM guidance and [Troubleshooting](TROUBLESHOOTING.md) if the
 server or CUDA runtime does not start.
+
+LaMa ONNX first-use setup installs the lightweight base runtime. Model Manager verifies
+single-file model size and checksum before showing it as installed. Install Selected
+can verify and repair an existing model download.

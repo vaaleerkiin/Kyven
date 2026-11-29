@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -140,6 +141,23 @@ class SegmentServiceTests(unittest.TestCase):
             np.testing.assert_allclose(read_logits_npz(logits_output), [[-2, -0.25, 0.25, 2]])
             with Image.open(trimap_output) as trimap:
                 self.assertEqual(np.asarray(trimap).tolist(), [[0, 128, 128, 255]])
+
+    def test_confidence_width_recomputes_trimap_without_saved_logits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.png"
+            Image.new("RGB", (4, 1)).save(source)
+            registry = ProviderRegistry()
+            registry.register("logits", LogitProvider)
+            request = SegmentRequest(
+                source, root / "mask.png", points=(PointPrompt(1, 0),),
+                provider_id="logits", trimap_output=root / "trimap.png",
+            )
+            service = SegmentService(registry)
+            service.run(request)
+            self.assertFalse(service.run(replace(request, confidence_width=0.1)).metadata["cache_hit"])
+            with Image.open(request.trimap_output) as trimap:
+                self.assertEqual(np.asarray(trimap).tolist(), [[0, 0, 255, 255]])
 
     def test_service_fills_enclosed_holes_and_reports_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

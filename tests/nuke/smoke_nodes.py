@@ -4,6 +4,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'hosts/nuke'), str(ROOT/'src')]
@@ -215,6 +216,57 @@ def run():
     segment['output_mode'].setValue('Trimap')
     node._ensure_output_controls(segment)
     check('legacy segment output retains selection', segment['output_mode'].value() == 'Edge Guide')
+
+    segment.setInput(0, source)
+    callback = segment["knobChanged"].value()
+    segment["knobChanged"].setValue("")
+    segment["live_mode"].setValue(False)
+    segment["cache_root"].setValue(str(Path(os.environ["KYVEN_NUKE_SMOKE_REPORT"]).parent))
+    segment["roto_name"].setValue("range_animation")
+    segment["range_first"].setValue(1)
+    segment["range_last"].setValue(2)
+    segment["positive_enabled"].setValue(True)
+    segment["positive_point_count"].setValue(1)
+    segment["box_enabled"].setValue(True)
+    segment["prompt_box"].setValue([0, 0, 12, 10])
+    for name, first_value, last_value in (("positive_point", 4, 8), ("prompt_box", 1, 3)):
+        knob = segment[name]
+        knob.setAnimated(0)
+        knob.setValueAt(first_value, 1, 0)
+        knob.setValueAt(last_value, 2, 0)
+    nuke.frame(1)
+    with patch.object(nuke, "thisNode", return_value=segment), patch.object(node.threading, "Thread") as start:
+        node.process_frame_range()
+    payloads = start.call_args.kwargs["args"][1]
+    check("Segment sends animated points per frame",
+          [(frame, data["points"][0]["x"]) for frame, data in payloads] == [(1, 4), (2, 8)])
+    check("Segment sends animated processing ROI per frame",
+          [(frame, data["roi"]["x0"]) for frame, data in payloads] == [(1, 1), (2, 3)])
+    node._finish_progress(segment.fullName())
+    node._set_busy(segment.fullName(), False)
+    segment["knobChanged"].setValue(callback)
+
+    refine["knobChanged"].setValue("")
+    refine["foreground_radius"].setAnimated()
+    refine["foreground_radius"].setValueAt(2, 1)
+    refine["foreground_radius"].setValueAt(6, 2)
+    test_path = Path(os.environ["KYVEN_NUKE_SMOKE_REPORT"]).with_suffix(".png")
+    payloads = [refine_node._payload(refine, source, test_path, test_path,
+                                   test_path, test_path, frame) for frame in (1, 2)]
+    check("Refine animated erosion reaches each frame",
+          [payload["foreground_radius"] for payload in payloads] == [2, 6])
+    from kyven_nuke import generative_fill_node as fill_adapter
+    fill = fill_adapter.create_generative_fill_node()
+    fill["knobChanged"].setValue("")
+    fill["crop_mode"].setValue("manual")
+    fill["processing_roi"].setValue([0, 0, 12, 10])
+    fill["processing_roi"].setAnimated(0)
+    fill["processing_roi"].setValueAt(1, 1, 0)
+    fill["processing_roi"].setValueAt(3, 2, 0)
+    payloads = [fill_adapter._payload(fill, source, test_path, test_path, test_path,
+                test_path, test_path, test_path, "alpha", frame=frame) for frame in (1, 2)]
+    check("Fill animated ROI reaches each frame",
+          [payload["roi"]["x0"] for payload in payloads] == [1, 3])
 
     dlss = dlss_node.create_dlss_node()
     dlss['live_mode'].setValue(False)

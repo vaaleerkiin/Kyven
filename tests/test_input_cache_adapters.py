@@ -92,7 +92,7 @@ def adapter_context(request, tmp_path, monkeypatch):
                             tuple(Path(str(p) % frame) for p in patterns()[:3]))
         monkeypatch.setattr(segment, "_video_cache_paths", lambda node, first, last:
                             (tmp_path / "video", tmp_path / "video/%05d.jpg", *patterns()[1:3]))
-        monkeypatch.setattr(segment, "_payload_for_paths", lambda *args: {})
+        monkeypatch.setattr(segment, "_payload_for_paths", lambda *args: {"points": [{"x": 1, "y": 1}]})
     elif kind == "refine":
         monkeypatch.setattr(refine, "_cache_patterns", lambda node: patterns())
         monkeypatch.setattr(refine, "_cache_paths", lambda node, frame:
@@ -130,7 +130,7 @@ def adapter_context(request, tmp_path, monkeypatch):
         if kind == "inpaint":
             function = (inpaint.process_current_frame_for_node if current
                         else inpaint.process_frame_range_for_node)
-            function(node, payload_builder=lambda *args: {})
+            function(node, payload_builder=lambda *args, **kwargs: {})
         elif current:
             module.process_current_frame(node)
         else:

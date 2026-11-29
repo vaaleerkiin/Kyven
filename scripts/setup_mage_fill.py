@@ -23,7 +23,8 @@ def main():
     if os.name != "nt":
         raise SystemExit("The pinned Mage runtime currently supports Windows x64.")
     root = Path(__file__).resolve().parents[1]
-    environment = root / ".runtime/mage-fill/venv"
+    runtime_root = Path(os.environ.get("KYVEN_RUNTIME_DIR", root / ".runtime")).resolve()
+    environment = runtime_root / "mage-fill/venv"
     venv.EnvBuilder(with_pip=True).create(environment)
     python = environment / "Scripts/python.exe"
     site = environment / "Lib/site-packages"
@@ -51,7 +52,7 @@ def main():
 
         ModelCatalog.builtin().download(
             "mage-flow-edit-turbo-q6",
-            root / "models",
+            Path(os.environ.get("KYVEN_MODELS_DIR", root / "models")).resolve(),
             progress=lambda n, total: print(f"{n}/{total}", flush=True),
         )
 

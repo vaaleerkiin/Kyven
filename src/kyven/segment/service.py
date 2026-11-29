@@ -48,6 +48,9 @@ class SegmentService:
             request.trimap_output,
         )
         cached = read_valid_manifest(request.output, cache_key, required)
+        if (cached is not None and request.trimap_output is not None and request.logits_output is None
+                and cached.get("confidence_width") != request.confidence_width):
+            cached = None
         if cached is not None:
             if (request.trimap_output is not None and request.logits_output is not None
                     and cached.get("confidence_width") != request.confidence_width):

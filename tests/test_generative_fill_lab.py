@@ -117,3 +117,23 @@ def test_native_contract_survives_job_payload_parsing(tmp_path):
         "output": str(tmp_path / "out.png"), "patch_output": str(tmp_path / "patch.png"),
         "model_id": MAGE_PROVIDER_ID, "fill": {"prompt": "Remove", "native_postprocess": True}})
     assert request.fill.native_postprocess and request.provider_id == MAGE_PROVIDER_ID
+
+
+def test_empty_mage_mask_replaces_old_native_patches_with_zero_coverage(tmp_path):
+    source, mask, output, patch = (tmp_path / name for name in ("source.png", "mask.png", "out.png", "patch.png"))
+    Image.new("RGB", (3, 2), "white").save(source)
+    Image.new("L", (3, 2), 0).save(mask)
+    request = GenerativeFillRequest(
+        source, mask, output, patch_output=patch, provider_id=MAGE_PROVIDER_ID,
+        fill=FillSettings(prompt="Remove", native_postprocess=True),
+    )
+    for path in (patch, request.lab_output):
+        Image.new("RGBA", (3, 2), (255, 0, 0, 255)).save(path)
+    result = InpaintService(ProviderRegistry()).run(request)
+    assert result.metadata["empty_mask"]
+    with Image.open(output) as image:
+        assert np.all(np.asarray(image) == 255)
+    for path in (patch, request.lab_output):
+        with Image.open(path) as image:
+            assert image.mode == "RGBA"
+            assert not np.any(np.asarray(image)[..., 3])

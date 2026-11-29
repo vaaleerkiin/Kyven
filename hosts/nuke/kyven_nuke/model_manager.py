@@ -177,9 +177,6 @@ def show_model_manager(model_id=None):
         )
         return
     if action == "Install Selected":
-        if model.get("installed") and not model.get("runtime"):
-            nuke.message(f"{model['display_name']} is already installed.")
-            return
         if model.get("local_runtime") and model.get("license_acceptance_required"):
             if not nuke.ask(
                 "Install the DLSS NVIDIA component from the pinned community release?\n\n"
@@ -242,7 +239,7 @@ def _start_operation(action, model, source=None):
             runtime_changed = False
             if action in {"download", "runtime"}:
                 if model.get("needs_core"):
-                    ensure_model_runtime("base" if model.get("runtime") == "mage-fill" else "core", progress_callback=lambda message:
+                    ensure_model_runtime("base" if model.get("runtime") in {None, "", "mage-fill"} else "core", progress_callback=lambda message:
                         nuke.executeInMainThread(_update_task, args=(key, 2, message)),
                         cancel_requested=lambda: nuke.executeInMainThreadWithResult(_task_cancelled, args=(key,)))
                 runtime_changed = ensure_model_runtime(

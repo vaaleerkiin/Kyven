@@ -208,8 +208,8 @@ def _ensure_model_control(node: Any) -> None:
             callback.setValue(script)
 
 
-def _payload(node: Any, *args: Any) -> dict[str, Any]:
-    payload = inpaint_node._payload(node, *args, model_id=_model_id(node))
+def _payload(node: Any, *args: Any, frame: int | None = None) -> dict[str, Any]:
+    payload = inpaint_node._payload(node, *args, model_id=_model_id(node), frame=frame)
     payload["model_id"] = _model_id(node)
     payload["processing_size"] = 0
     payload["quality_mode"] = "standard"

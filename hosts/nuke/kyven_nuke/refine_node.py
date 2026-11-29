@@ -313,8 +313,8 @@ def _payload(
             else 128
         ),
         generate_trimap=bool(node["generate_trimap"].value()),
-        foreground_radius=int(node["foreground_radius"].value()),
-        background_radius=int(node["background_radius"].value()),
+        foreground_radius=int(_knob_value_at(node["foreground_radius"], frame)),
+        background_radius=int(_knob_value_at(node["background_radius"], frame)),
         tile_size=_tile_size(node, frame),
         tile_overlap=int(_knob_value_at(node["tile_overlap"], frame)),
         skip_known_tiles=(bool(node["skip_known_tiles"].value())
@@ -471,8 +471,8 @@ def _start_trimap_preview(node_name: str, revision: int) -> None:
         "mask": str(mask_path.resolve()),
         "output": str(output_path.resolve()),
         "generate_trimap": bool(node["generate_trimap"].value()),
-        "foreground_radius": int(node["foreground_radius"].value()),
-        "background_radius": int(node["background_radius"].value()),
+        "foreground_radius": int(_knob_value_at(node["foreground_radius"], frame)),
+        "background_radius": int(_knob_value_at(node["background_radius"], frame)),
         "roi": (
             roi_box(
                 tuple(node["processing_roi"].value()),

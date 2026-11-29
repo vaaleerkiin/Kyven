@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -19,6 +20,7 @@ from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256 as file_sha256
+from kyven.media import validate_output_paths
 from kyven.segment.models import BoxPrompt, ExecutionProfile, PointPrompt
 from kyven.segment.output import (
     confidence_trimap,
@@ -223,14 +225,21 @@ class VideoSegmentRequest:
             "provider_version": provider_version,
             "model_checksum": model_checksum,
         }
+        if len(self.output_frames()) != self.last_frame - self.first_frame + 1:
+            # Older directional manifests may include stale files from unrelated passes.
+            payload["output_range_version"] = 1
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
+    def output_frames(self) -> range:
+        first = self.key_frame if self.direction is VideoDirection.FORWARD else self.first_frame
+        last = self.key_frame if self.direction is VideoDirection.BACKWARD else self.last_frame
+        return range(first, last + 1)
+
     def required_outputs(self) -> tuple[Path, ...]:
         paths: list[Path] = []
-        for index in range(self.last_frame - self.first_frame + 1):
-            frame = self.frame_number(index)
-            paths.append(self.output_for_index(index))
+        for frame in self.output_frames():
+            paths.append(self.output_for_index(frame - self.first_frame))
             for optional in (
                 self.raw_output_for_frame(frame),
                 self.logits_output_for_frame(frame),
@@ -263,16 +272,28 @@ class VideoSegmentService:
         request.validate()
         token = cancellation or CancellationToken()
         token.raise_if_cancelled()
+        frames = request.input_frames()
+        if len(frames) != request.last_frame - request.first_frame + 1:
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "Tracking frame count does not match the range.")
+        output_frames = request.output_frames()
+        expected = tuple(request.output_for_index(frame - request.first_frame)
+                         for frame in output_frames)
+        required = request.required_outputs()
+        validate_output_paths(frames, required)
         provider = self._registry.activate(request.provider_id)
         capabilities = provider.capabilities
         cache_key = request.cache_key(
             capabilities.provider_version,
             capabilities.model_checksum,
         )
-        first_output = request.output_for_index(0)
-        cached = read_valid_manifest(first_output, cache_key, request.required_outputs())
+        first_output = expected[0]
+        cached = read_valid_manifest(first_output, cache_key, required)
+        trimap_only = request.trimap_output_pattern is not None and request.logits_output_pattern is None
+        if cached is not None and trimap_only and cached.get("confidence_width") != request.confidence_width:
+            cached = None
         if cached is not None:
-            for frame in range(request.first_frame, request.last_frame + 1):
+            for frame in output_frames:
+                token.raise_if_cancelled()
                 logits = request.logits_output_for_frame(frame)
                 trimap = request.trimap_output_for_frame(frame)
                 if (logits is not None and trimap is not None
@@ -284,19 +305,16 @@ class VideoSegmentService:
             if cached.get("confidence_width") != request.confidence_width:
                 write_manifest_atomic(
                     first_output, cache_key, cached.get("metadata") or {},
-                    required_outputs=request.required_outputs(),
+                    required_outputs=required,
                     confidence_width=request.confidence_width,
                 )
             metadata = dict(cached.get("metadata") or {})
             metadata["cache_hit"] = True
             token.report_progress(1.0, "Reused cached video propagation")
             return VideoSegmentResult(
-                outputs=tuple(
-                    request.output_for_index(index)
-                    for index in range(request.last_frame - request.first_frame + 1)
-                ),
-                first_frame=request.first_frame,
-                last_frame=request.last_frame,
+                outputs=expected,
+                first_frame=output_frames[0],
+                last_frame=output_frames[-1],
                 key_frame=request.key_frame,
                 direction=request.direction,
                 metadata=metadata,
@@ -308,13 +326,38 @@ class VideoSegmentService:
                 code=ErrorCode.PROVIDER_UNAVAILABLE,
                 message=f"Provider does not support video propagation: {request.provider_id}",
             )
+        temporary_logits = (
+            tempfile.TemporaryDirectory(prefix="kyven-video-logits-") if trimap_only else nullcontext()
+        )
+        with temporary_logits as directory:
+            prepared = (replace(request, logits_output_pattern=Path(directory) / "logits.%04d.npz")
+                        if directory is not None else request)
+            result = self._propagate(propagate, prepared, frames, token)
+            if (result.outputs, result.first_frame, result.last_frame) != (
+                expected, output_frames[0], output_frames[-1],
+            ):
+                raise KyvenError(ErrorCode.INFERENCE_FAILED,
+                                 "Tracking did not produce the expected output frames.")
+            final = self._postprocess_outputs(result, prepared, token)
+        metadata = dict(final.metadata)
+        metadata["cache_hit"] = False
+        final = replace(final, metadata=metadata)
+        write_manifest_atomic(first_output, cache_key, metadata,
+                              required_outputs=required,
+                              confidence_width=request.confidence_width)
+        token.report_progress(1.0, "Propagation complete")
+        return final
+
+    def _propagate(
+        self, propagate, request: VideoSegmentRequest, frames: list[Path], token: CancellationToken,
+    ) -> VideoSegmentResult:
         if request.frames_dir.name == "tracking_pool":
             # SAM 2 enumerates a complete directory; give it only this range.
             # Hard links reference pool bytes without exporting or encoding again.
             with tempfile.TemporaryDirectory(prefix=".tracking-view-",
                                              dir=request.frames_dir.parent) as directory:
                 view = Path(directory)
-                for index, source in enumerate(request.input_frames()):
+                for index, source in enumerate(frames):
                     token.raise_if_cancelled()
                     target = view / f"{index:05d}.jpg"
                     try:
@@ -322,22 +365,12 @@ class VideoSegmentService:
                     except OSError:
                         shutil.copyfile(source, target)
                 prepared = replace(request, frames_dir=view)
-                result = (propagate(prepared, token)
+                return (propagate(prepared, token)
                           if request.roi is None and not request.rois
                           else self._run_with_roi(propagate, prepared, token))
-        else:
-            result = (propagate(request, token)
-                      if request.roi is None and not request.rois
-                      else self._run_with_roi(propagate, request, token))
-        final = self._postprocess_outputs(result, request, token)
-        metadata = dict(final.metadata)
-        metadata["cache_hit"] = False
-        final = replace(final, metadata=metadata)
-        write_manifest_atomic(first_output, cache_key, metadata,
-                              required_outputs=request.required_outputs(),
-                              confidence_width=request.confidence_width)
-        token.report_progress(1.0, "Propagation complete")
-        return final
+        return (propagate(request, token)
+                if request.roi is None and not request.rois
+                else self._run_with_roi(propagate, request, token))
 
     @staticmethod
     def _postprocess_outputs(
@@ -346,6 +379,7 @@ class VideoSegmentService:
         token: CancellationToken,
     ) -> VideoSegmentResult:
         for index, output in enumerate(result.outputs):
+            token.raise_if_cancelled()
             frame = result.first_frame + index
             raw_output = request.raw_output_for_frame(frame)
             if raw_output is not None:
@@ -487,10 +521,8 @@ class VideoSegmentService:
             )
             cropped_result = propagate(prepared, token)
             outputs = []
-            for index in range(request.last_frame - request.first_frame + 1):
-                cropped_output = prepared.output_for_index(index)
-                if not cropped_output.is_file():
-                    continue
+            for frame, cropped_output in enumerate(cropped_result.outputs, cropped_result.first_frame):
+                index = frame - request.first_frame
                 token.raise_if_cancelled()
                 with Image.open(cropped_output) as image:
                     mask_image = image.convert("L")

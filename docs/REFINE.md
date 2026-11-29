@@ -249,3 +249,5 @@ snapshots and invalidates results from the previous positive-alpha recipe. Repro
 The tiling upgrade preserves chosen tile sizes/overlaps and cached output paths. Legacy Auto settings
 are resolved once to explicit 512/1024 px Tiles; old Quality Auto and Full Crop remain Full Crop.
 Reprocessing refreshes manifests with active/skipped tile statistics.
+
+Frame Range evaluates animated erosion and dilation radii separately for each frame.

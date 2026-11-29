@@ -33,7 +33,7 @@ class KleinLanPaintProvider(InpaintProvider):
         self.models = models_dir.resolve() / PROVIDER_ID
         self.device = device
         root = Path(os.environ.get("KYVEN_ROOT", str(models_dir.resolve().parent)))
-        self.runtime = Path(os.environ.get("KYVEN_RUNTIME_DIR", str(root / ".runtime"))) / "generative-fill"
+        self.runtime = Path(os.environ.get("KYVEN_RUNTIME_DIR", root / ".runtime")).resolve() / "generative-fill"
         self.python = Path(os.environ.get("KYVEN_GENERATIVE_PYTHON", str(
             self.runtime / ("venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python"))))
         self.worker = Path(__file__).parents[1] / "resources/generative_fill/worker.py"

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import zipfile
 from pathlib import Path
@@ -10,15 +11,21 @@ from pathlib import Path
 import pytest
 
 
+def _require_release_asset(message: str) -> None:
+    if os.environ.get("KYVEN_REQUIRE_RELEASE_ASSETS") == "1":
+        pytest.fail(message)
+    pytest.skip(message)
+
+
 def test_distribution_contains_managed_worker_and_installer_but_no_workstation_state(tmp_path):
     root = Path(__file__).parents[1]
     worker = root / "src/kyven/resources/dlss/windows_x64/KyvenDLSSWorker.exe"
     if not worker.is_file():
-        pytest.skip("Build the native worker package before the distribution check")
+        _require_release_asset("Build the native worker package before the distribution check")
     waft_models = root / "plugins/Cattery/WAFT"
     if any(not (waft_models / name).is_file() or (waft_models / name).stat().st_size < 1024
            for name in ("WAFT.cat", "WAFT_FP32.cat")):
-        pytest.skip("Run git lfs pull before the complete distribution check")
+        _require_release_asset("Run git lfs pull before the complete distribution check")
     spec = importlib.util.spec_from_file_location("kyven_release", root / "scripts/package_release.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -67,7 +74,7 @@ def test_source_only_distribution_omits_unavailable_vendor_from_archive_manifest
     for name in ("KyvenDLSSWorker.exe", "nvngx.dll", "LICENSE.upstream", "manifest.json"):
         source = original / "src/kyven/resources/dlss/windows_x64" / name
         if not source.is_file():
-            pytest.skip("Build the native worker package before the distribution check")
+            _require_release_asset("Build the native worker package before the distribution check")
         shutil.copyfile(source, package / name)
     # A source-only archive must work even if the last local build included NR.
     manifest = json.loads((package / "manifest.json").read_text())

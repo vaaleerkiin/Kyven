@@ -49,12 +49,13 @@ def _runtime_probe(runtime_id: str) -> str:
     if runtime_id == "base":
         return "import numpy, PIL, onnxruntime; import kyven.server.app"
     if runtime_id == "mage-fill":
-        executable = config.root() / ".runtime/mage-fill/venv/Scripts/python.exe"
+        executable = config.runtime_dir() / "mage-fill/venv" / (
+            "Scripts/python.exe" if os.name == "nt" else "bin/python")
         return ("import subprocess; subprocess.run([" + repr(str(executable)) +
                 ", '-I', " + repr(str(config.root() / "scripts/setup_mage_fill.py")) +
                 ", '--check'], check=True)")
     if runtime_id == "moss-fill":
-        executable = config.root() / ".runtime/moss-fill/venv" / (
+        executable = config.runtime_dir() / "moss-fill/venv" / (
             "Scripts/python.exe" if os.name == "nt" else "bin/python")
         return ("import subprocess; subprocess.run([" + repr(str(executable)) +
                 ", '-I', " + repr(str(config.root() / "scripts/setup_moss_fill.py")) +
@@ -65,7 +66,7 @@ def _runtime_probe(runtime_id: str) -> str:
                 "from transformers import VitMatteForImageMatting; "
                 "from sam2.build_sam import build_sam2, build_sam2_hq_video_predictor")
     if runtime_id == "generative-fill":
-        executable = config.root() / ".runtime/generative-fill/venv" / (
+        executable = config.runtime_dir() / "generative-fill/venv" / (
             "Scripts/python.exe" if os.name == "nt" else "bin/python")
         return ("import subprocess; subprocess.run([" + repr(str(executable)) +
                 ", '-I', " + repr(str(config.root() / "scripts/setup_generative_fill.py")) +
@@ -165,6 +166,8 @@ def _terminate_installer(process) -> None:
 
 def _run_runtime_installer(command, progress_callback=None, cancel_requested=None) -> None:
     environment = _server_environment(executable_dir=config.python_executable().parent)
+    environment["KYVEN_RUNTIME_DIR"] = str(config.runtime_dir())
+    environment["KYVEN_MODELS_DIR"] = str(config.models_dir())
     if Path(command[0]).name.lower() in {"powershell.exe", "pwsh.exe"}:
         # A first install must find the user's Python/py launcher. The inference
         # server's minimal PATH intentionally hides those locations.

@@ -1542,6 +1542,7 @@ def _payload_for_paths(
     source_path: Path,
     raw_matte_path: Path,
     matte_path: Path,
+    frame: int,
 ) -> dict[str, Any]:
     frame_token = matte_path.stem.rsplit(".", 1)[-1]
     work_root = _cache_work_root(node)
@@ -1562,10 +1563,10 @@ def _payload_for_paths(
         profile=str(node["profile"].value()),
         image_width=int(source.width()),
         image_height=int(source.height()),
-        positive_points=_collect_points(node, "positive"),
-        negative_points=_collect_points(node, "negative"),
-        box_enabled=bool(node["box_enabled"].value()),
-        box=_bbox_at(node, int(_nuke().frame())),
+        positive_points=_collect_points(node, "positive", frame),
+        negative_points=_collect_points(node, "negative", frame),
+        box_enabled=bool(_knob_value_at(node["box_enabled"], frame)),
+        box=_bbox_at(node, frame),
         fill_holes=bool(node["fill_holes"].value()) if "fill_holes" in node.knobs() else False,
         max_hole_area=(
             int(node["max_hole_area"].value()) if "max_hole_area" in node.knobs() else 2_048
@@ -1627,7 +1628,7 @@ def process_current_frame(node: Any | None = None, live: bool = False) -> None:
 
     frame = int(nuke.frame())
     source_path, raw_matte_path, matte_path = _cache_paths(node, frame)
-    payload = _payload_for_paths(node, source, source_path, raw_matte_path, matte_path)
+    payload = _payload_for_paths(node, source, source_path, raw_matte_path, matte_path, frame)
 
     writer = _inside(node, "KyvenSourceWrite")
     writer["file"].setValue(_nuke_file_path(source_path))
@@ -1671,9 +1672,6 @@ def process_frame_range() -> None:
     source = node.input(0)
     if source is None:
         nuke.message("Kyven Segment requires a Source input.")
-        return
-    if not _has_prompts(node):
-        nuke.message("Enable at least one positive or negative point.")
         return
     first = int(node["range_first"].value())
     last = int(node["range_last"].value())
@@ -1730,12 +1728,13 @@ def process_frame_range() -> None:
         source_path = _path_for_frame(source_pattern, frame)
         matte_path = _path_for_frame(matte_pattern, frame)
         raw_matte_path = _path_for_frame(raw_matte_pattern, frame)
-        payloads.append(
-            (
-                frame,
-                _payload_for_paths(node, source, source_path, raw_matte_path, matte_path),
-            )
-        )
+        payload = _payload_for_paths(node, source, source_path, raw_matte_path, matte_path, frame)
+        if not payload["points"]:
+            _finish_progress(node_name)
+            _set_busy(node_name, False)
+            _set_status(node_name, f"Enable a positive or negative point on frame {frame}.")
+            return
+        payloads.append((frame, payload))
 
     node["kyven_status"].setValue(f"Starting range {first}-{last}...")
     threading.Thread(

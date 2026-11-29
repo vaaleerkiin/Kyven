@@ -37,7 +37,7 @@ class CacheManifestTests(unittest.TestCase):
             self.assertEqual(attempts, 3)
             self.assertEqual(output.read_bytes(), b"new")
 
-    def test_atomic_replace_falls_back_to_in_place_update_for_nuke_read_lock(self) -> None:
+    def test_atomic_replace_preserves_old_file_under_persistent_nuke_read_lock(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             temporary = root / "temporary.png"
@@ -47,11 +47,11 @@ class CacheManifestTests(unittest.TestCase):
 
             with mock.patch(
                 "kyven.atomic_io.os.replace", side_effect=PermissionError(5, "locked")
-            ):
+            ), self.assertRaises(PermissionError):
                 replace_with_retry(temporary, output, attempts=2)
 
-            self.assertEqual(output.read_bytes(), b"new-and-longer")
-            self.assertFalse(temporary.exists())
+            self.assertEqual(output.read_bytes(), b"old")
+            self.assertEqual(temporary.read_bytes(), b"new-and-longer")
 
     def test_manifest_requires_every_valid_output(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -330,7 +330,7 @@ class Sam2Provider(SegmentationProvider):
                 else nullcontext()
             )
             outputs: dict[int, Path] = {}
-            expected_outputs = request.last_frame - request.first_frame + 1
+            expected_outputs = len(request.output_frames())
             produced_indices: set[int] = set()
             polished_from_frame: int | None = None
             with torch.inference_mode(), autocast:
@@ -375,14 +375,16 @@ class Sam2Provider(SegmentationProvider):
                     )
                 cancellation.report_progress(0.25, "Propagating masks")
                 passes = []
-                if request.direction in {VideoDirection.BACKWARD, VideoDirection.BOTH}:
-                    passes.append(True)
+                if request.key_index and request.direction in {VideoDirection.BACKWARD, VideoDirection.BOTH}:
+                    passes.append((True, request.key_index))
                 if request.direction in {VideoDirection.FORWARD, VideoDirection.BOTH}:
-                    passes.append(False)
-                for reverse in passes:
+                    passes.append((False, request.last_frame - request.key_frame))
+                # SAM 2 skips a reverse pass starting at index zero. Predict its key frame forward.
+                for reverse, tracking_length in passes or [(False, 0)]:
                     for frame_index, _object_ids, mask_logits in predictor.propagate_in_video(
                         state,
                         start_frame_idx=request.key_index,
+                        max_frame_num_to_track=tracking_length,
                         reverse=reverse,
                     ):
                         cancellation.raise_if_cancelled()
@@ -452,6 +454,8 @@ class Sam2Provider(SegmentationProvider):
                 suggested_action="Try a shorter range or the Low Memory profile.",
             ) from exc
 
+        if not outputs:
+            raise KyvenError(ErrorCode.INFERENCE_FAILED, "SAM 2 did not produce any tracking frames.")
         ordered = tuple(outputs[index] for index in sorted(outputs))
         produced_frames = [request.frame_number(index) for index in sorted(outputs)]
         return VideoSegmentResult(

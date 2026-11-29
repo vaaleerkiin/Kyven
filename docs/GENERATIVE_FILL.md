@@ -148,7 +148,8 @@ cannot inspect Source.
 
 Advanced contains System Prompt, token limit, temperature, top-p, prompt timeout,
 reset and last improved text. These affect prompt improvement. Diffusion Steps,
-generation timeout, OOM retry and memory profile affect image generation. FLUX
+generation timeout, OOM retry and memory profile affect image generation. The timeout applies to
+the worker and excludes time spent waiting in the server queue. FLUX
 also exposes LanPaint solver settings and VAE Tile Size; Base exposes Base Guidance.
 Distilled Klein guidance stays fixed at 1. See the
 [control reference](NODE_CONTROLS.md#generative-fill--mage).
@@ -226,3 +227,5 @@ the live Lab/edge patches. Existing FLUX/Base selections and rendered caches rem
 Base appears only on existing legacy nodes. Early Z-Image IDs
 migrate to distilled Klein, invalidating old inference identity without deleting
 renders. Follow WAFT's separate update procedure for that standalone plugin.
+
+Frame Range evaluates an animated Manual ROI separately for each frame.

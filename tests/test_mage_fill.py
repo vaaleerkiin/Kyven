@@ -68,11 +68,17 @@ def test_boundary_repair_settings_validate_and_change_request_identity(tmp_path)
         replace(FillSettings(prompt="edit"), seam_width=0).validate()
 
 
-def test_mage_runtime_setup_is_separate_from_klein(monkeypatch):
+def test_mage_runtime_setup_is_separate_from_klein(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "hosts/nuke"))
+    monkeypatch.setenv("KYVEN_RUNTIME_DIR", str(tmp_path))
     from kyven_nuke.runtime import _runtime_install_command, _runtime_probe
+
+    from kyven.generative_fill.mage_provider import MageProvider
+
     assert "setup_mage_fill.py" in str(_runtime_install_command("mage-fill", Path("python")))
-    assert "mage-fill" in _runtime_probe("mage-fill")
+    worker = MageProvider(tmp_path / "models")
+    assert worker.python.is_relative_to(tmp_path / "mage-fill")
+    assert repr(str(worker.python)) in _runtime_probe("mage-fill")
 
 
 def test_mage_2048_keeps_full_source_and_limits_reference(tmp_path):
