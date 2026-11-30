@@ -51,6 +51,13 @@ class NukeColorManagementTests(unittest.TestCase):
         set_data_io(_Node(colorspace=colorspace))
         self.assertEqual(colorspace.value, "Utility - Raw")
 
+    def test_tab_separated_nuke_data_option_uses_its_internal_name(self) -> None:
+        values = ["default\tdefault (rec709)", "data\tdata (raw)"]
+        knobs = {name: _Knob("default", values) for name in
+                 ("colorspace", "in_colorspace", "out_colorspace", "ocioColorspace")}
+        set_data_io(_Node(**knobs))
+        self.assertTrue(all(knob.value == "data" for knob in knobs.values()))
+
     def test_missing_color_controls_is_supported(self) -> None:
         set_data_io(_Node())
 

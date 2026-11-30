@@ -54,6 +54,7 @@ class DlssRequest:
     preserve_source_color: bool = True
     rolloff_knee: float = 0.5
     timeout: float = 120.0
+    rgb_space: str = "source"
 
     def validate(self) -> None:
         def invalid(message: str) -> None:
@@ -86,6 +87,8 @@ class DlssRequest:
             invalid("Temporal DLSS requires external current-to-previous motion vectors.")
         if self.mask_source not in {"none", "source_alpha", "input"}:
             invalid("Unknown DLSS mask source.")
+        if self.rgb_space not in ("source", "linear-rec709"):
+            invalid("Unknown DLSS RGB space.")
         if self.mask_source == "input" and self.mask is None:
             invalid("Connect a control-mask input or select source alpha.")
         if self.motion_units not in {"pixels", "uv"}:
@@ -148,5 +151,7 @@ class DlssRequest:
     def settings(self) -> dict[str, Any]:
         """Settings affecting history, excluding paths, timeline, and scheduling."""
         excluded = {"source", "output", "motion", "mask", "depth", "frame", "reset", "timeout"}
+        if self.rgb_space == "source":
+            excluded.add("rgb_space")
         return {k: str(v) if isinstance(v, Path) else v
                 for k, v in asdict(self).items() if k not in excluded}

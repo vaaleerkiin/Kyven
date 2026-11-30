@@ -421,12 +421,32 @@ def _ensure_fill_graph(node: Any) -> None:
     """Keep original float Source and alpha outside the artist mask in Nuke."""
     nuke = _nuke()
     _ensure_model_control(node)
+    inpaint_node._configure_color_io(node)
     node.begin()
     try:
         source = nuke.toNode("Source")
         mask = nuke.toNode("KyvenInpaintMaskChannel")
+        # Match Source coordinates before building either the sampling mask or
+        # the blend alpha. A black border prevents Nuke extending edge pixels
+        # when the mask has a smaller format or bounding box than Source.
+        bounded = nuke.toNode("KyvenFillMaskBlackOutside") or nuke.nodes.BlackOutside(
+            name="KyvenFillMaskBlackOutside")
+        bounded.setInput(0, mask)
+        aligned = nuke.toNode("KyvenFillModelMaskFormat") or nuke.nodes.Copy(
+            name="KyvenFillModelMaskFormat")
+        aligned.setInput(0, source)
+        aligned.setInput(1, bounded)
+        for i, channel in enumerate(("red", "green", "blue", "alpha")):
+            aligned[f"from{i}"].setValue(f"rgba.{channel}")
+            aligned[f"to{i}"].setValue(f"rgba.{channel}")
+        combined = nuke.toNode("KyvenInpaintCombined")
+        if combined is not None:
+            combined.setInput(1, aligned)
+        else:
+            nuke.toNode("KyvenInpaintMaskWrite").setInput(0, aligned)
+        nuke.toNode("KyvenModelMaskThreshold").setInput(0, aligned)
         permission = nuke.toNode("KyvenFillPermission") or nuke.nodes.Expression(name="KyvenFillPermission")
-        permission.setInput(0, mask)
+        permission.setInput(0, aligned)
         for i, channel in enumerate(("r", "g", "b", "a")):
             value = f"(parent.invert_mask ? 1-{channel} : {channel})"
             permission[f"expr{i}"].setValue(

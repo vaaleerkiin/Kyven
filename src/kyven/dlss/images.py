@@ -72,7 +72,7 @@ def resize(values: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return np.stack([resize(values[..., c], size) for c in range(values.shape[2])], axis=-1)
 
 
-def write_exr(path: Path, rgba: np.ndarray) -> None:
+def write_exr(path: Path, rgba: np.ndarray, *, rgb_space: str = "source") -> None:
     """Publish lossless float EXR atomically, retaining the original alpha precision."""
     exr = _openexr()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,7 +80,10 @@ def write_exr(path: Path, rgba: np.ndarray) -> None:
     os.close(descriptor)
     temporary = Path(name)
     try:
-        with exr.File({"compression": exr.ZIP_COMPRESSION},
+        header = {"compression": exr.ZIP_COMPRESSION}
+        if rgb_space != "source":
+            header["kyvenRgbSpace"] = rgb_space
+        with exr.File(header,
                       {"RGBA": np.ascontiguousarray(rgba, dtype=np.float32)}) as image:
             image.write(str(temporary))
         replace_with_retry(temporary, path)

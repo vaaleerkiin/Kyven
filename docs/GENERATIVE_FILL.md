@@ -57,9 +57,12 @@ for distilled FLUX.
 
 **Crop Mode = auto** finds the effective mask bounds, adds **Context Padding**
 (256 source pixels by default) and clips to Source. **manual** uses the Viewer
-ROI; **full** uses the whole frame. **Processing Resolution** limits the maximum
-crop side with aspect-preserving resize and model padding. The patch returns to
-source crop resolution and full Source format. Output size is not working size.
+ROI. **full** uses the whole frame. Auto crops before mask growth and color
+matching, so a small mask stays a small inference job even on a large canvas.
+Nuke aligns a smaller mask format to Source coordinates without rescaling it.
+**Processing Resolution** caps the crop with aspect-preserving resizing and
+padding. Downsampling keeps single-pixel mask details selected for inference.
+The patch is scaled back to its original position in the full Source format.
 
 Start at 512. More context can help continuation, but a larger crop at the same
 working side reduces detail per source pixel. Mage supports up to 2048; above
@@ -124,9 +127,14 @@ Output switching does not rerun generation.
 | **Difference** | Absolute RGB change compared with Source |
 | **Source** | Source bypass |
 
-Generation uses sRGB and caches generated RGB as 8-bit sRGB PNG. Set **Input
-Colorspace** to the actual incoming space. HDR reconstruction inside the edit
-is not supported; protected live Source retains its original Nuke precision.
+Generation caches RGB as 8-bit sRGB PNG. The default **Input Colorspace**
+follows the project working space, including ACES gamut conversion, and the
+generated RGB returns to that space. Select a built-in encoding such as Rec.709
+when the incoming pixels are explicitly encoded. Missing OCIO transforms use
+the native fallback. Protected live Source retains its original Nuke precision.
+The generated area has the range of the 8-bit cache.
+Generate once to refresh existing nodes and their input snapshots. Use
+**Upgrade Selected Generative Fill Node** to repair the graph for already cached results.
 Use a normal Nuke Write on the Group to save its final color-managed output and
 preserved channels rather than treating a cached PNG as a complete float/AOV render.
 
@@ -160,9 +168,10 @@ This optional heavier workflow leaves the CPU/4 GB LaMa path available. Recorded
 GPU qualification used RTX 4070 Laptop 8 GB / 32 GB RAM. CPU inference is selectable,
 but a lightweight CPU smoke test is not a full-size quality/performance benchmark.
 
-Qwen text encoding runs on CPU; image stages use staged GPU execution. On CUDA OOM
-the default retries once at a smaller working size and reports that actual size.
-A second failure returns a recoverable error. Cancel, timeout or unload terminates
+Qwen text encoding runs on CPU and image stages use staged GPU execution. When
+the runtime reports a memory limit and a smaller working canvas is available,
+the default retries once and reports the reduced size. A second failure returns
+a recoverable error. Cancel, timeout or unload terminates
 the private worker; successful workers stay resident. Logs are under
 `.runtime/mage-fill/` or `.runtime/generative-fill/` for the selected backend.
 
@@ -221,7 +230,7 @@ FLUX worker are GPL-3.0; preserve notices and corresponding source when distribu
 The Nuke adapter and IPC client remain Apache-2.0. See
 [notices](../THIRD_PARTY_NOTICES.md) and [ADR 0009](adr/0009-generative-fill.md).
 
-Restart Nuke and the server after updating to API 49. Select a saved Fill Group
+Restart Nuke and the server after updating. Select a saved Fill Group
 and use **Upgrade Selected Generative Fill Node**, then generate once to prepare
 the live Lab/edge patches. Existing FLUX/Base selections and rendered caches remain;
 Base appears only on existing legacy nodes. Early Z-Image IDs

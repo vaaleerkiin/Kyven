@@ -18,8 +18,13 @@ from kyven_nuke import inpaint_node
 destination = Path(os.environ["KYVEN_FILL_ALIGNMENT_REPORT"])
 destination.parent.mkdir(parents=True, exist_ok=True)
 results = []
-for width, height, cropped in [(641, 389, False), (641, 389, True), (2048, 1080, False)]:
-    label = f"{width}x{height}" + ("-bbox" if cropped else "")
+for width, height, cropped, colorspace, small_mask in [
+    (641, 389, False, None, False),
+    (641, 389, True, None, False),
+    (2048, 1080, False, None, False),
+    (641, 389, True, "Error: (Rec.709) not found", True),
+]:
+    label = f"{width}x{height}" + ("-bbox" if cropped else "") + ("-709" if colorspace else "")
     fmt = nuke.addFormat(f"{width} {height} 0 0 {width} {height} 1 Align{label}")
     base = nuke.nodes.Constant(format=fmt.name())
     source = nuke.nodes.Expression(inputs=[base], expr0="0.05+0.6*x/width",
@@ -30,18 +35,46 @@ for width, height, cropped in [(641, 389, False), (641, 389, True), (2048, 1080,
         source["box"].setValue([17, 11, width-9, height-15])
         source["intersect"].setValue(True)
         assert source.bbox().x() > 0 and source.bbox().y() > 0, str(source.bbox())
-    mask = nuke.nodes.Expression(inputs=[base], expr0="0", expr1="0", expr2="0",
-        expr3=f"x>73 && x<{width-91} && y>47 && y<{height-59}")
+    mask_base = base
+    if small_mask:
+        mask_format = nuke.addFormat("200 150 0 0 200 150 1 SmallFillMask")
+        mask_base = nuke.nodes.Constant(format=mask_format.name())
+    mask_right, mask_top = (200, 150) if small_mask else (width - 91, height - 59)
+    mask = nuke.nodes.Expression(inputs=[mask_base], expr0="0", expr1="0", expr2="0",
+        expr3=f"x>73 && x<{mask_right} && y>47 && y<{mask_top}")
     node = fill.create_generative_fill_node()
     node.setInput(inpaint_node.SOURCE_INPUT, source)
     node.setInput(inpaint_node.MASK_INPUT, mask)
     node["edge_softness"].setValue(0)
     node["mask_grow"].setValue(0)
     node["fill_mask_overlap"].setValue(0)
+    if colorspace:
+        nuke.root()["colorManagement"].setValue("OCIO")
+        # Simulate a saved enum value from another project before graph repair.
+        transform = node.node("KyvenInputToSRGB")
+        transform["knobChanged"].setValue("")
+        transform["colorspace_in"].setValue(colorspace)
+        fill._ensure_fill_graph(node)
+        assert transform["colorspace_in"].value() == "rec709"
+        for name in ("KyvenPatchFromSRGB", "KyvenResultFromSRGB"):
+            assert node.node(name)["colorspace_out"].value() == "rec709"
+        node["in_colorspace"].setValue("sRGB")
+        assert node.node("KyvenPatchFromSRGB")["colorspace_out"].value() == "sRGB"
+        node["in_colorspace"].setValue("rec709")
+        assert node.node("KyvenPatchFromSRGB")["colorspace_out"].value() == "rec709"
     writer = node.node("KyvenInpaintSourceWrite")
     export = destination.parent / f"{label}-input.tif"
     writer["file"].setValue(export.as_posix())
     nuke.execute(writer, 1, 1)
+    if small_mask:
+        model_writer = node.node("KyvenInpaintModelMaskWrite")
+        model_mask = model_writer.input(0)
+        assert (model_mask.width(), model_mask.height()) == (width, height)
+        assert model_mask.sample("rgba.red", 100, 100) == 1
+        assert model_mask.sample("rgba.red", 250, 100) == 0
+        assert node.node("KyvenFillPermission").sample("rgba.red", 250, 100) == 0
+        model_writer["file"].setValue((destination.parent / "small-mask.tif").as_posix())
+        nuke.execute(model_writer, 1, 1)
     # The same exported pixels are the identity prediction. No hand-made patch.
     inpaint_node._set_patch(node, export)
     errors = []
@@ -62,7 +95,8 @@ for width, height, cropped in [(641, 389, False), (641, 389, True), (2048, 1080,
     for title, image in (("source", source), ("result", node)):
         output = nuke.nodes.Write(inputs=[image], file=(destination.parent / f"{label}-{title}.png").as_posix(), file_type="png")
         output["channels"].setValue("rgb")
-        output["colorspace"].setValue("sRGB")
+        output["datatype"].setValue("16 bit")
+        output["raw"].setValue(True)
         nuke.execute(output, 1, 1)
     results.append({"case": label, "max_linear_rgb_error": max(errors), "outside_exact": True,
                     "source_alpha_exact": True, "samples": len(errors)})

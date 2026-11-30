@@ -19,7 +19,7 @@ from typing import Any
 from kyven.cache_layout import publish_cached_output
 from kyven.dlss.runtime import WORKER_NAME, resolve_worker
 from kyven_nuke import config
-from kyven_nuke.color_management import set_data_io
+from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
 from kyven_nuke.dlss_live import DlssCancellation, DlssLiveState
 from kyven_nuke.input_cache import use_input
 from kyven_nuke.node import (
@@ -443,7 +443,8 @@ def load_cache(node: Any | None = None) -> None:
             read[name].setValue(value)
         read["reload"].execute()
         result = _inside(node, "KyvenDlssResultSwitch")
-        result.setInput(1, read if node.input(0) is None else _inside(node, "KyvenDlssSourceChannels"))
+        restored = _inside(node, "KyvenDlssResultToWorking") or read
+        result.setInput(1, restored if node.input(0) is None else _inside(node, "KyvenDlssSourceChannels"))
         result["which"].setValue(1)
         node["output_mode"].setValue("Result")
         node["kyven_status"].setValue(f"Loaded {pattern.name}: frames {frames[0]}-{frames[1]}")
@@ -698,6 +699,16 @@ def _ensure_output_graph(node: Any) -> None:
     ensure_graph(nuke, node)
     node.begin()
     try:
+        read = nuke.toNode("KyvenDlssRead")
+        restored = read
+        if project_rgb(nuke) is not None or nuke.toNode("KyvenDlssResultToWorking") is not None:
+            restored = ocio_bridge(nuke, "KyvenDlssResultToWorking", read)
+            configure_result_color(nuke, restored)
+        composite = nuke.toNode("KyvenDlssSourceChannels")
+        composite.setInput(1, restored)
+        result = nuke.toNode("KyvenDlssResultSwitch")
+        if result.input(1) == read:
+            result.setInput(1, restored)
         output = nuke.toNode("KyvenDlssOutputSwitch")
         if output is None:
             output = nuke.nodes.Switch(name="KyvenDlssOutputSwitch")
@@ -707,6 +718,17 @@ def _ensure_output_graph(node: Any) -> None:
         nuke.toNode("Output").setInput(0, output)
     finally:
         node.end()
+
+
+def configure_result_color(nuke: Any, bridge: Any) -> None:
+    disable = bridge["disable"]
+    disable.clearAnimated()
+    if configure_ocio(bridge, project_rgb(nuke), inverse=True):
+        # A sequence can contain legacy, untagged EXRs alongside new frames.
+        disable.setExpression(
+            "[expr {[value [input this 0].file] eq {} || "
+            "![string equal [metadata -n [input this 0] exr/kyvenRgbSpace] linear-rec709]}] + 0*frame"
+        )
 
 
 def create_result_read() -> None:
@@ -720,6 +742,12 @@ def create_result_read() -> None:
     set_data_io(read)
     for name, value in zip(("first", "last", "origfirst", "origlast"), frames * 2):
         read[name].setValue(value)
+    nuke = _nuke()
+    bridge = nuke.nodes.OCIOColorSpace(name="KyvenDetachedDlssToWorking", disable=True)
+    bridge.setInput(0, read)
+    bridge.setXYpos(read.xpos(), read.ypos() + 70)
+    configure_result_color(nuke, bridge)
+    bridge.setSelected(True)
 
 
 def new_cache_version() -> None:

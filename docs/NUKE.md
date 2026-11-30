@@ -120,10 +120,22 @@ cancelled, or interrupted operation releases the node's Busy state.
   **Mask** on the right (input 0).
 - Refine, Inpaint and Generative Fill always read Mask **alpha**. Copy an RGB-only
   mask into alpha with Shuffle/Copy upstream; there is no Alpha/Red selector.
-- Masks, mattes, and trimaps are written/read as raw data so OCIO/ACES does not transform numeric
-  mask values.
-- Inpaint and Generative Fill convert the selected **Input Colorspace** to sRGB and back afterward; cache Reads
-  remain raw to avoid a second transform.
+- Segment, Refine, Inpaint, Generative Fill and WAFT convert model RGB to sRGB
+  from the active project working space. Inpaint and Generative Fill convert
+  the generated RGB back to the same working space.
+- DLSS uses linear Rec.709 float RGB when the project provides a valid OCIO
+  transform. Tagged EXR results convert back to the working space on readback.
+- Masks, mattes, trimaps, alpha, motion vectors and depth use their original
+  numeric values.
+- When a model transform is unavailable, RGB models use the built-in sRGB
+  transfer and DLSS passes float RGB through. Inpaint, Generative Fill and WAFT
+  offer an **Input Colorspace** override for explicitly encoded inputs like
+  Rec.709. If Nuke rejects the entire OCIO configuration and raw file I/O is
+  unavailable, Kyven reports the project setting to correct before retrying.
+
+The graphs update on project color changes and input snapshots are checked
+against the active working space. Regenerate older ACES Inpaint or Fill caches
+if their RGB was created before project gamut conversion was available.
 
 ## Processing ROI
 
@@ -205,7 +217,7 @@ semantics.
 Downloads activate only after exact size and SHA-256 verification. **Refresh Models** updates the
 node list and hardware advice. See [Models and safety](MODELS.md).
 
-The adapter starts a hidden external Python process on `127.0.0.1:18788` and requires API 49. A
+The adapter starts a hidden external Python process on `127.0.0.1:18788` and requires API 50. A
 random bearer token in `.runtime/server.token` protects every request. Nuke never imports PyTorch,
 CUDA, or model implementations.
 

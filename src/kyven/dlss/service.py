@@ -277,7 +277,10 @@ class DlssService:
                     "metadata": {**cached["metadata"], "cache_hit": True,
                                  "history_replayed": True}}
         try:
-            write_exr(request.output, result)
+            if request.rgb_space == "source":
+                write_exr(request.output, result)
+            else:
+                write_exr(request.output, result, rgb_space=request.rgb_space)
             token.raise_if_cancelled()
             metadata["output_sha256"] = cached_file_sha256(request.output)
             write_manifest_atomic(request.output, key, metadata)

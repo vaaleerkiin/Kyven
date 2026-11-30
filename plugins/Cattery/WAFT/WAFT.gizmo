@@ -18,7 +18,7 @@ Gizmo {
  addUserKnob {26 gpuName l "" -STARTLINE T ""}
  addUserKnob {4 processing l "Processing Resolution" t "Limits the longest edge used by WAFT. Output always returns to the input source format, with vector lengths scaled accordingly. Lower settings use less VRAM and can lose fine detail." M {"512 (Low VRAM)" "768 (Balanced)" "1024 (High)" "Full Source"}}
  addUserKnob {26 input_section l "" +STARTLINE T "<br><font color='#9fc7e8'><b>INPUT</b></font>"}
- addUserKnob {41 in_colorspace l "Input Colorspace" t "Define the colorspace that the input image is in." T Colorspace1.colorspace_in}
+ addUserKnob {41 in_colorspace l "Input Colorspace" t "Linear follows the project's working space, including ACES. Choose another encoding to override it." T Colorspace1.colorspace_in}
  addUserKnob {26 channelsIn l "Channels In:" t "The channels the model expects as input." T "rgba.red, rgba.green, rgba.blue"}
  addUserKnob {26 output_section l "" +STARTLINE T "<br><font color='#9fc7e8'><b>OUTPUT</b></font>"}
  addUserKnob {4 output_mode l "Output Mode" t "Motion Vectors: native Nuke motion channels via VectorToMotion. Smart Vectors: the same smartvector layer as RAFT Cattery." M {"Motion Vectors" "Smart Vectors"}}
@@ -48,6 +48,10 @@ set Nb9c4000 [stack 0]
   ypos 396
  }
 push $Nb9c4000
+ OCIOColorSpace {
+  disable true
+  name WAFTWorkingToModelLinear
+ }
  Colorspace {
   colorspace_out sRGB
   name Colorspace1

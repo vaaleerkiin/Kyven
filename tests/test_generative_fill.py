@@ -16,6 +16,7 @@ from kyven.cancellation import CancellationToken
 from kyven.client import KyvenClient
 from kyven.errors import ErrorCode, KyvenError
 from kyven.generative_fill.assets import manifest, manifest_checksum
+from kyven.generative_fill.canvas import fill_canvases, resize_mask_coverage
 from kyven.generative_fill.models import (
     PROVIDER_ID,
     EnhancePromptRequest,
@@ -91,6 +92,77 @@ def test_empty_mask_does_not_load_worker(case):
     np.testing.assert_array_equal(np.asarray(Image.open(result.output)), source)
     assert not registry.loaded_ids
     assert not provider.calls
+
+
+def test_8k_canvas_uses_small_crop_for_model_and_preserves_full_output(tmp_path):
+    size = (7680, 4320)
+    source_path, mask_path = tmp_path / "source.tif", tmp_path / "mask.tif"
+    with Image.new("RGBA", size, (20, 40, 60, 0)) as source:
+        source.paste((20, 40, 60, 255), (7490, 4200, 7501, 4209))
+        source.save(source_path, compression="tiff_deflate")
+    with Image.new("L", size) as mask:
+        mask.paste(255, (7490, 4200, 7501, 4209))
+        mask.save(mask_path, compression="tiff_deflate")
+    provider = SyntheticFill()
+    registry = ProviderRegistry()
+    registry.register(PROVIDER_ID, lambda: provider)
+    request = GenerativeFillRequest(
+        source_path, source_path, tmp_path / "out.png",
+        model_mask=mask_path, mask_channel="alpha", context_padding=16,
+        patch_output=tmp_path / "patch.png", mask_output=tmp_path / "out_mask.png",
+        fill=FillSettings(prompt="a vase", mask_overlap=4, color_match_mode="off"),
+    )
+    InpaintService(registry).run(request)
+    assert provider.calls[0][1].shape == (49, 51)
+    for path in (request.output, request.patch_output):
+        with Image.open(path) as output:
+            assert output.size == size
+            assert output.getpixel((7495, 4204)) == (240, 240, 240)
+            assert output.getpixel((7489, 4204)) == (20, 40, 60)
+            assert output.getpixel((0, 0)) == (20, 40, 60)
+    with Image.open(request.mask_output) as mask:
+        assert mask.getbbox() == (7490, 4200, 7501, 4209)
+
+
+def test_mask_reduction_preserves_single_pixel_and_retry_reduces_actual_canvas():
+    mask = Image.new("L", (4097, 37))
+    mask.putpixel((4096, 36), 255)
+    reduced = resize_mask_coverage(mask, (16, 2))
+    assert reduced.sum() == 1 and reduced[-1, -1]
+    assert list(fill_canvases((350, 127), 2048, True)) == [
+        ((350, 127), (352, 128)), ((256, 93), (256, 96)),
+    ]
+    assert len(list(fill_canvases((240, 127), 2048, True))) == 1
+
+
+def test_mage_retries_reported_device_budget_failure(monkeypatch, tmp_path):
+    from kyven.resources.generative_fill import mage_worker
+
+    source, mask, output = (tmp_path / name for name in ("source.png", "mask.png", "out.png"))
+    Image.new("RGB", (350, 127)).save(source)
+    Image.new("L", (350, 127), 255).save(mask)
+    runtime = mage_worker.Runtime.__new__(mage_worker.Runtime)
+    runtime.device = "cuda"
+    attempts = []
+
+    def run(command, timeout):
+        source_path, _, output_path = command[:3]
+        with Image.open(source_path) as image:
+            attempts.append(image.size)
+            if len(attempts) == 1:
+                raise RuntimeError("execution engine cannot make enough memory available on CUDA0")
+            image.save(output_path)
+
+    monkeypatch.setattr(runtime, "command", lambda *args: args)
+    monkeypatch.setattr(runtime, "run", run)
+    response = runtime.fill({
+        "source": source, "mask": mask, "output": output,
+        "settings": asdict(FillSettings(prompt="Remove", working_size=2048)),
+    })
+    assert attempts == [(352, 128), (256, 96)]
+    assert response["metadata"]["oom_retried"]
+    with Image.open(output) as image:
+        assert image.size == (350, 127)
 
 
 def test_default_generation_overlap_never_expands_output_permission(case):

@@ -1589,6 +1589,8 @@ def create_refine_node() -> Any:
         mask_writer["channels"].setValue("rgb")
     finally:
         node.end()
+    from kyven_nuke.color_management import configure_source_exports
+    configure_source_exports(nuke, node, ("KyvenRefineSourceWrite",))
     _ensure_refine_output_controls(node)
     _restyle_refine_ui(node)
     reset_roi_to_input_for_node(node)

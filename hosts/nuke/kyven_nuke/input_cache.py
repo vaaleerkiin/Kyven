@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +22,17 @@ def _state(node: Any, frame: int) -> dict:
              "in_colorspace", "generate_trimap")
     from kyven_nuke.node import _knob_value_at
     state = {name: _knob_value_at(node[name], frame) for name in names if name in node.knobs()}
+    nuke = sys.modules.get("nuke")
+    if "kyven_kind" in node.knobs() and nuke is not None and hasattr(nuke, "root"):
+        from kyven_nuke.project_color import project_io_available, project_rgb
+        state["project_rgb"] = (list(project_rgb(nuke) or ()) if project_io_available(nuke)
+                                else ["unavailable"])
     if "fill_is_mage" in node.knobs() and node["fill_is_mage"].value():
         # Hidden legacy model-mask controls have no effect on Mage exports.
         state.update(mask_grow=0, mask_threshold=0, preprocess_mask=True)
         state["fill_model_mask_contract"] = "mage-input-alpha-positive-v2"
+    if "qwen_system_prompt" in node.knobs():
+        state["fill_mask_format_contract"] = "source-coordinate-canvas"
     if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"refine", "inpaint"}:
         state["mask_input_contract"] = "alpha-only-positive-v1"
         if node["kyven_kind"].value() == "refine":
@@ -58,6 +66,12 @@ def invalidate(path: Path) -> None:
 
 def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
                  refresh: bool = False) -> bool:
+    from kyven_nuke.project_color import project_io_available
+    if not project_io_available(nuke):
+        raise RuntimeError(
+            "Nuke could not load the project's OCIO configuration, including raw file I/O. "
+            "Choose a working OCIO config or Nuke color management in Project Settings and retry."
+        )
     if not refresh and not path.exists() and path.parent.name == "tracking_pool":
         # Adopt verified JPEGs from the previous per-range layout without rendering again.
         for legacy in path.parent.parent.glob(f"*_*/{path.name}"):
@@ -73,6 +87,11 @@ def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
                 break
     if not refresh and ready(node, path, frame):
         return False
+    if hasattr(writer, "name") and writer.name() in {
+        "KyvenSourceWrite", "KyvenVideoWrite", "KyvenRefineSourceWrite",
+    }:
+        from kyven_nuke.color_management import configure_source_exports
+        configure_source_exports(nuke, node, (writer.name(),))
     path.parent.mkdir(parents=True, exist_ok=True)
     writer["file"].setValue(path.as_posix())
     if hasattr(writer, "knobs"):
@@ -83,6 +102,9 @@ def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
             writer["compression"].setValue(0)
         if path.suffix.lower() in {".jpg", ".jpeg"} and "_jpeg_quality" in writer.knobs():
             writer["_jpeg_quality"].setValue(1.0)
+        if "raw" in writer.knobs() and writer["raw"].value():
+            from kyven_nuke.color_management import set_data_io
+            set_data_io(writer)
     if path.suffix.lower() == ".png" and hasattr(writer, "knobs") and "compression" in writer.knobs():
         writer["compression"].setValue(0)
     # Invalidate first: a failed refresh must never leave an apparently valid old receipt.
@@ -203,9 +225,7 @@ def _specs(node: Any, frame: int, first: int, last: int) -> list:
     if kind == "inpaint":
         from kyven_nuke import inpaint_node as adapter
         adapter._ensure_input_order(node)
-        if inside(node, "KyvenInpaintModelMaskWrite") is None:
-            adapter._ensure_inpaint_preview_graph(node)
-        adapter._configure_color_io(node)
+        adapter._prepare_input_export_graph(node)
         source, mask, model, *_ = adapter._paths(node, frame)
         specs = [(inside(node, "KyvenInpaintSourceWrite"), source),
                  (inside(node, "KyvenInpaintModelMaskWrite"), model)]

@@ -139,7 +139,7 @@ class GenerativeFillRequest(InpaintRequest):
         if self.provider_id == PROVIDER_ID:
             settings.pop("moss_guidance")
         return {**InpaintRequest.canonical(self), "fill": settings,
-                "preserve_input_mask": True}
+                "preserve_input_mask": True, "fill_mask_sampling_version": 2}
 
 
 @dataclass(frozen=True, slots=True)

@@ -3424,6 +3424,8 @@ def create_segment_node() -> Any:
             video_writer["_jpeg_quality"].setValue(1.0)
     finally:
         node.end()
+    from kyven_nuke.color_management import configure_source_exports
+    configure_source_exports(nuke, node, ("KyvenSourceWrite", "KyvenVideoWrite"))
     _ensure_output_controls(node)
     _restyle_node_ui(node)
     _reset_prompts(node)

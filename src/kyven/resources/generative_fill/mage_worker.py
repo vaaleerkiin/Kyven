@@ -24,6 +24,8 @@ def is_memory_error(error):
     """Recognize managed host/device budgets as well as allocator failures."""
     return bool(re.search(
         r"out of memory|cudaMalloc|(?:RAM|VRAM) (?:graph|weight) capacity exceeded|"
+        r"cannot (?:make enough memory available|allocate memory)|not enough memory|"
+        r"paging file is too small|"
         r"allocat[^\n]*(?:fail|unable)|(?:fail|unable)[^\n]*allocat|"
         r"cannot fit (?:params|graph|buffer)", str(error), re.IGNORECASE))
 
@@ -189,6 +191,8 @@ class Runtime:
         import numpy as np
         from PIL import Image
 
+        from kyven.generative_fill.canvas import fill_canvases, resize_mask_coverage
+
         settings = payload["settings"]
         prompt = settings["prompt"]
         auto_translated = bool(re.search(r"[\u0400-\u04ff]", prompt))
@@ -196,16 +200,16 @@ class Runtime:
             prompt = self.enhance({"prompt": prompt, "temperature": 0, "seed": settings["seed"]})[
                 "prompt"
             ]
-        original = Image.open(payload["source"]).convert("RGB")
-        mask = Image.open(payload["mask"]).convert("L")
+        with Image.open(payload["source"]) as image:
+            original = image.convert("RGB")
+        with Image.open(payload["mask"]) as image:
+            mask = image.convert("L")
         maximum = (
             min(settings["working_size"], 512)
             if payload.get("low_memory")
             else settings["working_size"]
         )
-        sizes = [maximum]
-        if settings["oom_retry"] and maximum > 256:
-            sizes.append(max(256, min(512, maximum // 2)))
+        attempts = list(fill_canvases(original.size, maximum, settings["oom_retry"]))
         started = time.monotonic()
         # Conservative removal detection: only an explicit opening action
         # enables background continuity; additions keep their intended colors.
@@ -214,10 +218,7 @@ class Runtime:
         ) else "edit"
         with tempfile.TemporaryDirectory(prefix="kyven-mage-fill-") as directory:
             root = Path(directory)
-            for attempt, maximum in enumerate(sizes):
-                scale = min(1, maximum / max(original.size))
-                content = tuple(max(1, round(v * scale)) for v in original.size)
-                canvas = tuple(math.ceil(v / 16) * 16 for v in content)
+            for attempt, (content, canvas) in enumerate(attempts):
                 image = np.array(original.resize(content, Image.Resampling.LANCZOS))
                 image = np.pad(
                     image,
@@ -227,12 +228,13 @@ class Runtime:
                 Image.fromarray(image).save(root / "source.png")
                 small_mask = Image.new("L", canvas)
                 small_mask.paste(
-                    mask.resize(content, Image.Resampling.BOX).point(lambda v: 255 if v > 0 else 0)
+                    Image.fromarray(resize_mask_coverage(mask, content).astype(np.uint8) * 255)
                 )
                 small_mask.save(root / "mask.png")
                 emit(
                     "progress", progress=0.25, message="Mage is generating inside the selected mask"
                 )
+                (root / "raw.png").unlink(missing_ok=True)
                 try:
                     self.run(
                         self.command(
@@ -245,10 +247,10 @@ class Runtime:
                         ),
                         settings["timeout_seconds"],
                     )
-                except RuntimeError as exc:
+                except (RuntimeError, OSError) as exc:
                     if not is_memory_error(exc):
                         raise
-                    if attempt + 1 == len(sizes):
+                    if attempt + 1 == len(attempts):
                         raise MemoryError(
                             f"Mage ran out of RAM or VRAM at {canvas[0]} x {canvas[1]} px. "
                             "Use Processing Resolution 512 or 256 and close unused memory-heavy apps. "
@@ -258,10 +260,12 @@ class Runtime:
                     emit(
                         "progress",
                         progress=0.3,
-                        message=f"RAM/VRAM limit reached; retrying at {sizes[attempt + 1]} px",
+                        message=f"RAM/VRAM limit reached; retrying at {max(attempts[attempt + 1][1])} px",
                     )
                     continue
                 with Image.open(root / "raw.png") as raw:
+                    if raw.size != canvas:
+                        raise RuntimeError(f"Mage returned size {raw.size}; expected {canvas}.")
                     raw.crop((0, 0, *content)).resize(original.size, Image.Resampling.LANCZOS).save(
                         payload["output"]
                     )

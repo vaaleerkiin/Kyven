@@ -69,6 +69,17 @@ def shot(tmp_path):
     return request, source, provider, DlssService(registry)
 
 
+def test_color_managed_result_tags_model_space_in_float_exr(shot):
+    import OpenEXR
+
+    request, original, _, service = shot
+    transformed = replace(request, rgb_space="linear-rec709")
+    service.run(transformed)
+    with OpenEXR.File(str(request.output)) as result:
+        assert result.header()["kyvenRgbSpace"] == "linear-rec709"
+    np.testing.assert_array_equal(read_channels(request.output)["A"], original[..., 3])
+
+
 @pytest.mark.parametrize("mask_source", ["none", "source_alpha", "input"])
 def test_multilayer_input_decodes_once_and_matches_separate_guides(shot, monkeypatch, mask_source):
     import OpenEXR
@@ -600,7 +611,7 @@ def test_authenticated_dlss_endpoint_uses_existing_job_queue_and_durable_cache(s
     payload = {"source": str(request.source), "output": str(request.output),
                "worker": str(request.worker), "mask_source": "source_alpha"}
     try:
-        assert client.health()["api_version"] == 49
+        assert client.health()["api_version"] == 50
         with pytest.raises(KyvenClientError):
             KyvenClient(client.base_url, "y" * 32).submit_dlss(payload)
         with pytest.raises(KyvenClientError):

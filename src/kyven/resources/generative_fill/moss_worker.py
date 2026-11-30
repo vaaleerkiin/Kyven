@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import gc
 import json
-import math
 import sys
 import traceback
 from pathlib import Path
@@ -175,6 +174,7 @@ class Runtime:
         from moss_edit.components import load_moss_module
         from moss_edit.processing import decode_latents, encode_image, image_to_tensor
         from PIL import Image
+        from kyven.generative_fill.canvas import fill_canvases, resize_mask_coverage
 
         settings = dict(payload["settings"])
         # Release a resident DiT before text encoding to bound both RAM and VRAM.
@@ -185,25 +185,22 @@ class Runtime:
         settings["prompt"], translated = self.image_prompt(original_prompt, settings["seed"])
         operation = self.edit_operation(settings["prompt"])
         conditions = self.encode_prompt(settings["prompt"])
-        original = Image.open(payload["source"]).convert("RGB")
-        mask = Image.open(payload["mask"]).convert("L")
+        with Image.open(payload["source"]) as image:
+            original = image.convert("RGB")
+        with Image.open(payload["mask"]) as image:
+            mask = image.convert("L")
         maximum = min(settings["working_size"], 512) if payload.get("low_memory") else settings["working_size"]
-        sizes = [maximum]
-        if settings["oom_retry"] and maximum > 256:
-            sizes.append(max(256, min(512, maximum // 2)))
+        attempts = list(fill_canvases(original.size, maximum, settings["oom_retry"]))
         module = load_moss_module(self.models)
-        for attempt, size in enumerate(sizes):
+        for attempt, (content, canvas) in enumerate(attempts):
             try:
                 if self.device.type == "cuda":
                     torch.cuda.reset_peak_memory_stats()
-                scale = min(1.0, size / max(original.size))
-                content = tuple(max(1, round(v * scale)) for v in original.size)
-                canvas = tuple(max(16, math.ceil(v / 16) * 16) for v in content)
                 pixels = np.pad(np.asarray(original.resize(content, Image.Resampling.LANCZOS)),
                     ((0, canvas[1]-content[1]), (0, canvas[0]-content[0]), (0, 0)), mode="edge")
                 source = Image.fromarray(pixels)
                 selected = np.zeros((canvas[1], canvas[0]), dtype=np.float32)
-                selected[:content[1], :content[0]] = np.asarray(mask.resize(content, Image.Resampling.BOX)) > 0
+                selected[:content[1], :content[0]] = resize_mask_coverage(mask, content)
                 emit("progress", progress=0.12, message="Encoding source as MOSS Edit reference and masked diffusion constraint")
                 self.vae = module.AutoencoderKLFlux2.from_pretrained(self.models / "vae",
                     torch_dtype=torch.float32, local_files_only=True).requires_grad_(False).eval()
@@ -275,7 +272,7 @@ class Runtime:
             except torch.cuda.OutOfMemoryError:
                 self.editor = self.vae = None
                 release()
-                if attempt + 1 == len(sizes):
+                if attempt + 1 == len(attempts):
                     raise
                 emit("progress", progress=0.1, message="MOSS GPU memory exhausted; retrying with smaller canvas")
 

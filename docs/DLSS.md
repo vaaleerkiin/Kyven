@@ -59,7 +59,7 @@ Version to choose the output location. A blank folder reports an error and write
 
 | Input | Label | Meaning |
 | --- | --- | --- |
-| 0 | Source | Full-frame scene-linear RGB; Source alpha is preserved |
+| 0 | Source | Full-frame project-working RGB with Source alpha |
 | 1 | Motion | External **current-to-previous** displacement; required for Temporal |
 | 2 | Depth | Optional guide; default `depth.Z`, runtime assumes inverted depth |
 | 3 | Mask | Artist alpha guide; used when Mask Alpha Input is Mask Input |
@@ -67,6 +67,11 @@ Version to choose the output location. A blank folder reports an error and write
 Kyven also bundles [WAFT SmartVector](WAFT.md) as an independent motion-vector
 generator. Its output is separate from DLSS processing; check the current-to-previous
 direction, channel mapping and units required by DLSS before using an external field.
+
+Under OCIO, DLSS converts Source RGB to linear Rec.709 float for processing and
+tags the result EXR so Nuke converts it back to the current working space.
+Native Nuke mode or an unavailable OCIO transform uses the incoming float RGB.
+EXRs made before color tagging continue to read as their original numeric RGB.
 
 ## Quick start
 
@@ -82,7 +87,7 @@ the selected motion, depth and active mask channels. The server reads it once an
 the decoded channels for all guides. Transport remains 32-bit float with lossless ZIP
 compression: HDR, negative values, alpha and vectors retain their precision. Packing
 reduces file/open overhead; size savings depend on the shot and connected channels.
-Update/restart both Nuke and the Kyven server (API 49). Reopening the script or upgrading
+Update/restart both Nuke and the Kyven server (API 50). Reopening the script or upgrading
 the DLSS node installs the new writer while preserving its UUID, connections and settings.
 
 **Load Cache** reads an existing public result sequence from Cache Folder / Name / Version

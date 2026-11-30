@@ -87,7 +87,7 @@ REFINE = {
 
 INPAINT = {
     "model": "Selects the LaMa object-removal model. Connect Source and a mask with white over the area to replace. The Fast model uses a fixed 512 x 512 input; a tight crop helps preserve useful detail.",
-    "in_colorspace": "Colorspace of the source image entering the inpaint conversion. Match the actual incoming image so model input and returned RGB are converted correctly; a mismatch can shift brightness or color.",
+    "in_colorspace": "Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs.",
     "preprocess_mask": "Applies Invert, Threshold and Model Mask Grow before sending the mask to LaMa. Disable to use the input mask without these preprocessing adjustments. Use Preview Model Mask to inspect what is sent.",
     "invert_mask": "Swaps wanted and unwanted areas when mask preprocessing is enabled. LaMa replaces white areas and preserves black areas. Enable if your input mask marks the area to keep instead.",
     "mask_threshold": "Cutoff used to turn the preprocessed mask into the model's removal area. Raising it excludes weaker gray mask pixels; lowering it includes more of the soft edge. Check Preview Model Mask while adjusting.",

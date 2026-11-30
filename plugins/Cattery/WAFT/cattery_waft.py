@@ -3,7 +3,35 @@ from pathlib import Path
 
 import nuke
 
+from waft_project_color import PROJECT_KNOBS, configure_ocio, native_input_space, project_rgb
+
 _updating = False
+_color_callbacks = False
+
+
+def _configure_input_color(node):
+    native = node.node('Colorspace1')
+    bridge = node.node('WAFTWorkingToModelLinear')
+    if native is None or bridge is None:
+        return
+    selected = native_input_space(nuke, native)
+    configure_ocio(bridge, project_rgb(nuke) if selected == 'RGB' else None)
+
+
+def _refresh_project_color():
+    try:
+        nodes = nuke.allNodes(group=nuke.root(), recurseGroups=True)
+    except ValueError:
+        return
+    for node in nodes:
+        if node.knob('WAFT') is not None and hasattr(node, 'node'):
+            _configure_input_color(node)
+
+
+def _project_knob_changed():
+    knob = nuke.thisKnob()
+    if knob is not None and knob.name() in PROJECT_KNOBS:
+        _refresh_project_color()
 
 
 def _replace_inference(node, inference, path, gpu):
@@ -72,8 +100,14 @@ def style_node(node):
 
 
 def on_create():
+    global _color_callbacks
     node = nuke.thisNode()
+    if not _color_callbacks:
+        nuke.addKnobChanged(_project_knob_changed, nodeClass='Root')
+        nuke.addOnScriptLoad(_refresh_project_color)
+        _color_callbacks = True
     style_node(node)
+    _configure_input_color(node)
     if 'kyven_logo' in node.knobs():
         logo = (Path(__file__).resolve().parent / 'kyven_logo.png').as_posix()
         node['kyven_logo'].setValue(
@@ -92,3 +126,5 @@ def knob_changed():
     knob = nuke.thisKnob()
     if knob is not None and knob.name() in ('precision', 'useGPUIfAvailable'):
         _select_model(node)
+    elif knob is not None and knob.name() in ('in_colorspace', 'colorspace_in'):
+        _configure_input_color(node)

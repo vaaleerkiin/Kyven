@@ -39,8 +39,11 @@ All branding assets are included in this portable folder.
 New nodes use the name `KyvenWAFT`, with a plain graph tile and the logo confined
 to the menu and properties header. Section headings occupy separate rows.
 
-Connect an image sequence to the single input. Set **Input Colorspace** to the
-source colorspace; the internal graph converts frames to sRGB for inference.
+Connect an image sequence to the single input. The default **Input Colorspace**
+follows the Nuke project working space and converts it to model sRGB. Choose
+Rec.709 or another built-in encoding for explicitly encoded inputs. Unavailable
+OCIO transforms fall back to the built-in Nuke transfer. Vector output retains
+its numeric displacement values.
 Adjacent source frames must be available. At sequence boundaries, neighboring
 frame selection follows the Read node's range settings.
 

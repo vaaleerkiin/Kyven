@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
+
 CONTRACT = "multilayer-exr-v1"
 MOTION = tuple("kyven_dlss_motion." + c for c in ("x", "y", "forward_x", "forward_y"))
 DEPTH = "kyven_dlss_depth.Z"
@@ -57,7 +59,11 @@ def ensure_graph(nuke: Any, node: Any) -> Any:
             source.setInput(0, nuke.toNode("Source"))
             source["operation"].setValue("keep")
             source["channels"].setValue("rgba")
+        pair = project_rgb(nuke)
         previous = source
+        if pair is not None or nuke.toNode("KyvenDlssRGBTo709") is not None:
+            previous = ocio_bridge(nuke, "KyvenDlssRGBTo709", source)
+            configure_ocio(previous, pair)
         for name in ("Motion", "Depth", "Mask"):
             copy = nuke.toNode("KyvenDlssPack" + name)
             if copy is None:
@@ -76,8 +82,6 @@ def ensure_graph(nuke: Any, node: Any) -> Any:
         bounds.setInput(0, previous)
         writer = nuke.toNode(WRITER)
         if writer is None:
-            from kyven_nuke.color_management import set_data_io
-
             writer = nuke.nodes.Write(name=WRITER)
             writer["file_type"].setValue("exr")
             writer["channels"].setValue("all")
@@ -85,7 +89,7 @@ def ensure_graph(nuke: Any, node: Any) -> Any:
             writer["compression"].setValue("Zip (16 scanlines)")
             writer["interleave"].setValue("channels, layers and views")
             writer["autocrop"].setValue(False)
-            set_data_io(writer)
+        set_data_io(writer)
         writer.setInput(0, bounds)
         for name in ("Source", "Motion", "Depth", "Mask"):
             legacy = nuke.toNode("KyvenDlss" + name + "Write")
@@ -131,6 +135,9 @@ def configure(nuke: Any, node: Any, settings: dict[str, Any]) -> Any:
 
 def payload(node: Any, settings: dict[str, Any], path: Path) -> dict[str, Any]:
     result: dict[str, Any] = {"source": str(path)}
+    bridge = node.node("KyvenDlssRGBTo709") if hasattr(node, "node") else None
+    if bridge is not None and not bridge["disable"].value():
+        result["rgb_space"] = "linear-rec709"
     if node.input(1) is not None:
         result.update(motion=str(path), motion_x=MOTION[0], motion_y=MOTION[1])
         if settings.get("temporal") and settings.get("motion_consistency"):

@@ -161,7 +161,17 @@ layout = [
     controls['cleanup_range'], ' cleanup_range 0.25',
 ]
 text = text[:ui_start] + '\n'.join(layout) + text[ui_end:]
+text = text.replace(' Colorspace {\n', ''' OCIOColorSpace {
+  disable true
+  name WAFTWorkingToModelLinear
+ }
+ Colorspace {
+''', 1)
 (target / 'WAFT.gizmo').write_text(text, encoding='utf-8')
+repository = ROOT.parents[1]
+shutil.copyfile(repository / 'hosts/nuke/kyven_nuke/project_color.py',
+                target / 'waft_project_color.py')
+shutil.copyfile(repository / 'plugins/Cattery/WAFT/cattery_waft.py', target / 'cattery_waft.py')
 (target / 'cat.json').write_text(json.dumps({
     'minimum_nuke_version_required': 16.0,
     'version': 5,
@@ -169,7 +179,7 @@ text = text[:ui_start] + '\n'.join(layout) + text[ui_end:]
     'description': 'Warping-Alone Field Transforms. WAFT-a1, motion and SmartVector outputs.',
     'cats': [{'filepath': 'WAFT.gizmo', 'name': 'WAFT', 'icon': 'WAFT.png'}]
 }, indent=4))
-icons = ROOT.parents[1] / 'hosts/nuke/icons'
+icons = repository / 'hosts/nuke/icons'
 for suffix in ['.png', '@2x.png']:
     shutil.copyfile(icons / 'kyven_logo_icon.png', target / ('WAFT' + suffix))
 shutil.copyfile(icons / 'kyven_logo.png', target / 'kyven_logo.png')

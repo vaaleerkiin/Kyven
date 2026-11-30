@@ -10,7 +10,9 @@ from typing import Any
 
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.client import NukeKyvenClientError
-from kyven_nuke.color_management import set_data_io
+from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
+from kyven_nuke.project_color import colorspace_has_error as _colorspace_has_error
+from kyven_nuke.project_color import native_input_space
 from kyven_nuke.input_cache import current_input, prepare_range, use_input
 from kyven_nuke.node import (
     _add_knob,
@@ -104,21 +106,16 @@ def _set_colorspace(node: Any, knob_name: str, value: str) -> None:
         return
 
 
-def _colorspace_has_error(value: object) -> bool:
-    return str(value).strip().lower().startswith("error:")
+_COLOR_CALLBACK = (
+    'if nuke.thisKnob().name() == "colorspace_in":\n'
+    '    kyven_nuke.inpaint_node.sync_native_color_transforms()'
+)
 
 
-def _restore_native_input_colorspace(nuke: Any, transform: Any) -> None:
-    """Reset an invalid explicit name to Nuke's native Colorspace default."""
-
-    knob = transform["colorspace_in"]
-    if not _colorspace_has_error(knob.value()):
-        return
-    probe = nuke.nodes.Colorspace(name="KyvenColorspaceDefaultProbe")
-    try:
-        knob.setValue(probe["colorspace_in"].getValue())
-    finally:
-        nuke.delete(probe)
+def sync_native_color_transforms() -> None:
+    """Update both inverse transforms after an internal Colorspace edit."""
+    nuke = _nuke()
+    _configure_color_io(nuke.thisGroup())
 
 
 def _input_colorspace(node: Any) -> str:
@@ -135,13 +132,18 @@ def _configure_color_read(read: Any) -> None:
 
 
 def _configure_color_io(node: Any) -> None:
-    """Mirror Cattery LaMa's selected-space -> sRGB -> selected-space graph."""
+    """Encode model sRGB and return generated RGB to the input's working space."""
 
     source_writer = _inside(node, "KyvenInpaintSourceWrite")
     if source_writer is None:
         return
-    selected = _input_colorspace(node)
     input_transform = _inside(node, "KyvenInputToSRGB")
+    if input_transform is None:
+        return
+    callback = input_transform.knob("knobChanged")
+    if callback is not None and callback.value() != _COLOR_CALLBACK:
+        callback.setValue(_COLOR_CALLBACK)
+    selected = native_input_space(_nuke(), input_transform)
     _set_colorspace(input_transform, "colorspace_out", CATTERY_MODEL_COLORSPACE)
     for name in ("KyvenResultFromSRGB", "KyvenPatchFromSRGB"):
         transform = _inside(node, name)
@@ -152,6 +154,29 @@ def _configure_color_io(node: Any) -> None:
         read = _inside(node, name)
         if read is not None:
             set_data_io(read)
+    nuke = _nuke()
+    pair = project_rgb(nuke) if selected == "RGB" else None
+    node.begin()
+    try:
+        entering = ocio_bridge(nuke, "KyvenWorkingToModelLinear", nuke.toNode("Source"))
+        input_transform.setInput(0, entering)
+        active = configure_ocio(entering, pair)
+        inverse = []
+        for kind in ("Result", "Patch"):
+            transform = nuke.toNode(f"Kyven{kind}FromSRGB")
+            switch = nuke.toNode(f"Kyven{kind}Switch")
+            if transform is not None and switch is not None:
+                bridge = ocio_bridge(nuke, f"Kyven{kind}ToWorking", transform)
+                inverse.append(bridge)
+                active = configure_ocio(bridge, pair, inverse=True) and active
+                # A switch only uses input 1 when a cached result is attached.
+                if switch.input(1) is not None:
+                    switch.setInput(1, bridge)
+        if not active:
+            for bridge in (entering, *inverse):
+                configure_ocio(bridge, None)
+    finally:
+        node.end()
 
 
 def _ensure_input_order(node: Any) -> None:
@@ -406,15 +431,10 @@ def _ensure_inpaint_preview_graph(node: Any) -> None:
         # Cattery leaves colorspace_in untouched. Nuke then supplies its
         # configuration-aware native Linear/working default. Explicitly
         # assigning the display label "Linear" is invalid in some OCIO configs.
-        _restore_native_input_colorspace(nuke, input_to_srgb)
         _set_colorspace(input_to_srgb, "colorspace_out", CATTERY_MODEL_COLORSPACE)
         if "knobChanged" in input_to_srgb.knobs():
-            input_to_srgb["knobChanged"].setValue(
-                'selected = nuke.thisNode()["colorspace_in"].value()\n'
-                'for name in ("KyvenResultFromSRGB", "KyvenPatchFromSRGB"):\n'
-                '    target = nuke.toNode(name)\n'
-                '    if target is not None: target["colorspace_out"].setValue(selected)'
-            )
+            input_to_srgb["knobChanged"].setValue(_COLOR_CALLBACK)
+        selected_colorspace = native_input_space(nuke, input_to_srgb)
         result_switch = nuke.toNode("KyvenResultSwitch")
         result_opaque = nuke.toNode("KyvenResultOpaque")
         if result_opaque is None:
@@ -426,7 +446,6 @@ def _ensure_inpaint_preview_graph(node: Any) -> None:
         if patch_switch is None:
             patch_switch = nuke.nodes.Switch(name="KyvenPatchSwitch")
             patch_switch.setInput(0, source)
-        selected_colorspace = str(input_to_srgb["colorspace_in"].value())
         result_from_srgb = nuke.toNode("KyvenResultFromSRGB")
         if result_from_srgb is None:
             result_from_srgb = nuke.nodes.Colorspace(name="KyvenResultFromSRGB")
@@ -561,6 +580,8 @@ def _ensure_inpaint_preview_graph(node: Any) -> None:
     if generative_fill:
         from kyven_nuke.generative_fill_node import _ensure_fill_graph
         _ensure_fill_graph(node)
+    else:
+        _configure_color_io(node)
 
 
 def _apply(
@@ -610,6 +631,15 @@ def _apply(
     _refresh_node_output(node)
 
 
+def _prepare_input_export_graph(node: Any) -> None:
+    if _inside(node, "KyvenInpaintModelMaskWrite") is None:
+        _ensure_inpaint_preview_graph(node)
+    elif "qwen_system_prompt" in node.knobs() and _inside(node, "KyvenFillModelMaskFormat") is None:
+        from kyven_nuke.generative_fill_node import _ensure_fill_graph
+        _ensure_fill_graph(node)
+    _configure_color_io(node)
+
+
 def process_current_frame_for_node(
     node: Any,
     live: bool = False,
@@ -626,9 +656,7 @@ def process_current_frame_for_node(
         if not live:
             nuke.message(f"Kyven {display_name} needs Source and Mask inputs.")
         return
-    if _inside(node, "KyvenInpaintModelMaskWrite") is None:
-        _ensure_inpaint_preview_graph(node)
-    _configure_color_io(node)
+    _prepare_input_export_graph(node)
     frame = int(nuke.frame())
     source_path, mask_path, model_mask_path, output_path, processed_mask_path, patch_path = _paths(node, frame)
     source_path.parent.mkdir(parents=True, exist_ok=True)
@@ -749,9 +777,7 @@ def process_frame_range_for_node(
     first = int(node["range_first"].value()); last = int(node["range_last"].value())
     if source is None or mask is None: nuke.message("Connect Source and Mask first."); return
     if last < first: nuke.message("Range Last must be equal to or greater than Range First."); return
-    if _inside(node, "KyvenInpaintModelMaskWrite") is None:
-        _ensure_inpaint_preview_graph(node)
-    _configure_color_io(node)
+    _prepare_input_export_graph(node)
     root = _cache_work_root(node) if _uses_artist_cache(node) else _cache_root(node)
     source_root = root / "source" if _uses_artist_cache(node) else root
     source_root.mkdir(parents=True, exist_ok=True)
@@ -932,8 +958,17 @@ def create_read_from_current_result() -> None:
     read["label"].setValue("Kyven cached result")
     read.setXpos(node.xpos() + 140)
     read.setYpos(node.ypos() + 120)
-    read.setSelected(True)
-    _set_status(node.fullName(), f"Created Read: {read.name()}")
+    set_data_io(read)
+    selected = _input_colorspace(node)
+    native = nuke.nodes.Colorspace(name="KyvenDetachedDecodeSRGB", inputs=[read],
+                                  colorspace_in="sRGB", colorspace_out=selected)
+    bridge = nuke.nodes.OCIOColorSpace(name="KyvenDetachedSRGBToWorking", inputs=[native],
+                                      disable=True)
+    native.setXYpos(read.xpos(), read.ypos() + 70)
+    bridge.setXYpos(read.xpos(), native.ypos() + 55)
+    configure_ocio(bridge, project_rgb(nuke) if selected == "RGB" else None, inverse=True)
+    bridge.setSelected(True)
+    _set_status(node.fullName(), f"Created color-managed Read: {read.name()}")
 
 
 def delete_this_node_cache() -> None:
@@ -1046,7 +1081,8 @@ def _ensure_input_color_control(node: Any) -> None:
     nuke = _nuke()
     if "in_colorspace" not in node.knobs():
         colorspace = nuke.Link_Knob("in_colorspace", "Input Colorspace")
-        colorspace.setTooltip("Define the colorspace that the input image is in.")
+        colorspace.setTooltip("Linear follows the project's working space, including ACES. "
+                              "Choose sRGB, Rec.709 or another encoding to override it.")
         _add_knob(nuke, node, colorspace)
     try:
         # Use the actual Link_Knob, not its resolved target Enumeration_Knob.

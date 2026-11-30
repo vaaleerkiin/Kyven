@@ -10,11 +10,12 @@ import argparse
 import contextlib
 import gc
 import json
-import math
 import re
 import sys
 import traceback
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 PROTOCOL = sys.stdout
 
@@ -349,22 +350,18 @@ class Runtime:
             original = image.convert("RGB")
         with Image.open(payload["mask"]) as image:
             edit_mask = image.convert("L")
+        from kyven.generative_fill.canvas import fill_canvases, resize_mask_coverage
+
         maximum = min(settings["working_size"], 512) if payload.get("low_memory") else settings["working_size"]
-        sizes = [maximum]
-        if settings["oom_retry"] and maximum > 256:
-            sizes.append(max(256, min(512, maximum // 2)))
+        attempts = list(fill_canvases(original.size, maximum, settings["oom_retry"]))
         retried = False
-        for attempt, maximum in enumerate(sizes):
-            scale = min(1.0, maximum / max(original.size))
-            content = tuple(max(1, round(v * scale)) for v in original.size)
-            canvas = tuple(max(16, math.ceil(v / 16) * 16) for v in content)
+        for attempt, (content, canvas) in enumerate(attempts):
             # Preserve aspect ratio; pad to the latent grid instead of stretching.
             resized = original.resize(content, Image.Resampling.LANCZOS)
             source = Image.fromarray(np.pad(np.asarray(resized),
                 ((0, canvas[1] - content[1]), (0, canvas[0] - content[0]), (0, 0)), mode="edge"))
             # Keep any thin selected feature alive when reducing resolution.
-            reduced_mask = edit_mask.resize(content, Image.Resampling.BOX)
-            selected = np.asarray(reduced_mask) > 0
+            selected = resize_mask_coverage(edit_mask, content)
             mask = Image.new("L", canvas, 255)  # upstream: white = keep, black = edit
             mask.paste(Image.fromarray(np.where(selected, 0, 255).astype(np.uint8)), (0, 0))
             self.pipe.vae.tile_sample_min_size = settings["vae_tile_size"]
@@ -398,7 +395,7 @@ class Runtime:
                 self.pipe.vae.to("cpu")
                 adapter = None
                 self.cleanup()
-                if attempt + 1 == len(sizes):
+                if attempt + 1 == len(attempts):
                     raise RuntimeError("Not enough VRAM for Generative Fill, even at the reduced size.") from None
                 retried = True
                 emit("progress", progress=0.3, message="VRAM limit reached; retrying a smaller crop")
