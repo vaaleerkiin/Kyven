@@ -3,6 +3,7 @@
 import os
 import subprocess
 from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -31,7 +32,7 @@ class MageProvider(KleinLanPaintProvider):
         return InpaintCapabilities(
             MAGE_PROVIDER_ID,
             "Mage-Flow Edit Turbo Q6",
-            "1.4.0",
+            "1.8.0",
             manifest_checksum(MAGE_PROVIDER_ID),
             "MIT; Apache-2.0 encoder; NVIDIA CUDA redistributables",
             "https://github.com/microsoft/Mage/blob/main/LICENSE",
@@ -45,6 +46,9 @@ class MageProvider(KleinLanPaintProvider):
     def predict(self, request, cancellation):
         self._settings = asdict(request.fill)
         return super().predict(request, cancellation)
+
+    def enhance_with_context(self, request, cancellation, context_image: Path):
+        return self._enhance(request, cancellation, context_image)
 
     def unload(self):
         # Cancelling the IPC worker must also stop its active CUDA/LLM child.

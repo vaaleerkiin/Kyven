@@ -103,6 +103,12 @@ def ensure_controls(node: Any, mage: bool) -> None:
         node.addKnob(ready)
     node["fill_native_ready"].setExpression(
         '[python {kyven_nuke.generative_fill_post.native_ready(nuke.thisNode())}] + 0*frame')
+    if "fill_crop_ready" not in node.knobs():
+        ready = nuke.Boolean_Knob("fill_crop_ready", "Mage Crop Available")
+        ready.setVisible(False)
+        node.addKnob(ready)
+    node["fill_crop_ready"].setExpression(
+        '[python {kyven_nuke.generative_fill_post.crop_ready(nuke.thisNode())}] + 0*frame')
     if mage:
         node["edge_softness"].setTooltip(
             "Ordinary Gaussian Blur after Grow / Erode, in Source pixels. "
@@ -115,18 +121,14 @@ def ensure_controls(node: Any, mage: bool) -> None:
         node["create_result_read"].setLabel("Create Result Read")
 
 
-def native_ready(node: Any) -> int:
-    """One file check per knob evaluation, never per pixel or a model request."""
+def crop_ready(node: Any) -> int:
+    """Mage RGBA patches carry crop coverage independently of Lab matching."""
     if not str(node["model"].value()).startswith("Mage-Flow Edit Turbo"):
         return 0
-    read = node.node("KyvenFillLabRead")
-    if read is None or not str(read["file"].value()):
-        return 0
     nuke = _nuke()
-    path = nuke.filename(read, nuke.REPLACE)
     raw = node.node("KyvenPatchRead")
-    raw_path = nuke.filename(raw, nuke.REPLACE) if raw is not None else None
-    if not path or not raw_path or not os.path.isfile(path):
+    raw_path = nuke.filename(raw, nuke.REPLACE) if raw is not None and raw["file"].value() else None
+    if not raw_path:
         return 0
     try:
         # Native patches carry crop coverage in RGBA. Legacy/FLUX RGB patches
@@ -136,6 +138,16 @@ def native_ready(node: Any) -> int:
         return int(len(header) == 26 and header[:8] == b"\x89PNG\r\n\x1a\n" and header[25] == 6)
     except OSError:
         return 0
+
+
+def native_ready(node: Any) -> int:
+    """The Lab controls also require a matching sidecar for this frame."""
+    read = node.node("KyvenFillLabRead")
+    if read is None or not read["file"].value():
+        return 0
+    nuke = _nuke()
+    path = nuke.filename(read, nuke.REPLACE)
+    return int(bool(path and os.path.isfile(path) and crop_ready(node)))
 
 
 def ensure_graph(node: Any) -> None:
@@ -206,22 +218,22 @@ def ensure_graph(node: Any) -> None:
     feather.setInput(1, raw)
     for i, channel in enumerate(("r", "g", "b", "a")):
         feather[f"expr{i}"].setValue(
-            f"clamp(B{channel},0,1)*(parent.fill_native_ready ? clamp(Aa,0,1) : 1)")
+            f"clamp(B{channel},0,1)*(parent.fill_crop_ready ? clamp(Aa,0,1) : 1)")
     alpha = get("Switch", "KyvenFillLiveAlpha")
     alpha.setInput(0, nuke.toNode("KyvenFillClippedMask"))
     alpha.setInput(1, feather)
-    alpha["which"].setExpression("parent.fill_native_ready")
+    alpha["which"].setExpression("parent.fill_crop_ready")
     nuke.toNode("KyvenPatchMaskAlpha").setInput(1, alpha)
     public = get("Switch", "KyvenFillLivePublicMask")
     public.setInput(0, nuke.toNode("KyvenFillPublicMask"))
     public.setInput(1, feather)
-    public["which"].setExpression("parent.fill_native_ready")
+    public["which"].setExpression("parent.fill_crop_ready")
     nuke.toNode("KyvenGeneratedPatch").setInput(1, public)
     nuke.toNode("KyvenResultSourceAlpha").setInput(1, public)
     preview = get("Switch", "KyvenFillResultMaskPreview")
     preview.setInput(0, blur)
     preview.setInput(1, feather)
-    preview["which"].setExpression("parent.fill_native_ready")
+    preview["which"].setExpression("parent.fill_crop_ready")
     output = nuke.toNode("KyvenOutputSwitch")
     output.setInput(7, preview)
     output["which"].setExpression(

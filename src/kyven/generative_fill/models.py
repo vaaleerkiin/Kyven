@@ -48,6 +48,7 @@ class FillSettings:
     seam_width: int = 24
     moss_guidance: float = 4.0
     native_postprocess: bool = False
+    mage_detail_pass: bool = True
 
     def validate(self) -> None:
         if not isinstance(self.prompt, str) or not self.prompt.strip() or len(self.prompt) > 16000:
@@ -79,6 +80,8 @@ class FillSettings:
             _invalid("OOM retry must be a boolean.")
         if type(self.native_postprocess) is not bool:
             _invalid("Native postprocessing must be a boolean.")
+        if type(self.mage_detail_pass) is not bool:
+            _invalid("Mage detail pass must be a boolean.")
         if self.color_match_mode not in {"auto", "context", "background", "off"}:
             _invalid("Color matching must be auto, context, background or off.")
         if self.seamless_blend not in {"auto", "on", "off"}:
@@ -133,12 +136,19 @@ class GenerativeFillRequest(InpaintRequest):
         return None
 
     def canonical(self) -> dict[str, Any]:
+        common = InpaintRequest.canonical(self)
         settings = asdict(self.fill)
         if not self.fill.native_postprocess:
             settings.pop("native_postprocess")
+        else:
+            common.update(edge_softness=0, edge_color_match=0, mask_grow=0, mask_threshold=0)
+            settings.update(blend_margin=0, mask_overlap=0, color_match=1.0, color_match_mode="off",
+                            color_match_radius=64, seamless_blend="off", seam_repair="off", seam_width=24)
+        if self.provider_id != MAGE_PROVIDER_ID:
+            settings.pop("mage_detail_pass")
         if self.provider_id == PROVIDER_ID:
             settings.pop("moss_guidance")
-        return {**InpaintRequest.canonical(self), "fill": settings,
+        return {**common, "fill": settings,
                 "preserve_input_mask": True, "fill_mask_sampling_version": 2}
 
 
@@ -152,10 +162,14 @@ class EnhancePromptRequest:
     seed: int = 42
     timeout_seconds: int = 600
     provider_id: str = PROVIDER_ID
+    context: GenerativeFillRequest | None = None
 
     def validate(self) -> None:
         if self.provider_id not in FILL_PROVIDERS:
             _invalid("Choose a supported prompt enhancement model.")
+        if self.context is not None and (
+                self.provider_id != MAGE_PROVIDER_ID or self.context.provider_id != MAGE_PROVIDER_ID):
+            _invalid("Image-aware prompt improvement requires Mage.")
         if not isinstance(self.prompt, str) or not self.prompt.strip() or len(self.prompt) > 16000:
             _invalid("Enter a prompt of 1 to 16000 characters.")
         if not isinstance(self.system_prompt, str) or len(self.system_prompt) > 16000:
@@ -173,7 +187,11 @@ class EnhancePromptRequest:
             _invalid("Qwen seed or timeout is out of range.")
 
     def canonical(self) -> dict[str, Any]:
-        return asdict(self)
+        settings = asdict(self)
+        settings.pop("context")
+        if self.context is not None:
+            settings["context"] = self.context.canonical()
+        return settings
 
 
 def working_dimensions(width: int, height: int, maximum: int) -> tuple[int, int]:

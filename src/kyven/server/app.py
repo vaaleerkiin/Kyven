@@ -27,7 +27,7 @@ from kyven.segment.providers.registry import ProviderRegistry
 from kyven.server.jobs import JobManager
 
 MAX_REQUEST_BYTES = 1024 * 1024
-SERVER_API_VERSION = 50
+SERVER_API_VERSION = 52
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,6 +248,11 @@ def _handler_type(
                     return
                 if path == "/v1/preview/inpaint-mask":
                     self._send(HTTPStatus.OK, prepare_inpaint_mask_preview(payload))
+                    return
+                if path == "/v1/preview/fill-context":
+                    from kyven.inpaint.service import preview_fill_context
+                    request = manager.generative_fill_request_from_payload(payload)
+                    self._send(HTTPStatus.OK, preview_fill_context(request))
                     return
                 if path.startswith("/v1/jobs/") and path.endswith("/cancel"):
                     job_id = path.removeprefix("/v1/jobs/").removesuffix("/cancel")

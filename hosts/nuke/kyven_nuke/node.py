@@ -49,6 +49,8 @@ _PROCESS_CONTROL_NAMES = (
     "live_mode",
     "process_frame",
     "process_range",
+    "improve_prompt",
+    "fill_preview_context",
     "propagate_backward",
     "propagate_both",
     "propagate_forward",

@@ -515,7 +515,12 @@ class JobManager:
 
     def submit_prompt_enhance(self, payload: dict[str, Any]) -> str:
         try:
-            request = EnhancePromptRequest(**payload)
+            settings = dict(payload)
+            context = settings.pop("context", None)
+            if context is not None and not isinstance(context, dict):
+                raise TypeError("Image context must be a Generative Fill payload.")
+            image_context = self.generative_fill_request_from_payload(context) if context is not None else None
+            request = EnhancePromptRequest(**settings, context=image_context)
             request.validate()
         except (TypeError, ValueError) as exc:
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Invalid prompt enhancement request.",

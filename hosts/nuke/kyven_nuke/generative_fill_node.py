@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import threading
-import time
 from typing import Any
 
+from kyven_nuke import generative_fill_context as context
 from kyven_nuke import generative_fill_post as post
 from kyven_nuke import inpaint_node
 from kyven_nuke.node import (
@@ -69,6 +69,18 @@ def _ensure_model_control(node: Any) -> None:
         if name in node.knobs():
             node[name].setVisible(False)
     mage = _model_id(node) == MAGE_PROVIDER_ID
+    if "fill_mage_detail_pass" not in node.knobs() and "generation_timeout" in node.knobs():
+        detail = _nuke().Boolean_Knob("fill_mage_detail_pass", "Auto High-Res Detail Pass")
+        detail.setValue(True)
+        node.addKnob(detail)
+        _place_knob_after(node, "fill_mage_detail_pass", "generation_timeout")
+    if "fill_mage_detail_pass" in node.knobs():
+        detail = node["fill_mage_detail_pass"]
+        detail.setLabel("Auto High-Res Detail Pass")
+        detail.setTooltip("Above 1024 px, broad removals use a 768 px draft and a detail pass. "
+                          "Other edits use the selected size directly. If refinement runs out of "
+                          "memory, Retry Smaller keeps the draft.")
+        detail.setVisible(mage)
     if "fill_is_mage" not in node.knobs():
         flag = _nuke().Boolean_Knob("fill_is_mage", "Mage Backend")
         flag.setVisible(False)
@@ -228,7 +240,7 @@ def _payload(node: Any, *args: Any, frame: int | None = None) -> dict[str, Any]:
         "color_match": float(node["fill_color_match"].value()) if "fill_color_match" in node.knobs() else 1.0,
         "color_match_mode": str(node["fill_color_mode"].value()).lower() if "fill_color_mode" in node.knobs() else "auto",
         "color_match_radius": int(node["fill_color_radius"].value()) if "fill_color_radius" in node.knobs() else 64,
-        "blend_margin": int(node["fill_blend_margin"].value()) if "fill_blend_margin" in node.knobs() and _model_id(node) == MAGE_PROVIDER_ID else 0,
+        "blend_margin": 0,
         "mask_overlap": int(node["fill_mask_overlap"].value()) if "fill_mask_overlap" in node.knobs() else 32,
         "seamless_blend": str(node["fill_seamless_blend"].value()).lower() if "fill_seamless_blend" in node.knobs() else "auto",
         "moss_guidance": float(node["moss_guidance"].value()) if "moss_guidance" in node.knobs() else 4.0,
@@ -245,6 +257,9 @@ def _payload(node: Any, *args: Any, frame: int | None = None) -> dict[str, Any]:
                                color_match_mode="off", color_match_radius=64)
         payload["fill"]["seam_repair"] = "off"
         payload["fill"]["seamless_blend"] = "off"
+        payload["fill"]["mage_detail_pass"] = (
+            "fill_mage_detail_pass" not in node.knobs() or bool(node["fill_mage_detail_pass"].value())
+        )
     return payload
 
 
@@ -253,6 +268,8 @@ def process_current_frame(node: Any | None = None, live: bool = False) -> None:
     if not str(node["prompt"].value()).strip():
         _set_status(str(node.fullName()), "Enter a prompt before generating.")
         return
+    if "fill_context_active" in node.knobs():
+        node["fill_context_active"].setValue(False)
     inpaint_node.process_current_frame_for_node(
         node, live=live, payload_builder=_payload,
         submit_method="submit_generative_fill", display_name="Generative Fill",
@@ -264,13 +281,16 @@ def process_frame_range() -> None:
     if not str(node["prompt"].value()).strip():
         _set_status(str(node.fullName()), "Enter a prompt before generating.")
         return
+    if "fill_context_active" in node.knobs():
+        node["fill_context_active"].setValue(False)
     inpaint_node.process_frame_range_for_node(
         node, payload_builder=_payload, submit_method="submit_generative_fill",
         display_name="Generative Fill",
     )
 
 
-def _apply_improved_prompt(node_name: str, original: str, improved: str, job_id: str) -> None:
+def _apply_improved_prompt(node_name: str, original: str, improved: str, job_id: str,
+                           mode: str, frame_context: tuple | None) -> None:
     node = _operation_node(node_name)
     if node is None or str(node["kyven_job_id"].value()) != job_id:
         return
@@ -283,10 +303,14 @@ def _apply_improved_prompt(node_name: str, original: str, improved: str, job_id:
         node["improved_prompt"].setValue(improved)
         _set_status(node_name, "Improved text saved in Advanced; your newer prompt was kept.")
         return
+    if frame_context is not None and frame_context != (int(_nuke().frame()), context._signature(node)):
+        node["improved_prompt"].setValue(improved)
+        _set_status(node_name, "The frame or crop changed. Improved text was saved in Advanced.")
+        return
     node["original_prompt"].setValue(original)
     node["prompt"].setValue(improved)
     node["improved_prompt"].setValue(improved)
-    _set_status(node_name, "Prompt improved locally. Restore Original can undo this change.")
+    _set_status(node_name, f"Prompt improved {mode}. Restore Original can undo this change.")
 
 
 def improve_prompt() -> None:
@@ -296,11 +320,7 @@ def improve_prompt() -> None:
     if not original.strip():
         _set_status(str(node.fullName()), "Enter a prompt to improve.")
         return
-    if not _begin_node_operation(node):
-        return
     name = str(node.fullName())
-    with inpaint_node._export_cancel_lock:
-        inpaint_node._export_cancellations.discard(name)
     settings = {
         "provider_id": _model_id(node),
         "prompt": original, "system_prompt": str(node["qwen_system_prompt"].value()),
@@ -309,7 +329,25 @@ def improve_prompt() -> None:
         "top_p": float(node["qwen_top_p"].value()), "seed": int(node["seed"].value()),
         "timeout_seconds": int(node["qwen_timeout"].value()),
     }
-    _set_status(name, "Improving prompt with the selected model's Qwen encoder...")
+    if not _begin_node_operation(node):
+        return
+    with inpaint_node._export_cancel_lock:
+        inpaint_node._export_cancellations.discard(name)
+    _set_status(name, "Improving prompt locally…")
+    frame_context = None
+    if (settings["provider_id"] == MAGE_PROVIDER_ID
+            and node.input(inpaint_node.SOURCE_INPUT) is not None
+            and node.input(inpaint_node.MASK_INPUT) is not None):
+        try:
+            frame = int(nuke.frame())
+            settings["context"] = context.frame_payload(nuke, node, frame)
+            frame_context = (frame, context._signature(node))
+            _set_status(name, "Improving prompt with the current crop and mask…")
+        except Exception:  # noqa: BLE001 - text improvement remains available after export failure
+            if inpaint_node._export_cancelled(name):
+                _set_busy(name, False)
+                _set_status(name, "Prompt improvement cancelled.")
+                return
 
     def work() -> None:
         try:
@@ -318,19 +356,20 @@ def improve_prompt() -> None:
                 raise RuntimeError("Prompt improvement cancelled.")
             job_id = client.submit_prompt_enhance(settings)
             nuke.executeInMainThread(inpaint_node._set_node_job_id, args=(name, job_id))
-            while True:
-                if inpaint_node._export_cancelled(name):
-                    client.cancel(job_id)
-                job = client.job(job_id)
-                if job["status"] in {"succeeded", "failed", "cancelled"}:
-                    break
-                nuke.executeInMainThread(_set_status, args=(name,
-                    str(job.get("progress_message") or "Improving prompt...")))
-                time.sleep(0.25)
+            job = client.wait(job_id, timeout_seconds=None,
+                              cancel_requested=lambda: inpaint_node._export_cancelled(name))
+            if job["status"] == "cancelled":
+                nuke.executeInMainThread(_set_busy, args=(name, False))
+                nuke.executeInMainThread(_set_status, args=(name, "Prompt improvement cancelled."))
+                return
             if job["status"] != "succeeded":
                 raise RuntimeError(_job_error_text(job))
+            result = job["result"]
+            used_image = result.get("metadata", {}).get("image_context_used")
+            mode = "locally using the crop and mask" if used_image else "locally using text"
             nuke.executeInMainThread(_apply_improved_prompt,
-                args=(name, original, str(job["result"]["prompt"]), job_id))
+                args=(name, original, str(result["prompt"]), job_id, mode,
+                      frame_context if used_image else None))
         except Exception as exc:  # noqa: BLE001 - background operation boundary
             nuke.executeInMainThread(_set_busy, args=(name, False))
             nuke.executeInMainThread(_set_status, args=(name, f"Prompt improvement failed: {exc}"))
@@ -377,13 +416,15 @@ def knob_changed() -> None:
     from kyven_nuke.input_cache import scope_changed
     if scope_changed(node, knob):
         return
+    if knob in context.SETTINGS and "fill_context_active" in node.knobs():
+        node["fill_context_active"].setValue(False)
     if knob in post.LIVE_CONTROLS and _model_id(node) == MAGE_PROVIDER_ID:
         enabled = node["fill_color_mode"].value() != "Off"
         for name in ("fill_color_match", "fill_match_luminance", "fill_match_chroma"):
             node[name].setEnabled(enabled)
         _set_status(str(node.fullName()),
-                    "Live Color Match / edge adjustment. Write this Group to save the final look."
-                    if post.native_ready(node) else
+                    "Live Result Mask adjustment. Write this Group to save the final look."
+                    if post.crop_ready(node) else
                     "Generate once to enable live Lab Color Match and edge adjustment for this frame.")
         return
     if knob == "working_resolution":
@@ -421,6 +462,7 @@ def _ensure_fill_graph(node: Any) -> None:
     """Keep original float Source and alpha outside the artist mask in Nuke."""
     nuke = _nuke()
     _ensure_model_control(node)
+    context.ensure_controls(node)
     inpaint_node._configure_color_io(node)
     node.begin()
     try:
@@ -506,6 +548,7 @@ def _ensure_fill_graph(node: Any) -> None:
         output.setInput(0, preserve)
         output.setInput(6, model_mask)
         post.ensure_graph(node)
+        context.ensure_graph(nuke, source)
         # Retain the established output selector's other modes and cache plumbing.
     finally:
         node.end()
@@ -644,7 +687,8 @@ def create_generative_fill_node() -> Any:
                  "kyven_nuke.generative_fill_node.reset_system_prompt()"))
     _add_knob(nuke, node, nuke.Multiline_Eval_String_Knob("improved_prompt", "Last Improved Prompt"))
     for name, tip in {
-        "improve_prompt": "Rewrite the editing instruction locally with the selected model's Qwen encoder. No source image is sent to prompt improvement.",
+        "improve_prompt": "Write a short edit in your own words. Mage uses the current crop and mask "
+                          "locally when connected. Other models improve the text directly.",
         "restore_prompt": "Restore the text that was present before the last successful Improve Prompt action.",
         "seed": "A fixed integer seed makes repeated generation reproducible with the same settings and runtime.",
         "install_fill_runtime": "Install or verify the selected model and all required components. Existing verified weights are reused.",

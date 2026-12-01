@@ -159,8 +159,9 @@ try:
     node["prompt"].setValue(original_prompt)
     _begin_node_operation(node)
     inpaint_node._apply(node.fullName(), translated_job, patch_path, mask_path, patch_path)
-    check("automatic translation updates the visible prompt",
-          node["prompt"].value() == "a woman wearing black sunglasses")
+    check("automatic translation keeps generation identity and saves the translated text",
+          node["prompt"].value() == original_prompt
+          and node["improved_prompt"].value() == "a woman wearing black sunglasses")
     node["prompt"].setValue("a newer artist edit")
     _begin_node_operation(node)
     inpaint_node._apply(node.fullName(), translated_job, patch_path, mask_path, patch_path)

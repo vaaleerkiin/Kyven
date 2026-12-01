@@ -52,7 +52,7 @@ def affects_live_result(knob_name: str, kind: str) -> bool:
 def request_live_update(node: object, delay_seconds: float = 0.25) -> None:
     """Debounce Viewer-handle and settings edits into one current-frame inference."""
 
-    if not bool(node["live_mode"].value()):
+    if "qwen_system_prompt" in node.knobs() or not bool(node["live_mode"].value()):
         return
     node_name = str(node.fullName())
     with _request_lock:
@@ -76,7 +76,7 @@ def _run_requested_update(node_name: str, revision: int) -> None:
         if _request_revisions.get(node_name) != revision:
             return
     node = nuke.toNode(node_name)
-    if node is None or not bool(node["live_mode"].value()):
+    if node is None or "qwen_system_prompt" in node.knobs() or not bool(node["live_mode"].value()):
         return
     if int(node["kyven_live_frame"].value()) == int(nuke.frame()):
         return
@@ -147,6 +147,8 @@ def _update_live_nodes() -> None:
     prune_live_nodes(nodes)
     for node in nodes:
         knobs = node.knobs()
+        if "qwen_system_prompt" in knobs:
+            continue
         if not {"live_mode", "kyven_live_frame", "kyven_busy"}.issubset(knobs):
             continue
         kind = str(node["kyven_kind"].value()) if "kyven_kind" in knobs else "segment"

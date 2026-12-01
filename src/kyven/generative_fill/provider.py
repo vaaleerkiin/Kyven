@@ -177,9 +177,15 @@ class KleinLanPaintProvider(InpaintProvider):
         return result, dict(response.get("metadata") or {})
 
     def enhance(self, request: EnhancePromptRequest, cancellation: CancellationToken) -> dict:
+        return self._enhance(request, cancellation)
+
+    def _enhance(self, request: EnhancePromptRequest, cancellation: CancellationToken,
+                 context_image: Path | None = None) -> dict:
         request.validate()
-        response = self._exchange({"action": "enhance", "settings": asdict(request)},
-                                  cancellation, request.timeout_seconds)
+        payload = {"action": "enhance", "settings": request.canonical()}
+        if context_image is not None:
+            payload["context_image"] = str(context_image)
+        response = self._exchange(payload, cancellation, request.timeout_seconds)
         prompt = str(response.get("prompt", "")).strip()
         if not prompt:
             raise KyvenError(ErrorCode.INFERENCE_FAILED, "Qwen returned an empty prompt.")

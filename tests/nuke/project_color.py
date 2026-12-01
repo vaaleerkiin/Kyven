@@ -7,10 +7,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
 
+import kyven_nuke
 import nuke
 import PyOpenColorIO as ocio
-
-import kyven_nuke
 from kyven_nuke import dlss_node, inpaint_node, refine_node
 from kyven_nuke.color_management import install_project_color_callbacks, project_rgb, set_data_io
 from kyven_nuke.input_cache import export_input

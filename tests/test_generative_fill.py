@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import runpy
 import subprocess
 import sys
 import threading
@@ -18,6 +20,7 @@ from kyven.errors import ErrorCode, KyvenError
 from kyven.generative_fill.assets import manifest, manifest_checksum
 from kyven.generative_fill.canvas import fill_canvases, resize_mask_coverage
 from kyven.generative_fill.models import (
+    MAGE_PROVIDER_ID,
     PROVIDER_ID,
     EnhancePromptRequest,
     FillSettings,
@@ -26,7 +29,7 @@ from kyven.generative_fill.models import (
 )
 from kyven.generative_fill.provider import KleinLanPaintProvider
 from kyven.inpaint.models import InpaintCapabilities, InpaintPrediction
-from kyven.inpaint.service import InpaintService
+from kyven.inpaint.service import InpaintService, preview_fill_context
 from kyven.models.catalog import ModelCatalog
 from kyven.segment.providers.registry import ProviderRegistry
 from kyven.segment.service import SegmentService
@@ -85,6 +88,105 @@ def test_autocrop_grow_and_feather_never_change_outside_original_mask(case):
     assert np.asarray(Image.open(result.output))[37, 48, 0] > source[37, 48, 0]
 
 
+def test_stills_benchmark_reports_failed_and_successful_cases(case, tmp_path):
+    _, _, request, provider, registry = case
+    script = Path(__file__).parents[1] / "scripts" / "benchmark_generative_fill.py"
+    benchmark = runpy.run_path(str(script))
+    template = {"name": "retouch", "model": PROVIDER_ID, "source": request.source.name,
+                "mask": request.mask.name, "reference": request.source.name,
+                "fill": {"prompt": "Add a vase", "mask_overlap": 0}, "enhance": "text"}
+    manifest_path = tmp_path / "cases.json"
+    manifest_path.write_text(json.dumps([dict(template, name="missing", source="missing.png"), template]))
+    output = tmp_path / "reports"
+    assert not benchmark["run_suite"](manifest_path, output, InpaintService(registry))
+    failed, passed = json.loads((output / "suite-results.json").read_text())
+    assert "error" in failed
+    assert passed["outside_mask_exact"]
+    assert passed["changed_pixels"] > 0
+    assert passed["pixel_mae"] > 0 and passed["texture_mae"] > 0
+    assert len(provider.calls) == 1
+    assert provider.calls[0][0].fill.prompt == passed["enhancement"]["prompt"]
+
+
+def test_mage_prompt_context_uses_generation_crop_and_falls_back_on_empty_mask(case):
+    source, _, request, _, _ = case
+    registry = ProviderRegistry()
+    seen = []
+
+    class VisualFill(SyntheticFill):
+        capabilities = replace(SyntheticFill.capabilities, provider_id=MAGE_PROVIDER_ID)
+
+        def enhance_with_context(self, request, cancellation, image):
+            assert request.context is None
+            seen.append(image)
+            with Image.open(image) as preview:
+                roi = plan["processing_roi"]
+                assert preview.size == (roi["width"], roi["height"])
+                pixels = np.asarray(preview)
+                assert (pixels == (255, 215, 30)).all(axis=2).any()
+                np.testing.assert_array_equal(pixels[0, 0], source[roi["y0"], roi["x0"]])
+            return {"prompt": "Remove the label.", "metadata": {"image_context_used": True}}
+
+    registry.register(MAGE_PROVIDER_ID, VisualFill)
+    context_request = replace(request, provider_id=MAGE_PROVIDER_ID)
+    plan = preview_fill_context(context_request)
+    enhance = EnhancePromptRequest("убери наклейку", provider_id=MAGE_PROVIDER_ID, context=context_request)
+    service = InpaintService(registry)
+    assert service.enhance_prompt(enhance, CancellationToken())["metadata"]["image_context_used"]
+    assert len(seen) == 1 and not seen[0].exists()
+    Image.new("L", (source.shape[1], source.shape[0])).save(request.mask)
+    result = service.enhance_prompt(enhance, CancellationToken())
+    assert result["metadata"]["image_context_fallback"]
+    assert len(seen) == 1
+
+
+def test_mage_prompt_context_drops_the_selection_guide_from_the_instruction(tmp_path, monkeypatch):
+    from kyven.resources.generative_fill.mage_worker import Runtime
+
+    runtime = Runtime.__new__(Runtime)
+    runtime.models = tmp_path
+    runtime.llama = tmp_path / "llama-completion.exe"
+    runtime.llama.with_name("llama-mtmd-cli.exe").touch()
+    replies = iter(["Remove the sticker and preserve the yellow outline guide.", "Remove the sticker."])
+    monkeypatch.setattr(runtime, "run", lambda *args, **kwargs: next(replies))
+    result = runtime.enhance({"prompt": "Remove the sticker."}, "crop.png")
+    assert result["prompt"] == "Remove the sticker."
+    assert result["metadata"]["image_context_fallback"]
+
+
+def test_planned_detail_crops_only_the_high_resolution_pass(tmp_path, monkeypatch):
+    from kyven.resources.generative_fill.mage_worker import Runtime
+
+    source, mask, output = (tmp_path / name for name in ("source.png", "mask.png", "out.png"))
+    Image.new("RGB", (1920, 1080), "blue").save(source)
+    area = Image.new("L", (1920, 1080))
+    area.paste(255, (700, 300, 1030, 540))
+    area.save(mask)
+    fill = FillSettings(prompt="Remove the object.", working_size=1536, mask_overlap=0)
+    request = GenerativeFillRequest(source, mask, output, provider_id=MAGE_PROVIDER_ID, crop_mode="full", fill=fill)
+    preview = preview_fill_context(request)
+    runtime = Runtime.__new__(Runtime)
+    runtime.device = "cuda"
+    calls = []
+
+    def render(root, source, alpha, content, canvas, settings, prompt, remaining, draft=None):
+        calls.append((source.size, alpha.getbbox(), canvas))
+        if draft is not None:
+            assert draft.size == content
+        return Image.new("RGB", content, "red")
+
+    monkeypatch.setattr(runtime, "render_crop", render)
+    metadata = runtime.fill({"source": source, "mask": mask, "output": output, "settings": asdict(fill)})["metadata"]
+    assert [calls[0][0], calls[1][0]] == [(1920, 1080), (560, 470)]
+    assert calls[1][1] == (115, 115, 445, 355)
+    for key in ("draft_size", "detail_roi", "working_size"):
+        assert preview[key] == metadata[key]
+    with Image.open(output) as image:
+        assert image.size == (1920, 1080)
+        assert image.getpixel((0, 0)) == (0, 0, 255)
+        assert image.getpixel((900, 400)) == (255, 0, 0)
+
+
 def test_empty_mask_does_not_load_worker(case):
     source, _, request, provider, registry = case
     Image.new("L", (100, 80), 0).save(request.mask)
@@ -92,6 +194,101 @@ def test_empty_mask_does_not_load_worker(case):
     np.testing.assert_array_equal(np.asarray(Image.open(result.output)), source)
     assert not registry.loaded_ids
     assert not provider.calls
+
+
+def test_context_preview_uses_generation_region_without_loading_model(case):
+    _, _, request, provider, registry = case
+    preview = preview_fill_context(request)
+    assert not request.output.exists()
+    assert not registry.loaded_ids
+    actual = InpaintService(registry).run(request)
+    assert preview["processing_roi"] == actual.metadata["processing_roi"]
+    assert list(provider.calls[0][1].shape[::-1]) == preview["content_size"]
+
+
+def test_native_mage_result_mask_controls_reuse_the_same_generation(case):
+    _, _, request, provider, registry = case
+    registry.register(MAGE_PROVIDER_ID, lambda: provider)
+    request = replace(request, provider_id=MAGE_PROVIDER_ID,
+                      fill=replace(request.fill, native_postprocess=True))
+    changed = replace(request, edge_softness=28, fill=replace(
+        request.fill, blend_margin=22, color_match=0.25, seam_repair="blend",
+    ))
+    service = InpaintService(registry)
+    first = service.run(request)
+    second = service.run(changed)
+    assert first.cache_key == second.cache_key
+    assert second.metadata["cache_hit"] and len(provider.calls) == 1
+
+
+def test_mage_prompt_retries_a_completion_without_an_instruction(monkeypatch, tmp_path):
+    from kyven.resources.generative_fill.mage_worker import Runtime
+
+    runtime = Runtime.__new__(Runtime)
+    runtime.models = tmp_path
+    runtime.llama = tmp_path / "llama-completion.exe"
+    replies = iter(["<think>Unfinished", "<|im_start|>assistant\nRemove the cup.<|im_end|>"])
+    temperatures = []
+
+    def run(command, remaining, *, text_only):
+        assert remaining > 0 and text_only
+        temperatures.append(command[-1])
+        return next(replies)
+
+    monkeypatch.setattr(runtime, "run", run)
+    assert runtime.enhance({"prompt": "remove cup"})["prompt"] == "Remove the cup."
+    assert temperatures == ["0.6", "0"]
+
+
+def test_mage_detail_transfer_preserves_draft_tone_without_losing_fine_texture():
+    from kyven.resources.generative_fill.mage_worker import refine_texture
+
+    draft = Image.new("RGB", (40, 40), (100, 100, 100))
+    refined = np.full((80, 80, 3), 180, dtype=np.uint8)
+    refined[:, 40::2] = 190
+    result = np.asarray(refine_texture(draft, Image.fromarray(refined)))
+    np.testing.assert_array_equal(result[:, :30], 100)
+    assert 95 <= result[:, 50:, 0].mean() <= 105
+    assert np.ptp(result[:, 50:, 0]) >= 8
+
+
+def test_mage_detail_transfer_avoids_ghosting_a_displaced_edge():
+    from kyven.resources.generative_fill.mage_worker import refine_texture
+
+    draft = np.full((96, 96, 3), 30, dtype=np.uint8)
+    draft[:, 34:] = 220
+    refined = np.full_like(draft, 30)
+    refined[:, 58:] = 220
+    result = np.asarray(refine_texture(Image.fromarray(draft), Image.fromarray(refined)))
+    np.testing.assert_array_equal(result[:, 30:38], draft[:, 30:38])
+    np.testing.assert_array_equal(result[:, 54:62], draft[:, 54:62])
+
+
+@pytest.mark.parametrize("detail_oom", [False, True])
+def test_mage_high_resolution_refines_a_draft_and_can_keep_it(monkeypatch, tmp_path, detail_oom):
+    from kyven.resources.generative_fill.mage_worker import Runtime
+
+    runtime = Runtime.__new__(Runtime)
+    runtime.device = "cuda"
+    image, mask, output = (tmp_path / name for name in ("source.png", "mask.png", "out.png"))
+    Image.new("RGB", (1320, 400), "white").save(image)
+    Image.new("L", (1320, 400), 255).save(mask)
+    sizes = []
+
+    def render(root, source, alpha, content, canvas, settings, prompt, remaining, draft=None):
+        sizes.append(max(canvas))
+        if max(canvas) == 1280:
+            assert draft is not None
+            if detail_oom:
+                raise RuntimeError("CUDA out of memory")
+        return Image.new("RGB", content, "red")
+
+    monkeypatch.setattr(runtime, "render_crop", render)
+    result = runtime.fill({"source": image, "mask": mask, "output": output,
+                           "settings": asdict(FillSettings(prompt="Remove cup", working_size=1280))})
+    assert sizes == [768, 1280]
+    assert max(result["metadata"]["working_size"]) == (768 if detail_oom else 1280)
+    assert result["metadata"]["detail_fallback"] is detail_oom
 
 
 def test_8k_canvas_uses_small_crop_for_model_and_preserves_full_output(tmp_path):
@@ -268,6 +465,8 @@ def test_http_fill_and_prompt_improvement_share_scheduler(case, tmp_path):
         client = KyvenClient(f"http://127.0.0.1:{server.port}", "x" * 32)
         payload = {"source": str(request.source), "mask": str(request.mask),
                    "output": str(request.output), "fill": asdict(request.fill), "context_padding": 12}
+        preview = client.preview_fill_context(payload)
+        assert preview["processing_roi"]["width"] < 100 and not registry.loaded_ids
         for job_id in (client.submit_generative_fill(payload),
                        client.submit_prompt_enhance({"prompt": "red vase"})):
             deadline = time.monotonic() + 5

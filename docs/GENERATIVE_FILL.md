@@ -63,11 +63,22 @@ Nuke aligns a smaller mask format to Source coordinates without rescaling it.
 **Processing Resolution** caps the crop with aspect-preserving resizing and
 padding. Downsampling keeps single-pixel mask details selected for inference.
 The patch is scaled back to its original position in the full Source format.
+**Preview Model Context** outlines the crop on Source and shows its dimensions,
+the planned model canvas and the Mage reference limit. Mage outlines a distinct
+detail crop in orange when one is planned. It uses the same cached
+inputs as Generate and runs without loading a model. Refresh Frames after
+upstream edits, then run the preview again.
+Click the preview button again before rendering the Group to return its output
+to the composite.
 
 Start at 512. More context can help continuation, but a larger crop at the same
-working side reduces detail per source pixel. Mage supports up to 2048; above
-1024 its editing reference is reduced for Qwen3-VL context while the diffusion
-canvas retains the selected resolution. FLUX is limited to 1024.
+working side reduces detail per source pixel. Mage supports up to 2048 and caps
+its reference image at 768 pixels on the long side. Above 1024,
+**Auto High-Res Detail Pass** makes a 768 px draft over the whole selected
+context for broad removals, then refines matching texture near the mask. Thin and scattered masks,
+replacements, additions and recolors use one pass. Disable the pass in
+Advanced to use one pass at every resolution.
+FLUX is limited to 1024.
 Mage's dropdown offers 256 (preview), 512, 768, 1024, 1280, 1536, 1792 and 2048;
 FLUX stops at 1024. Saved custom sizes remain available. Changing resolution needs
 new generation. CLI/API defaults to 768; new Nuke nodes start at 512.
@@ -153,6 +164,10 @@ The selected backend's local Qwen helper improves text and translates prompts.
 **Restore Original** restores text kept before the last successful improvement.
 Late replies do not overwrite a newer artist edit. The helper is text-only and
 cannot inspect Source.
+Automatic translation during generation records its text in **Last Improved
+Prompt**. The editable prompt stays stable so repeating generation can reuse
+the same cache. If Mage's translation helper fails, generation uses the original
+instruction and reports it in the node status.
 
 Advanced contains System Prompt, token limit, temperature, top-p, prompt timeout,
 reset and last improved text. These affect prompt improvement. Diffusion Steps,

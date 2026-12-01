@@ -151,6 +151,9 @@ class KyvenClient:
             timeout_seconds=60.0,
         )
 
+    def preview_fill_context(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/v1/preview/fill-context", payload, timeout_seconds=60.0)
+
     def job(self, job_id: str) -> dict[str, Any]:
         return self._request("GET", f"/v1/jobs/{job_id}")
 

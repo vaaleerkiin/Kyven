@@ -45,6 +45,9 @@ The fit uses standard Reinhard mean/std transfer in D65 Lab, inspired by the
 Statistics use paired clean context outside the inference mask and its fringe;
 removed Source subjects are excluded. Insufficient context leaves the patch
 unchanged. Bounded NumPy samples need no new model or heavy dependency.
+For removals with clean nearby context, Lab matching also corrects color
+within a narrow inward band at the artist mask. The patch interior keeps its
+generated structure. The raw patch remains available through Off.
 
 Generation stores raw and fully matched straight-RGBA patches, with generated
 crop coverage in alpha. Native Nuke operators blend luminance/chroma in Lab and
@@ -56,7 +59,8 @@ correct geometry or remove an unmasked shadow.
 ordinary Nuke Write connected to the Group to save Color Match, result mask,
 Source alpha and auxiliary channels. Changes to live controls leave generation's
 request identity and cached bytes unchanged. Old caches remain readable; generate
-once to prepare paired patches. Mage forces experimental boundary passes off.
+once to prepare paired patches. The older optional boundary passes stay off
+in the native Nuke path.
 FLUX and legacy CLI requests retain Auto/Context/Background worker matching.
 
 ## Input mask and result mask
@@ -92,26 +96,39 @@ Processing Resolution is a dropdown: Mage offers 256 (preview), 512, 768, 1024,
 1280, 1536, 1792 and 2048; FLUX stops at 1024. Existing custom sizes are retained.
 Existing nodes acquire the range when their controls refresh after loading the
 updated Python module. Restart Nuke to load an update in an existing session.
-Above 1024, the editing reference is reduced to a maximum side of 1024 to fit
-Qwen3-VL's token context. The initial image, inference mask and diffusion canvas
-retain the selected processing resolution; this is not a 1024 render upscaled
-after generation. The backend also uses that reduced reference for conditioning.
+The editing reference is capped at 768 pixels for conditioning. Above 1024 px,
+**Auto High-Res Detail Pass** makes a 768 px draft across the full selected
+context for explicit removals with a broad, mostly filled mask. When a smaller
+area around the mask fits, the second pass refines that area at up to the
+selected Processing Resolution. It uses the aligned draft inside the model
+mask and Source around it. Fine detail is transferred where the two passes
+agree on the underlying structure. Thin, scattered, and other edits use a
+single pass. The Advanced toggle makes every edit use a single pass.
+**Preview Model Context** outlines the wide context in green and the smaller
+detail region in orange when present. Status reports both canvas sizes.
+Explicit removals on repeating surfaces can reuse a matching area of Source
+when the texture agrees around all sides of the mask. Explicit recolors use
+the predicted color change while keeping the original fine texture.
 Qwen text encoding runs on CPU; the quantized generator and VAE run in staged
 CUDA execution. CPU inference is selectable. A GPU allocation failure can retry
 at a smaller processing size. Cancel or timeout terminates the worker tree.
 
-Prompt improvement uses the same Qwen3-VL GGUF text weights on CPU. Its system
-instruction, token count, temperature, top-p and seed remain configurable. Russian
-image prompts are translated locally. No model calls a hosted image service.
+Write a short prompt in your own words, for example `Remove the sticker` or
+`Добавь маленький ключ`. **Improve Prompt** uses the bundled Qwen3-VL 4B on CPU.
+With Source and Mask connected, it sees the current model crop with a thin
+selection outline and can add a visible detail worth preserving. The button
+uses the text helper when the crop or vision runtime is unavailable.
+**Restore Original** returns to the previous wording. Russian prompts are also
+translated locally during generation.
 
 ## Memory failures and recovery
 
 The worker recognizes CUDA allocation failures and managed **RAM graph/weight
 capacity exceeded** failures. **Retry Smaller After Memory Error** is enabled by
 default: retry once at half the selected side, bounded to 256-512 px. For example,
-1024 retries at 512, while 512 retries at 256. It resamples the same Source and
-model mask; the Source-resolution output and post-generation mask controls remain
-independent. Status reports the actual working dimensions and the memory retry.
+1024 retries at 512, while 512 retries at 256. If the high-resolution detail
+pass fails on memory after the draft completed, the worker can return that
+draft. Status reports the actual working dimensions and whether it kept the draft.
 
 Asynchronous weight prefetch is disabled to reduce concurrent RAM/device commit.
 If the retry also fails, Status suggests 512/256 and points to the complete worker
@@ -119,6 +136,18 @@ log instead of dumping the tensor-loading progress. Closing unused memory-heavy
 apps can help; changing result Grow / Erode or Blur cannot fix this inference error.
 
 ## Qualification
+
+Run a local stills suite with
+`python scripts/benchmark_generative_fill.py --suite cases.json --output-dir outputs --device cuda`.
+The manifest is an array of cases. Each case declares `name`, `source`,
+`mask`, and `fill` (including `prompt`). Optional fields include
+`reference` for the clean plate, `context_padding` and `crop_mode`.
+Set `enhance` to `text` or `image` to run Improve Prompt before generation.
+Reports include the returned wording and whether the helper used the image.
+File paths resolve relative to the manifest. Each report records the planned
+crop, actual inference sizes, exact preservation outside the mask, and RGB
+and texture error against the clean plate when provided. Review the rendered
+frames to assess continuity, readability, and whether the edit follows the prompt.
 
 The following earlier generation runs used the worker mask path and matching
 available at capture time. Current Nuke nodes use the separated native mask path

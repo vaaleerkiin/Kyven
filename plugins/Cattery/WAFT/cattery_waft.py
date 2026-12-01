@@ -2,7 +2,6 @@
 from pathlib import Path
 
 import nuke
-
 from waft_project_color import PROJECT_KNOBS, configure_ocio, native_input_space, project_rgb
 
 _updating = False

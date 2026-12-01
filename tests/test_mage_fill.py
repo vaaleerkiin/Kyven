@@ -47,6 +47,87 @@ def test_boundary_empty_and_full_masks_do_not_create_false_edges():
     np.testing.assert_array_equal(full, generated)
 
 
+def test_local_boundary_matches_clean_context_without_touching_generated_core():
+    from kyven.generative_fill.boundary import match_local_boundary
+
+    source = np.full((96, 96, 3), 100, np.uint8)
+    generated = np.full_like(source, 128)
+    generated[40:56, 40:56] = [210, 150, 70]
+    permission = np.zeros(source.shape[:2], np.uint8)
+    permission[20:76, 20:76] = 255
+    result, metadata = match_local_boundary(generated, source, permission, permission)
+    assert metadata["applied"]
+    assert abs(int(result[20, 48, 0]) - 100) < 5
+    np.testing.assert_array_equal(result[36:60, 36:60], generated[36:60, 36:60])
+    np.testing.assert_array_equal(result[permission == 0], generated[permission == 0])
+    unmatched, metadata = match_local_boundary(
+        generated, source, permission, np.full_like(permission, 255),
+    )
+    assert not metadata["applied"]
+    np.testing.assert_array_equal(unmatched, generated)
+
+
+def test_mage_drafts_only_for_broad_explicit_removals():
+    from PIL import Image, ImageDraw
+
+    from kyven.generative_fill.canvas import mage_uses_draft
+    from kyven.generative_fill.prompts import mage_edit_operation
+
+    mask = Image.new("L", (1536, 1024))
+    draw = ImageDraw.Draw(mask)
+    draw.rectangle((409, 341, 800, 700), fill=255)
+    canvas = (1280, 864)
+    remove = mage_edit_operation("Пожалуйста, убери наклейку")
+    assert mage_uses_draft(mask, canvas, remove, True)
+    assert not mage_uses_draft(mask, canvas, remove, False)
+    assert not mage_uses_draft(mask, canvas, mage_edit_operation("Add a cable"), True)
+    draw.rectangle((409, 341, 800, 700), fill=0)
+    draw.line((128, 128, 1024, 896), fill=255, width=24)
+    assert not mage_uses_draft(mask, canvas, remove, True)
+    assert mage_edit_operation("Recolor the cup and add a plate") == "edit"
+
+
+def test_mage_copy_repeating_texture_requires_a_verified_surround():
+    from PIL import Image
+
+    from kyven.generative_fill.texture import restore_repeating_texture
+
+    rng = np.random.default_rng(42)
+    tile = rng.integers(30, 220, (56, 64, 3), dtype=np.uint8)
+    clean = np.tile(tile, (6, 8, 1))
+    mask = np.zeros(clean.shape[:2], np.uint8)
+    mask[113:203, 162:252] = 255
+    occluded = clean.copy()
+    occluded[mask > 0] = [231, 82, 30]
+    restored, confidence = restore_repeating_texture(Image.fromarray(occluded), Image.fromarray(mask))
+    assert confidence > 0.99
+    np.testing.assert_array_equal(np.asarray(restored), clean)
+    unrelated = rng.integers(30, 220, clean.shape, dtype=np.uint8)
+    unrelated[mask > 0] = occluded[mask > 0]
+    assert restore_repeating_texture(Image.fromarray(unrelated), Image.fromarray(mask)) is None
+
+
+def test_mage_recolor_preserves_markings_and_source_texture():
+    from PIL import Image
+
+    from kyven.generative_fill.texture import preserve_recolor_texture
+
+    source = np.full((96, 96, 3), [32, 90, 163], np.uint8)
+    source[:, 1::2] += 18
+    source[40:56, 46:50] = 244
+    edited = np.full_like(source, [48, 129, 70])
+    mask = np.zeros((96, 96), np.uint8)
+    mask[8:88, 8:88] = 255
+    images = [Image.fromarray(image) for image in (source, edited, mask)]
+    restored = np.asarray(preserve_recolor_texture(*images, protect_markings=True))
+    np.testing.assert_array_equal(restored[mask == 0], source[mask == 0])
+    np.testing.assert_allclose(restored[40:56, 46:50], 244, atol=1)
+    assert int(restored[25, 30, 1]) > 115
+    assert int(restored[25, 31, 1]) - int(restored[25, 30, 1]) > 10
+    unprotected = np.asarray(preserve_recolor_texture(*images))
+    assert np.abs(unprotected[45, 47].astype(float) - 244).mean() > 5
+
+
 def test_boundary_repair_settings_validate_and_change_request_identity(tmp_path):
     from PIL import Image
 
@@ -103,7 +184,7 @@ def test_mage_2048_keeps_full_source_and_limits_reference(tmp_path):
     assert command[command.index("--mask") + 1] == str(mask)
     assert command[command.index("-W") + 1] == "2048"
     with Image.open(command[command.index("-r") + 1]) as reference:
-        assert reference.size == (1024, 544)
+        assert reference.size == (768, 408)
     assert Image.open(source).size == (2048, 1088)
     FillSettings(prompt="Remove a person", working_size=2048).validate()
 
@@ -189,7 +270,7 @@ def test_mage_memory_failure_is_readable_and_retry_can_be_disabled(tmp_path):
         raise RuntimeError("mage_flow segment failed during workspace allocation")
 
     runtime.run = run
-    with pytest.raises(MemoryError, match="Processing Resolution 512 or 256"):
+    with pytest.raises(MemoryError, match="smaller Processing Resolution"):
         runtime.fill({"source": str(source), "mask": str(source), "output": str(tmp_path / "out.png"),
                           "settings": asdict(FillSettings(prompt="Edit", working_size=512, oom_retry=False))})
     assert len(attempts) == 1

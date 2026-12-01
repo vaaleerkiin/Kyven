@@ -1,7 +1,7 @@
 """Register self-contained Nuke plugins before loading the Kyven menu."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import nuke
 

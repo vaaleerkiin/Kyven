@@ -10,9 +10,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
 import kyven_nuke  # noqa: F401 - Nuke knob callbacks
 import nuke
+from kyven_nuke import generative_fill_context as context
 from kyven_nuke import generative_fill_node as fill
 from kyven_nuke import generative_fill_post as post
 from kyven_nuke import inpaint_node
+from kyven_nuke.color_management import set_data_io
+from kyven_nuke.node import _begin_node_operation
 
 destination = Path(os.environ["KYVEN_FILL_POST_REPORT"])
 report = {"checks": []}
@@ -34,6 +37,32 @@ try:
     node.setInput(1, source)
     node.setInput(0, mask)
     node["edge_softness"].setValue(0)
+    nuke.frame(1)
+    sample_channel = "rgba.red"
+    assert _begin_node_operation(node)
+    context._finish(node.fullName(), 1, context._signature(node), {
+        "processing_roi": {"x0": 20, "y0": 8, "x1": 80, "y1": 52, "source_height": 64,
+                           "width": 60, "height": 44},
+        "working_size": [64, 48], "reference_max_side": 64, "detail_roi": [12, 9, 38, 33],
+    })
+    check("context preview is active", node["fill_context_active"].value())
+    context_file = destination.with_name("context-preview.exr")
+    context_write = nuke.nodes.Write(inputs=[node], file=context_file.as_posix(), file_type="exr")
+    context_write["datatype"].setValue("32 bit float")
+    set_data_io(context_write)
+    nuke.execute(context_write, 1, 1)
+    context_read = nuke.nodes.Read(file=context_file.as_posix())
+    set_data_io(context_read)
+    check("context viewer preserves the Source RGB inside the crop",
+          context_read.sample(sample_channel, 50.5, 28.5) == source.sample(sample_channel, 50.5, 28.5))
+    check("context viewer marks the detail crop in orange",
+          abs(context_read.sample(sample_channel, 32.5, 30.5) - 1.0) < 1e-6
+          and abs(context_read.sample("rgba.green", 32.5, 30.5) - .65) < 1e-6)
+    check("context viewer dims outside the crop",
+          abs(context_read.sample(sample_channel, 88.5, 28.5)
+              - source.sample(sample_channel, 88.5, 28.5) * .25) < 1e-6)
+    node["context_padding"].setValue(node["context_padding"].value() + 1)
+    check("changing crop settings clears the pending context display", not node["fill_context_active"].value())
     def forbidden_server():
         raise AssertionError("A live look adjustment requested the inference server")
     fill.ensure_server = forbidden_server
@@ -147,6 +176,7 @@ try:
     nuke.frame(2)
     check("a missing partner does not activate another frame's Lab patch",
           not node["fill_native_ready"].valueAt(2))
+    check("result mask remains live with only the raw patch", node["fill_crop_ready"].valueAt(2))
     check("missing partner falls back without a graph error", not node.error())
     check("a missing partner renders the raw fallback",
           abs(node.sample("rgba.red", 48.5, 32.5)-raw) < 1e-6)

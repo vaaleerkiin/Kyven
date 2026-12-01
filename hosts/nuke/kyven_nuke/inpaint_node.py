@@ -11,8 +11,6 @@ from typing import Any
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.client import NukeKyvenClientError
 from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
-from kyven_nuke.project_color import colorspace_has_error as _colorspace_has_error
-from kyven_nuke.project_color import native_input_space
 from kyven_nuke.input_cache import current_input, prepare_range, use_input
 from kyven_nuke.node import (
     _add_knob,
@@ -55,6 +53,10 @@ from kyven_nuke.node import (
 )
 from kyven_nuke.payload import INPAINT_MODEL_IDS, INPAINT_MODEL_LABELS, inpaint_payload
 from kyven_nuke.preferences import default_model_index
+from kyven_nuke.project_color import (
+    colorspace_has_error as _colorspace_has_error,  # noqa: F401 - compatibility
+)
+from kyven_nuke.project_color import native_input_space
 from kyven_nuke.runtime import ensure_server
 
 INPAINT_OUTPUT_MODES = (
@@ -608,8 +610,7 @@ def _apply(
     metadata = (job.get("result") or {}).get("metadata", {})
     if (metadata.get("auto_translated") and "prompt" in node.knobs()
             and str(node["prompt"].value()) == metadata.get("original_prompt")):
-        node["original_prompt"].setValue(metadata["original_prompt"])
-        node["prompt"].setValue(metadata["effective_prompt"])
+        node["improved_prompt"].setValue(metadata["effective_prompt"])
     roi = metadata.get("processing_roi")
     suffix = f" | crop {roi['width']}x{roi['height']}" if roi else ""
     working = metadata.get("working_size")
@@ -617,10 +618,14 @@ def _apply(
         suffix += f" | working {working[0]}x{working[1]}"
     if metadata.get("oom_retried"):
         suffix += " | reduced after RAM/VRAM limit"
+    if metadata.get("detail_fallback"):
+        suffix += " | draft used"
     if metadata.get("blend_margin"):
         suffix += f" | blend margin +{metadata['blend_margin']}px"
     if metadata.get("auto_translated"):
         suffix += " | translated to English"
+    if metadata.get("translation_failed"):
+        suffix += " | original prompt used"
     if metadata.get("cache_hit"):
         suffix += " | cache hit"
     matching = metadata.get("color_matching", {})
@@ -634,7 +639,9 @@ def _apply(
 def _prepare_input_export_graph(node: Any) -> None:
     if _inside(node, "KyvenInpaintModelMaskWrite") is None:
         _ensure_inpaint_preview_graph(node)
-    elif "qwen_system_prompt" in node.knobs() and _inside(node, "KyvenFillModelMaskFormat") is None:
+    elif "qwen_system_prompt" in node.knobs() and (
+        _inside(node, "KyvenFillModelMaskFormat") is None or "fill_preview_context" not in node.knobs()
+    ):
         from kyven_nuke.generative_fill_node import _ensure_fill_graph
         _ensure_fill_graph(node)
     _configure_color_io(node)

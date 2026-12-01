@@ -57,8 +57,12 @@ def refresh_project_color(nuke: Any) -> None:
             elif kind.value() == "refine":
                 configure_source_exports(nuke, group, ("KyvenRefineSourceWrite",))
             elif kind.value() == "inpaint":
-                from kyven_nuke.inpaint_node import _configure_color_io
-                _configure_color_io(group)
+                if "qwen_system_prompt" in group.knobs() and "fill_preview_context" not in group.knobs():
+                    from kyven_nuke.generative_fill_node import _ensure_fill_graph
+                    _ensure_fill_graph(group)
+                else:
+                    from kyven_nuke.inpaint_node import _configure_color_io
+                    _configure_color_io(group)
             elif kind.value() == "dlss":
                 from kyven_nuke.dlss_node import _ensure_output_graph
                 _ensure_output_graph(group)
