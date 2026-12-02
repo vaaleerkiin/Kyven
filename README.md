@@ -153,7 +153,9 @@ units for that shot.
 
 [Watch MP4 · 1024 × 360](docs/images/demos/rooftop-point.mp4)
 
-Watch the vent in the left zoom. The square follows a predicted position during frames 34–49 and returns to a measured position on frame 50. [Point tracking workflow](docs/TRACKING.md)
+Point Tracker follows individual features through a shot. Here the black square marks the rim of a blue roof vent. The pedestrian hides it on frames 34–49, so the square shows a predicted position. On frame 50 the vent is visible and the tracker measures it again.
+
+Use the resulting tracks to attach a graphic, stabilize a patch for paint, or supply user tracks to Nuke’s CameraTracker. If a point slips, refine its trajectory or correct it by hand on the affected frame. [Point tracking workflow](docs/TRACKING.md)
 
 ### Planar Tracker
 
@@ -161,7 +163,9 @@ Watch the vent in the left zoom. The square follows a predicted position during 
 
 [Watch MP4 · 1152 × 576](docs/images/demos/rooftop-planar.mp4)
 
-Follow the black outline and grid as they pass over the pedestrian and the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](docs/TRACKING.md)
+Planar Tracker follows a textured surface as its perspective changes. Here the black outline is the artist’s roof spline carried through the shot. The grid is a separate graphic driven by the exported CornerPin. A pedestrian matte keeps the moving foreground out of the solve.
+
+Use the same solve to corner-pin a replacement screen, stabilize a sign for paint, or export the original spline as editable tracked Roto. [Planar tracking workflow](docs/TRACKING.md)
 
 ### DLSS — try neural RGB reconstruction on RTX
 
@@ -205,6 +209,8 @@ See the [visual workflow guide](docs/NODES.md) and
 
 | Tool | What comes with the repository | First-use setup |
 | --- | --- | --- |
+| [Point Tracker](docs/TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
+| [Planar Tracker](docs/TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
 | WAFT SmartVector | Complete Cattery folder and two Git LFS models | Clone with Git LFS, connect the Nuke plugin path; no server or Model Manager |
 | DLSS | Kyven worker, shim and runtime metadata | Install **Kyven DLSS Runtime** in Model Manager; a plain Git clone downloads the NVIDIA component during that setup |
 | Segment, Refine, Inpaint | Node code and selectable model catalogs | Install the desired model variants through the installer or Model Manager |

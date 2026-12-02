@@ -58,6 +58,34 @@ def test_occlusion_reacquires_and_bridges(tmp_path, motion):
     print(f"{'planar' if planar else 'point'} occlusion max error: {error.max():.4f} px")
 
 
+@pytest.mark.parametrize("planar", [False, True])
+def test_moving_occluder_is_excluded(tmp_path, planar):
+    rng = np.random.default_rng(128)
+    background = rng.integers(30, 200, (160, 240), dtype=np.uint8)
+    foreground = rng.integers(0, 255, (160, 74), dtype=np.uint8)
+    images, masks = [], []
+    for i, x in enumerate([190, 160, 104, 85, 65, 16, 0]):
+        frame = np.roll(background, 2 * i, axis=1)
+        mask = np.zeros_like(frame)
+        width = min(74, frame.shape[1] - x)
+        # Foreground travels left while the target plane travels right.
+        frame[:, x:x+width] = foreground[:, :width]
+        mask[:, x:x+width] = 255
+        images.append(frame)
+        masks.append(mask)
+    request = _write_sequence(tmp_path, images, masks)
+    seeds = [[18, 130], [220, 130], [220, 24], [18, 24]] if planar else [[100, 80]]
+    result = track(dict(request, planar=planar, points=seeds, planar_motion="Translation"))
+    measured = np.asarray(result["measured"])
+    if planar:
+        assert measured.all()
+    else:
+        assert not measured[2:5].any()
+        assert measured[[0, 1, 5, 6]].all()
+    expected = np.asarray(seeds)[None] + np.stack((2 * np.arange(7), np.zeros(7)), axis=1)[:, None]
+    np.testing.assert_allclose(result["points"], expected, atol=.5)
+
+
 @pytest.mark.parametrize(("motion", "matrix"), [
     ("Translation", [[1, 0, 7], [0, 1, -3], [0, 0, 1]]),
     ("Similarity", [[.9, -.3, 5], [.3, .9, 2], [0, 0, 1]]),
@@ -144,6 +172,16 @@ def test_refine_passes_requested_source_window_to_model(tmp_path, size):
     np.testing.assert_allclose(result["points"][-1], guide[-1], atol=.15)
 
 
+def test_thin_occlusion_survives_reduced_processing_size(tmp_path):
+    image = np.random.default_rng(42).integers(0, 256, (256, 512), dtype=np.uint8)
+    empty = np.zeros_like(image)
+    cable = empty.copy()
+    cable[:, 259] = 255
+    request = _write_sequence(tmp_path, [image] * 3, [empty, cable, empty])
+    result = track(dict(request, planar=False, points=[[256, 128]], process_resolution=128))
+    assert np.asarray(result["measured"])[:, 0].tolist() == [True, False, True]
+
+
 def test_classical_process_resolution_keeps_source_coordinates(tmp_path):
     request = _translation(tmp_path)
     result = track(dict(request, planar=False, points=[[110, 99]], process_resolution=256))
@@ -199,6 +237,46 @@ def test_point_rejects_an_unmasked_textured_occluder(tmp_path):
     assert [row[0] for row in result["measured"]] == [True, True, False, False, False, True, True]
     np.testing.assert_allclose(np.asarray(result["points"])[:, 0, 0],
                                110 + np.arange(7) * 4, atol=.18)
+
+
+def test_point_reappears_beside_still_masked_prediction(tmp_path):
+    rng = np.random.default_rng(128)
+    patch = rng.integers(10, 245, (31, 31), dtype=np.uint8)
+    images, masks = [], []
+    for frame, x in enumerate((90, 90, 90, 122, 122)):
+        image = np.full((150, 210), 45, np.uint8)
+        image[60:91, x-15:x+16] = patch
+        mask = np.zeros_like(image)
+        if frame >= 2:
+            mask[:, 69:107] = 255
+            image[mask > 0] = 180
+        images.append(image)
+        masks.append(mask)
+    request = _write_sequence(tmp_path, images, masks)
+    result = track(dict(request, planar=False, points=[[90, 75]]))
+    assert np.asarray(result["measured"])[:, 0].tolist() == [True, True, False, True, True]
+    np.testing.assert_allclose(np.asarray(result["points"])[3:, 0, 0], 122, atol=.2)
+
+
+def test_plane_retains_weak_texture_outside_covered_high_detail_region(tmp_path):
+    rng = np.random.default_rng(299)
+    plane = rng.integers(111, 130, (240, 420), dtype=np.uint8)
+    plane[:, :168] = rng.integers(0, 255, (240, 168), dtype=np.uint8)
+    corners = np.float32([[18, 19], [395, 19], [395, 220], [18, 220]])
+    images, masks = [], []
+    for index in range(8):
+        image = np.roll(plane, index * 2, axis=1)
+        mask = np.zeros_like(image)
+        if 2 <= index <= 5:
+            mask[:, :190+index] = 255
+            image[mask > 0] = rng.integers(0, 255, np.count_nonzero(mask), dtype=np.uint8)
+        images.append(image)
+        masks.append(mask)
+    request = _write_sequence(tmp_path, images, masks)
+    result = track(dict(request, planar=True, points=corners.tolist(), feature_count=64))
+    assert np.asarray(result["measured"]).all()
+    expected = corners + np.arange(8)[:, None, None] * [2, 0]
+    np.testing.assert_allclose(result["points"], expected, atol=.7)
 
 
 def test_pattern_reacquisition_respects_search_box():
@@ -300,6 +378,120 @@ def test_hidden_point_follows_visible_neighbors_through_a_turn(tmp_path):
     np.testing.assert_allclose(np.asarray(result["points"])[:, 0], expected, atol=.5)
 
 
+@pytest.mark.parametrize("reference", [1, 9])
+def test_point_bridges_a_hidden_turn_from_both_ends(tmp_path, reference):
+    texture = np.random.default_rng(591).integers(0, 256, (240, 320), np.uint8)
+    shifts = np.array([(0, 0), (2, 0), (4, 2), (6, 6), (8, 10),
+                       (10, 6), (12, 2), (14, 0), (16, 0)])
+    centers = shifts + (150, 110)
+    images, masks = [], []
+    for i, ((dx, dy), (x, y)) in enumerate(zip(shifts, centers)):
+        image = np.roll(texture, (dy, dx), axis=(0, 1))
+        mask = np.zeros_like(image)
+        if 2 <= i <= 6:
+            mask[y-15:y+16, x-16:x+17] = 255
+            image[mask > 0] = 32
+        images.append(image)
+        masks.append(mask)
+    request = _write_sequence(tmp_path, images, masks)
+    solved = track(dict(request, reference=reference, planar=False,
+                        points=[centers[reference-1].tolist()]))
+    assert not np.asarray(solved["measured"])[2:7].any()
+    error = np.linalg.norm(np.asarray(solved["points"])[:, 0] - centers, axis=1)
+    print(f"Hidden turn max error {error.max():.4f} px")
+    assert error.max() < .5
+
+
+@pytest.mark.parametrize("reference", [1, 13])
+def test_two_surfaces_with_staggered_occlusions(tmp_path, reference):
+    rng = np.random.default_rng(907)
+    tiles = rng.integers(20, 230, (2, 184, 184), dtype=np.uint8)
+    seeds = np.array([[90, 92], [276, 92]])
+    centers, images, masks, hidden = [], [], [], []
+    for i in range(13):
+        rise = min(i, 12 - i)
+        shifts = [(i, rise), (-i, -rise)]
+        pos = seeds + shifts
+        image = np.hstack([np.roll(tile, (dy, dx), axis=(0, 1))
+                           for tile, (dx, dy) in zip(tiles, shifts)])
+        mask = np.zeros_like(image)
+        flags = [2 <= i <= 7, 5 <= i <= 10]
+        for (x, y), covered in zip(pos, flags):
+            if covered:
+                mask[y-15:y+16, x-15:x+16] = 255
+        image[mask > 0] = rng.integers(0, 255, np.count_nonzero(mask), dtype=np.uint8)
+        centers.append(pos)
+        images.append(image)
+        masks.append(mask)
+        hidden.append(flags)
+    request = _write_sequence(tmp_path, images, masks)
+    result = track(dict(request, planar=False, reference=reference,
+                        points=centers[reference-1].tolist()))
+    hidden = np.asarray(hidden)
+    np.testing.assert_array_equal(result["measured"], ~hidden)
+    errors = np.linalg.norm(np.asarray(result["points"]) - centers, axis=-1)
+    print(f"Two tracks ref {reference}: hidden {errors[hidden].max():.3f}, visible {errors[~hidden].max():.3f} px")
+    assert errors.max() < .5
+
+
+def test_complete_blackout_with_unobservable_turn(tmp_path):
+    texture = np.random.default_rng(81).integers(10, 245, (160, 220), np.uint8)
+    shifts = np.array([[i*2, dy] for i, dy in enumerate((0, 0, 0, 4, 9, 4, 0, 0, 0))])
+    hidden = np.array([False, False, True, True, True, True, True, False, False])
+    masks = [np.full_like(texture, 255 if covered else 0) for covered in hidden]
+    images = [np.zeros_like(texture) if covered else np.roll(texture, (dy, dx), axis=(0, 1))
+              for (dx, dy), covered in zip(shifts, hidden)]
+    request = _write_sequence(tmp_path, images, masks)
+    result = track(dict(request, planar=False, points=[[100, 80]]))
+    np.testing.assert_array_equal(np.asarray(result["measured"])[:, 0], ~hidden)
+    points = np.asarray(result["points"])[:, 0]
+    expected = shifts + (100, 80)
+    # With no surviving landmarks the hidden path is the bridge between observations.
+    np.testing.assert_allclose(points[hidden, 1], 80, atol=.1)
+    np.testing.assert_allclose(points[~hidden], expected[~hidden], atol=.1)
+    errors = np.linalg.norm(points - expected, axis=1)
+    print(f"Blackout: hidden {errors[hidden].max():.3f}, return {errors[7]:.3f} px")
+
+
+def test_point_waits_when_two_identical_markers_reappear(tmp_path):
+    patch = np.random.default_rng(410).integers(0, 255, (31, 31), np.uint8)
+    images, masks = [], []
+    for centers in ([110], [], [78, 142], [142]):
+        image = np.full((150, 220), 65, np.uint8)
+        mask = np.zeros_like(image)
+        for x in centers:
+            image[60:91, x-15:x+16] = patch
+        if centers != [110]:
+            mask[:, 94:127] = 255
+        images.append(image)
+        masks.append(mask)
+    result = track(dict(_write_sequence(tmp_path, images, masks),
+                        planar=False, points=[[110, 75]]))
+    assert np.asarray(result["measured"])[:, 0].tolist() == [True, False, False, True]
+    np.testing.assert_allclose(result["points"][-1][0], [142, 75], atol=.15)
+
+
+def test_partial_patch_occlusion_from_a_thin_cable(tmp_path):
+    rng = np.random.default_rng(391)
+    texture = rng.integers(30, 180, (150, 220), np.uint8)
+    images, masks = [], []
+    for i, cable in enumerate([190, 160, 135, 109, 113, 90, 70]):
+        image = np.roll(texture, i*2, axis=1)
+        mask = np.zeros_like(image)
+        mask[:, cable:cable+3] = 255
+        image[:, cable:cable+3] = 245
+        images.append(image)
+        masks.append(mask)
+    result = track(dict(_write_sequence(tmp_path, images, masks),
+                        planar=False, points=[[100, 75]]))
+    hidden = np.array([False, False, False, True, True, False, False])
+    np.testing.assert_array_equal(np.asarray(result["measured"])[:, 0], ~hidden)
+    errors = np.linalg.norm(np.asarray(result["points"])[:, 0] -
+                            np.column_stack((100+2*np.arange(7), np.full(7, 75))), axis=1)
+    print(f"Cable: hidden {errors[hidden].max():.3f}, return {errors[5]:.3f} px")
+    assert errors.max() < .4
+
+
 def test_inverse_uv_preserves_subpixel_motion_and_disocclusion():
     from kyven.tracking.maps import invert_uv
 
@@ -345,6 +537,51 @@ def test_vector_stmap_composes_each_direction_and_masks_roundtrip(tmp_path):
                                atol=1e-5)
     assert before_valid[22, 30] and after_valid[22, 30]
     assert not after_valid[13, 25]
+
+
+def test_planar_border_ignores_crossing_foreground():
+    from kyven.tracking.planar_border import PlanarBorder
+
+    reference = np.full((180, 260), 45, np.uint8)
+    cv2.rectangle(reference, (48, 34), (214, 142), 190, -1)
+    region = np.zeros_like(reference)
+    region[24:153, 38:225] = 255
+    border = PlanarBorder.from_reference(reference, region, None)
+    assert border is not None
+    offset = np.float32([5, -3])
+    current = np.roll(reference, (-3, 5), axis=(0, 1))
+    holdout = np.zeros_like(reference)
+    holdout[14:155, 110:136] = 255
+    current[holdout > 0] = 250
+    matrix = border.transform(current, holdout, np.eye(3))
+    assert matrix is not None
+    actual = cv2.perspectiveTransform(border.corners[None], matrix)[0]
+    np.testing.assert_allclose(actual, border.corners + offset, atol=1.5)
+    assert border.transform(current, np.full_like(region, 255), matrix) is None
+    assert PlanarBorder.from_reference(np.zeros_like(reference), region, None) is None
+
+
+def test_soft_screen_border_survives_change_in_brightness():
+    from kyven.tracking.planar_border import ChromaBorder, PlanarBorder
+
+    image = np.full((150, 220, 3), 80, np.uint8)
+    cv2.rectangle(image, (30, 20), (180, 120), (24, 144, 24), -1)
+    mask = np.zeros(image.shape[:2], np.uint8)
+    mask[10:132, 19:193] = 255
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    border = PlanarBorder.from_reference(gray, mask, None)
+    assert border is not None
+    model = ChromaBorder.from_reference(image, mask, None, border)
+    assert model is not None
+    # The moving screen now matches the background in luminance.
+    current = np.full_like(image, 80)
+    cv2.rectangle(current, (35, 18), (185, 118), (16, 125, 16), -1)
+    matrix = model.border.transform(model.matte(current), None, np.eye(3))
+    assert matrix is not None
+    np.testing.assert_allclose(project(matrix, model.border.corners),
+                               model.border.corners + (5, -2), atol=1)
+    assert ChromaBorder.from_reference(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR),
+                                       mask, None, border) is None
 
 
 def test_native_nuke_tracking_and_exports(tmp_path):

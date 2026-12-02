@@ -10,11 +10,21 @@ sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
 from kyven_nuke import tracking_maps_node as maps
 from kyven_nuke import tracking_node as tracking
 
+def check_cache_button_layout(node):
+    names = [knob.name() for knob in node.allKnobs()]
+    start = names.index("analyze_forward") + 1
+    assert names[start:start + 2] == ["cache_frames", "refresh_frames"]
+    assert node["cache_frames"].getFlag(nuke.STARTLINE)
+    assert not node["refresh_frames"].getFlag(nuke.STARTLINE)
+    assert node["load_result"].getFlag(nuke.STARTLINE)
+
+
 folder = Path(os.environ["KYVEN_TRACKING_TEST"])
 source = nuke.nodes.Read(file=(folder / "plate.%04d.png").as_posix(), first=1, last=9)
 holdout = nuke.nodes.Read(file=(folder / "holdout.%04d.png").as_posix(), first=1, last=9)
 source["selected"].setValue(True)
 planar = tracking.create_planar_tracker()
+check_cache_button_layout(planar)
 sections = [k.name() for k in planar.allKnobs() if k.name().endswith("_section")]
 assert sections[:7] == ["model_section", "guide_section", "range_section", "shape_editor_section",
                         "native_section", "cache_section", "status_section"]
@@ -266,6 +276,7 @@ for node in nuke.selectedNodes():
     node["selected"].setValue(False)
 source["selected"].setValue(True)
 point = tracking.create_point_tracker()
+check_cache_button_layout(point)
 point["range_mode"].setValue("Custom")
 point["method"].setValue("Classical")
 point["cache_root"].setValue((folder / "cache").as_posix())

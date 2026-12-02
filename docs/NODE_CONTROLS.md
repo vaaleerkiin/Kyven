@@ -316,6 +316,118 @@ Inputs: `0` Source, `1` Motion, `2` Depth, `3` Mask.
 | **Scene Cut Threshold** (`scene_cut`) | 0.45 | Image-change threshold used to reset temporal history on a cut. Lower values reset more readily; higher values tolerate larger changes. Reduce if old-shot corrections leak into a new shot. |
 | **Live Debounce (s)** (`live_delay`) | 0.25 | Delay in seconds before a live update is submitted after changes. Increase to reduce repeated work while scrubbing; decrease for a quicker response. |
 
+## Point Tracker
+
+[Task guide](TRACKING.md)
+
+Inputs: `0` Source, `1` Occlusion, `2` TrackArea.
+
+| Control | Initial value / action | What it does |
+| --- | --- | --- |
+| **Method** (`method`) | AI Hybrid | AI Hybrid uses local image tracking and BootsTAPIR on CUDA to help recover difficult points. Classical runs on CPU and is faster for a quick pass on clear, textured features. Choices: Classical; AI Hybrid. |
+| **Process Resolution** (`process_resolution`) | Auto | Working resolution for Track and Refine. Auto uses the model default. Refine follows the point with a square crop of this size in source pixels. Choices: Auto; 128; 256; 384; 512. |
+| **AI Model** (`tracking_model`) | BootsTAPIR | Choose the point tracking model used by AI Hybrid. Choices: BootsTAPIR; TAPNext++. |
+| **Model Manager** (`tracking_manager`) | Action | Open Model Manager to install the tracking weights. |
+| **Reference Frame** (`reference`) | 1 | Frame where you draw the shape or place the reference points. |
+| **Set to Current** (`set_reference`) | Action | Use the playhead frame as the reference for this solve. |
+| **Go to Reference** (`go_reference`) | Action | Move the playhead to the reference frame. |
+| **Track Area Roto** (`create_area`) | Action | Create a Roto for the TrackArea input. Draw around the features to track. |
+| **Occlusion Roto** (`create_occlusion`) | Action | Create a Roto for the Occlusion input. Draw over foreground objects that hide the feature. |
+| **Find Points in ROI / Matte** (`seed_area`) | Action | Place feature points inside the selected tracking area. |
+| **Points** (`point_editor`) | Point editor | Drag the center to place a point or its edge to resize. Q toggles Viewer overlays. |
+| **Pattern** (`viewer_pattern`) | (-10.5, -10.5, 10.5, 10.5) | Drag the box to move the point, or its edges to resize. |
+| **Output** (`viewer_output`) | Source | Point Overlay shows every point. Source is the clean render output. Choices: Source; Point Overlay. |
+| **Show in Viewer** (`show_point_preview`) | Action | Show the point preview in the Viewer. |
+| **ROI** (`roi_mode`) | Full Frame | Limit the reference area used to find features. Manual enables a Viewer box. Choices: Full Frame; Manual. |
+| **Range** (`range_mode`) | Global | Global uses the project range. Input uses Source. Custom enables First and Last. Choices: Global; Input; Custom. |
+| **← Backward** (`analyze_back`) | Action | Track from the reference towards the first frame of the range. |
+| **↔ Both Directions** (`analyze`) | Action | Track from the reference to both ends of the range. |
+| **Forward →** (`analyze_forward`) | Action | Track from the reference towards the last frame of the range. |
+| **Cache Frames** (`cache_frames`) | Action | Prepare missing input frames in the current cache version. |
+| **Refresh Frames** (`refresh_frames`) | Action | Regenerate cached inputs after changing the upstream comp or tracking mattes. |
+| **Refine Track** (`refine_track`) | Action | Refine the active point over its solved range using full-resolution source crops. |
+| **Apply Refine** (`apply_refine`) | True | Apply the saved refinement for the selected point. |
+| **Previous Edit** (`prev_correction`) | Action | Jump to a manual correction on the selected point. |
+| **Next Edit** (`next_correction`) | Action | Jump to a manual correction on the selected point. |
+| **Create** (`export_type`) | Tracker | Choose the native Nuke output to build with Create Node. Choices: Tracker; Match-move Transform; Stabilize Transform; CameraTracker. |
+| **Create Node** (`export_result`) | Action | Create a native Nuke node from the current tracking result. |
+| **Review Track in Viewer** (`review_result`) | Action | Show this point tracker and its live tracking handles in the Viewer. |
+| **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
+| **Track Name** (`track_name`) | KyvenPointTracker | Nodes with the same Name and Version share this cache. |
+| **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
+| **New Cache Version** (`new_cache_version`) | Action | Select a new version before changing the solve to keep the previous result. |
+| **Load Tracked Result** (`load_result`) | Action | Restore the saved tracks and corrections from this cache version. |
+| **Status** (`status`) | Ready | Shows the current operation, completion message or failure. |
+| **Measured (%)** (`observed`) | 0.0 | Percentage of solved positions supported by the image on this frame. |
+| **Point 1** (`point_box0`) | (-10.5, -10.5, 10.5, 10.5) | Set the bounds of the first point's pattern in source pixels. |
+| **Points to Find** (`max_auto_points`) | 16 | Maximum number of points to place with Find Points in ROI / Matte. |
+| **Open Native Tracker** (`edit_guide`) | Action | Optional native editing of per-point pattern and search boxes. |
+| **Pattern Size (px)** (`pattern_size`) | 21 | Default pattern width. A native Tracker guide can override it per point. |
+| **Search Size (px)** (`search_size`) | 129 | Default classical search window. Use a larger window for quick moves. |
+| **Continue When Hidden** (`coast`) | 5 | Number of frames a track may continue through missing observations. |
+| **BootsTAPIR Weights** (`checkpoint`) | Model folder / tapir / causal_bootstapir_checkpoint.pt | Path to the local BootsTAPIR model used by AI Hybrid. |
+| **Key Correction** (`key_correction`) | Action | Save a correction for the selected point on this frame. |
+| **Remove Key** (`clear_correction`) | Action | Remove the selected point's correction on this frame. |
+
+| Additional range control | Shown when | What it does |
+| --- | --- | --- |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
+
+## Planar Tracker
+
+[Task guide](TRACKING.md)
+
+Inputs: `0` Source, `1` Occlusion.
+
+| Control | Initial value / action | What it does |
+| --- | --- | --- |
+| **Method** (`method`) | AI Hybrid | AI Hybrid uses local image tracking and BootsTAPIR on CUDA to help recover difficult points. Classical runs on CPU and is faster for a quick pass on clear, textured features. Choices: Classical; AI Hybrid. |
+| **Process Resolution** (`process_resolution`) | Auto | Working resolution for Track and Refine. Auto uses the model default. Refine follows the point with a square crop of this size in source pixels. Choices: Auto; 128; 256; 384; 512. |
+| **Motion Model** (`planar_motion`) | Perspective | Translation tracks position. Similarity adds rotation and uniform scale. Affine adds shear and independent scale. Perspective allows a full corner pin. Choices: Perspective; Affine; Similarity; Translation. |
+| **AI Model** (`tracking_model`) | BootsTAPIR | Choose the point tracking model used by AI Hybrid. Choices: BootsTAPIR; TAPNext++. |
+| **Model Manager** (`tracking_manager`) | Action | Open Model Manager to install the tracking weights. |
+| **Reference Frame** (`reference`) | 1 | Frame where you draw the shape or place the reference points. |
+| **Set to Current** (`set_reference`) | Action | Use the playhead frame as the reference for this solve. |
+| **Go to Reference** (`go_reference`) | Action | Move the playhead to the reference frame. |
+| **Auto-fit Surface** (`auto_fit_mask`) | True | Place the four surface corners around the reference matte at each solve. Edit Corners switches to manual placement. |
+| **Edit Corners** (`edit_guide`) | Action | Drag the four CornerPin handles on the reference frame. |
+| **Fit to Mask** (`fit_surface`) | Action | Fit the four reference corners to the drawn mask, or to the ROI when no mask is present. |
+| **Track Area** (`area_shapes`) | Roto shape editor | Draw a closed shape in the Viewer on the reference frame, then track in either direction. |
+| **ROI** (`roi_mode`) | Full Frame | Limit the reference area used to find features. Manual enables a Viewer box. Choices: Full Frame; Manual. |
+| **Range** (`range_mode`) | Global | Global uses the project range. Input uses Source. Custom enables First and Last. Choices: Global; Input; Custom. |
+| **← Backward** (`analyze_back`) | Action | Track from the reference towards the first frame of the range. |
+| **↔ Both Directions** (`analyze`) | Action | Track from the reference to both ends of the range. |
+| **Forward →** (`analyze_forward`) | Action | Track from the reference towards the last frame of the range. |
+| **Cache Frames** (`cache_frames`) | Action | Prepare missing input frames in the current cache version. |
+| **Refresh Frames** (`refresh_frames`) | Action | Regenerate cached inputs after changing the upstream comp or tracking mattes. |
+| **Apply Corrections** (`apply_surface_adjust`) | True | Include the keyed surface adjustments in the planar result. |
+| **Edit Surface** (`adjust_surface`) | Action | Drag a corner in the Viewer. On the reference frame this places the surface for the whole shot. On other frames it keys a drift correction. |
+| **Key Correction** (`commit_surface`) | Action | Save the edited surface corners on this frame. |
+| **Remove Correction** (`unkey_surface`) | Action | Remove the surface correction on this frame. |
+| **Previous Edit** (`prev_correction`) | Action | Move to the preceding keyed correction. |
+| **Next Edit** (`next_correction`) | Action | Move to the next keyed correction. |
+| **Create** (`export_type`) | Tracked Roto | Tracked Roto copies your editable reference shapes and applies the solved plane. Choices: Tracker; Match-move Transform; Stabilize Transform; Match-move CornerPin; Stabilize CornerPin; Tracked Roto; Match-move STMap; Stabilize STMap. |
+| **Create Node** (`export_result`) | Action | Create a native Nuke node from the current tracking result. |
+| **Review Track in Viewer** (`review_result`) | Action | Create a native Tracker with measured and predicted trajectories. |
+| **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
+| **Track Name** (`track_name`) | KyvenPlanarTracker | Nodes with the same Name and Version share this cache. |
+| **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
+| **New Cache Version** (`new_cache_version`) | Action | Select a new version before changing the solve to keep the previous result. |
+| **Load Tracked Result** (`load_result`) | Action | Restore the saved tracks and corrections from this cache version. |
+| **Status** (`status`) | Ready | Shows the current operation, completion message or failure. |
+| **Measured (%)** (`observed`) | 0.0 | Percentage of solved positions supported by the image on this frame. |
+| **Points in Region** (`feature_count`) | 120 | Number of feature points requested inside the planar tracking region. |
+| **Pattern Size (px)** (`pattern_size`) | 21 | Default pattern width. A native Tracker guide can override it per point. |
+| **Continue When Hidden** (`coast`) | 5 | Number of frames a track may continue through missing observations. |
+| **BootsTAPIR Weights** (`checkpoint`) | Model folder / tapir / causal_bootstapir_checkpoint.pt | Path to the local BootsTAPIR model used by AI Hybrid. |
+| **STMap Folder Override** (`map_cache`) | Empty | Choose a destination for the rendered STMap sequence. |
+
+| Additional range control | Shown when | What it does |
+| --- | --- | --- |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
+
 ## WAFT SmartVector
 
 [Task guide](WAFT.md)

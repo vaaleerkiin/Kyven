@@ -88,6 +88,22 @@ class TrackingCacheTests(unittest.TestCase):
         self.assertEqual(writer["file"].value(), original)
         self.assertEqual(nuke.frame(), 7)
 
+    def test_live_occlusion_uses_alpha_and_updates_after_edit(self):
+        for factory in (tracking.create_point_tracker, tracking.create_planar_tracker):
+            node = self.tracker(factory)
+            self.configure(node)
+            node["track_name"].setValue(node.name())
+            matte = nuke.nodes.Constant()
+            matte["color"].setValue([1, 1, 1, 0])
+            node.setInput(1, matte)
+            for alpha in (0, 1):
+                matte["color"].setValue(alpha, 3)
+                tracking.cache_frames(node)
+                path, = tracking._cache_path(node).rglob("occlusion/000002.tif")
+                read = nuke.nodes.Read(file=path.as_posix(), raw=True)
+                self.assertAlmostEqual(nuke.sample(read, "red", 20, 20), alpha)
+                nuke.delete(read)
+
     def test_new_version_skips_existing_directories(self):
         node = self.tracker()
         self.configure(node)

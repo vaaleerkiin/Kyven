@@ -170,7 +170,10 @@ def _ensure_refine_button(node):
     if "refine_track" not in node.knobs():
         _button(node, "refine_track", "Refine Track", "refine_track", new_row=True,
                 tooltip="Refine the active point over its solved range using full-resolution source crops.")
-        _place_knob_after(node, "refine_track", "analyze_forward")
+        names = list(node.knobs())
+        start = names.index("analyze_forward") + 1
+        anchor = "refresh_frames" if names[start:start + 2] == ["cache_frames", "refresh_frames"] else "analyze_forward"
+        _place_knob_after(node, "refine_track", anchor)
     if "apply_refine" not in node.knobs():
         knob = _knob(node, nuke.Boolean_Knob("apply_refine", "Apply Refine"), True)
         _place_knob_after(node, "apply_refine", "refine_track")
@@ -302,6 +305,9 @@ def _create(planar, *, existing=None):
     _button(node, "analyze_back", "← Backward", "backward", new_row=True)
     _button(node, "analyze", "↔ Both Directions", "analyze")
     _button(node, "analyze_forward", "Forward →", "forward")
+    _button(node, "cache_frames", "Cache Frames", "cache", new_row=True)
+    _button(node, "refresh_frames", "Refresh Frames", "refresh",
+            tooltip="Regenerate cached inputs after changing the upstream comp or tracking mattes.")
     if not planar:
         _ensure_refine_button(node)
 
@@ -339,10 +345,7 @@ def _create(planar, *, existing=None):
     _ensure_artist_cache_fields(node, name_field="track_name", name_label="Track Name",
                                 name_default=node.name())
     _button(node, "new_cache_version", "New Cache Version", "new_version")
-    _button(node, "cache_frames", "Cache Frames", "cache", new_row=True)
-    _button(node, "refresh_frames", "Refresh Frames", "refresh",
-            tooltip="Regenerate cached inputs after changing the upstream comp or tracking mattes.")
-    _button(node, "load_result", "Load Tracked Result", "load")
+    _button(node, "load_result", "Load Tracked Result", "load", new_row=True)
 
     _section(node, "status_section", "STATUS")
     _knob(node, nuke.String_Knob("status", "Status"), "Ready").setFlag(nuke.READ_ONLY)
@@ -516,6 +519,29 @@ def _upgrade_tracker_sections(node):
     return True
 
 
+@suspend_callbacks
+def _move_cache_buttons_to_tracking(node):
+    knobs = _user_controls(node)
+    names = [knob.name() for knob in knobs]
+    buttons = ("cache_frames", "refresh_frames")
+    if not all(name in names for name in ("analyze_forward", *buttons, "load_result")):
+        return False
+    start = names.index("analyze_forward") + 1
+    if tuple(names[start:start + 2]) == buttons:
+        return False
+    controls = node.knobs()
+    tail = knobs[min(start, *(names.index(name) for name in buttons)):]
+    ordered = [knob for knob in knobs if knob.name() not in buttons]
+    anchor = next(i for i, knob in enumerate(ordered) if knob.name() == "analyze_forward")
+    ordered[anchor + 1:anchor + 1] = [controls[name] for name in buttons]
+    for knob in reversed(tail):
+        node.removeKnob(knob)
+    for knob in ordered[len(knobs) - len(tail):]:
+        node.addKnob(knob)
+    node["load_result"].setFlag(nuke.STARTLINE)
+    return True
+
+
 def upgrade_tracking_ui(node):
     if "planar" not in node.knobs():
         return False
@@ -524,6 +550,7 @@ def upgrade_tracking_ui(node):
     compacted = _compact_tracking_panel(node)
     ensure_tracking_models(node)
     compacted = _upgrade_tracker_sections(node) or compacted
+    compacted = _move_cache_buttons_to_tracking(node) or compacted
     compacted = _tracker_help(node) or compacted
     upgraded_range = "range_mode" not in node.knobs()
     frame_range.upgrade(nuke, node)
@@ -1607,8 +1634,19 @@ def _tracking_inputs(node, frames, ref, overwrite, progress, temporary, *, end=2
         role_folder = folder / role
         if inputs[index] and external_inputs[index] is None:
             role_folder = role_folder / inputs[index][1]
+        refresh_role = overwrite
+        if key == "holdout" and node.input(1) is not None:
+            # Roto edits keep the same node name and file path. Sample the live
+            # external matte for each run without rebuilding the source cache.
+            matte = node.input(1)
+            expression = "a" if "rgba.alpha" in matte.channels() else "(r+g+b)/3"
+            alpha = node.node("KyvenOcclusionAlpha")
+            if alpha is not None:
+                for channel in range(3):
+                    alpha[f"expr{channel}"].setValue(expression)
+            refresh_role = True
         paths = _cache_sequence(node, index, writer, role_folder, batch, progress,
-                                refresh=overwrite, start=end * offset / total,
+                                refresh=refresh_role, start=end * offset / total,
                                 end=end * following / total)
         offset = following
         result[key] = (paths[0] if paths else None) if index == 2 else paths

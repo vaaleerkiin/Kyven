@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from .solve import allowed, lk, read_frame
+from .solve import allowed, lk, patch_holdout, read_frame
 
 
 def _crop(image, center, size):
@@ -103,6 +103,13 @@ def refine(request, ai):
         raise ValueError("Source format has changed since tracking.")
     reference, origin = _crop(image, guide[anchor], size)
     seed = (guide[anchor] - origin).astype(np.float32)[None]
+    holdouts = request.get("holdout") or []
+    if holdouts:
+        mask = read_frame(holdouts[anchor])
+        if mask.shape != image.shape[:2]:
+            raise ValueError("Occlusion must match the Source format.")
+        if not allowed(guide[anchor:anchor+1], mask.shape, patch_holdout(mask, window))[0]:
+            raise ValueError("The reference pattern overlaps the Occlusion matte.")
     reference_gray = cv2.cvtColor(reference, cv2.COLOR_BGR2GRAY)
     template = cv2.getRectSubPix(reference_gray, window, tuple(seed[0]))
     inner_window = tuple(max(7, (v // 2) | 1) for v in window)
@@ -136,15 +143,21 @@ def refine(request, ai):
                 proposal, visible = ai.predict(crop)
                 if visible[0] >= .5 and np.isfinite(proposal).all():
                     starts.append(proposal.astype(np.float32))
-            mask = read_frame(request["holdout"][i]) if request.get("holdout") else None
+            mask = read_frame(holdouts[i]) if holdouts else None
+            if mask is not None:
+                if mask.shape != image.shape[:2]:
+                    raise ValueError("Occlusion must match the Source format.")
+                if not allowed(guide[i:i+1], mask.shape, mask)[0]:
+                    continue
             # Try the visible centre if an occluding edge spoils the full pattern.
             for patch_size, target, threshold in patterns:
+                excluded = patch_holdout(mask, patch_size)
                 radius = np.array(patch_size) // 2
                 best = threshold
                 for start in starts:
                     point, ok = lk(reference_gray, gray, seed, start, levels=1, window=patch_size)
                     absolute = point + origin
-                    if (not ok[0] or not allowed(absolute, image.shape[:2], mask)[0]
+                    if (not ok[0] or not allowed(absolute, image.shape[:2], excluded)[0]
                             or np.any(point[0] < radius) or np.any(point[0] >= size - radius)
                             or np.any(absolute[0] < radius)
                             or np.any(absolute[0] >= np.array(image.shape[1::-1]) - radius)):
@@ -161,7 +174,7 @@ def refine(request, ai):
                 marker_point = _marker_position(crop, guess[0], marker)
                 if marker_point is not None:
                     absolute = (marker_point + origin)[None]
-                    if allowed(absolute, image.shape[:2], mask)[0]:
+                    if allowed(absolute, image.shape[:2], patch_holdout(mask, window))[0]:
                         positions[i] = absolute[0]
                         accepted[i] = True
             print(f"Frame {frames[i]} | {'Refined' if accepted[i] else 'Kept guide'}", flush=True)

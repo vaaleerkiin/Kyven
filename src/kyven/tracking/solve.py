@@ -4,6 +4,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .planar_border import ChromaBorder, PlanarBorder
+
 
 def read_frame(path, *, color=False):
     data = np.fromfile(path, dtype=np.uint8)
@@ -27,6 +29,22 @@ def allowed(points, shape, holdout):
         x, y = np.rint(points[good]).astype(int).T
         good[good] = holdout[y, x] < 128
     return good
+
+
+def patch_holdout(holdout, window):
+    """Exclude centers whose sampling window intersects an occluder."""
+    if holdout is None:
+        return None
+    return cv2.dilate(holdout, np.ones(window[::-1], np.uint8))
+
+
+def visible_windows(points, shape, holdout, windows):
+    visible = inside(points, shape)
+    if holdout is not None:
+        for window in set(windows):
+            rows = [i for i, size in enumerate(windows) if size == window]
+            visible[rows] = allowed(points[rows], shape, patch_holdout(holdout, window))
+    return visible
 
 
 def lk(source, target, points, guesses, *, levels, window=(21, 21)):
@@ -232,11 +250,14 @@ def nearby_features(reference, seeds, patterns, searches, holdout, roi):
     """Reference landmarks near each point, outside the patch that can disappear."""
     groups = []
     height, width = reference.shape
-    bounds = roi or (0, 0, width, height)
+    bounds = (0, 0, width, height) if roi is None else roi
     for (x, y), pattern, search in zip(seeds, patterns, searches):
         radius = min(256, max(48, max(pattern), max(search) // 2))
         l, b, r, t = (max(bounds[0], int(x) - radius), max(bounds[1], int(y) - radius),
                       min(bounds[2], int(x) + radius + 1), min(bounds[3], int(y) + radius + 1))
+        if r - l < 5 or t - b < 5:
+            groups.append(np.empty((0, 2), np.float32))
+            continue
         patch = reference[b:t, l:r]
         mask = np.full(patch.shape, 255, np.uint8)
         if holdout is not None:
@@ -264,6 +285,49 @@ def context_position(reference, current, landmarks, seed, guess, holdout):
     if cv2.pointPolygonTest(hull, tuple(map(float, seed)), True) < -6:
         return None
     return (matrix[:, :2] @ seed + matrix[:, 2]).astype(np.float32)
+
+
+def bridge_point_gaps(solved, measured, request, read, patterns, searches, roi):
+    """Track visible surroundings from both measured ends of an interior gap."""
+    from functools import lru_cache
+
+    @lru_cache(maxsize=3)
+    def frame(index):
+        image = read(request["source"][index])
+        mask = read(request["holdout"][index]) if request.get("holdout") else None
+        # context_position uses a 21-pixel LK window for its landmarks.
+        return image, patch_holdout(mask, (21, 21))
+
+    for row in range(measured.shape[1]):
+        keys = np.flatnonzero(measured[:, row])
+        for left, right in zip(keys[:-1], keys[1:]):
+            if right == left + 1:
+                continue
+            anchors = []
+            for start, end in ((left, right), (right, left)):
+                image, mask = frame(start)
+                seed = solved[start, row].astype(np.float32)
+                if not inside(seed[None], image.shape)[0]:
+                    continue
+                landmarks = nearby_features(image, [seed], [patterns[row]], [searches[row]],
+                                            mask, roi)[0]
+                other, other_mask = frame(end)
+                target = solved[end, row].astype(np.float32)
+                estimate = context_position(image, other, landmarks, seed, target, other_mask)
+                if estimate is not None and np.linalg.norm(estimate - target) < 2:
+                    anchors.append((image, seed, landmarks))
+            if len(anchors) != 2:
+                continue
+            for index in range(left + 1, right):
+                image, mask = frame(index)
+                guess = solved[index, row].astype(np.float32)
+                estimates = [context_position(source, image, landmarks, seed, guess, mask)
+                             for source, seed, landmarks in anchors]
+                first, last = estimates
+                if first is None or last is None or np.linalg.norm(first - last) > 3:
+                    continue
+                weight = (index - left) / (right - left)
+                solved[index, row] = (1 - weight) * first + weight * last
 
 
 def mask_surface_corners(matte):
@@ -307,6 +371,35 @@ def feature_points(image, mask, limit, spacing, holdout=None):
     return features.reshape(-1, 2), mask
 
 
+def distributed_features(image, mask, strongest, limit, spacing):
+    """Reserve support across the matte, including low-contrast surface detail."""
+    x, y, w, h = cv2.boundingRect(mask)
+    if min(w, h) < spacing * 4 or limit < 16:
+        return strongest
+    available = mask.copy()
+    chosen = []
+    for row in range(4):
+        for col in range(4):
+            left, right = x + w * col // 4, x + w * (col + 1) // 4
+            top, bottom = y + h * row // 4, y + h * (row + 1) // 4
+            tile = np.s_[top:bottom, left:right]
+            local = cv2.goodFeaturesToTrack(image[tile], limit // 16, .01, spacing,
+                                            mask=available[tile])
+            if local is None:
+                continue
+            for point in local.reshape(-1, 2) + (left, top):
+                chosen.append(point)
+                cv2.circle(available, tuple(point.astype(int)), spacing - 1, 0, -1)
+    for point in strongest:
+        if len(chosen) == limit:
+            break
+        px, py = point.astype(int)
+        if available[py, px]:
+            chosen.append(point)
+            cv2.circle(available, (px, py), spacing - 1, 0, -1)
+    return np.float32(chosen).reshape(-1, 2)
+
+
 def _edge_motion(previous, current, point, velocity, previous_mask, current_mask, radius):
     """Follow a nearby visible surface between frames even when its point is outside."""
     h, w = previous.shape
@@ -315,13 +408,14 @@ def _edge_motion(previous, current, point, velocity, previous_mask, current_mask
     x, y, r, b = bounds
     if r-x < 32 or b-y < 32:
         return None
+    previous_mask = patch_holdout(previous_mask, (21, 21))
     mask = None if previous_mask is None else (previous_mask[y:b, x:r] < 128).astype(np.uint8)
     features = cv2.goodFeaturesToTrack(previous[y:b, x:r], 96, .008, 8, mask=mask)
     if features is None or len(features) < 6:
         return None
     source = features.reshape(-1, 2) + np.float32([x, y])
     found, good = lk(previous, current, source, source + velocity, levels=3)
-    good &= allowed(found, current.shape, current_mask)
+    good &= allowed(found, current.shape, patch_holdout(current_mask, (21, 21)))
     if good.sum() < 6:
         return None
     src, dst = source[good], found[good]
@@ -357,13 +451,18 @@ def track(request, ai=None):
     h, w = source_shape
     size = tuple(max(1, round(edge * resolution / max(source_shape))) for edge in (w, h))
     scale = np.array(size) / (w, h)
-    masks = set(request.get("holdout") or [])
+    holdout_paths = set(request.get("holdout") or [])
+    masks = holdout_paths.copy()
     masks.add(request.get("region"))
 
     def read_scaled(path):
         image = read_frame(path)
         if image.shape != source_shape:
             raise ValueError("Source and mattes must keep the reference format.")
+        if path in holdout_paths and max(source_shape) > resolution:
+            # Even a subpixel-width cable must survive downsampling.
+            coverage = cv2.resize((image >= 128).astype(np.float32), size, interpolation=cv2.INTER_AREA)
+            return np.uint8(coverage > 0) * 255
         interpolation = cv2.INTER_NEAREST if path in masks else (
             cv2.INTER_AREA if max(source_shape) > resolution else cv2.INTER_LINEAR)
         return cv2.resize(image, size, interpolation=interpolation)
@@ -382,11 +481,16 @@ def track(request, ai=None):
     return result
 
 
-def _track(request, ai, read_frame):
+def _track(request, ai, read_gray):
     frames = request["frames"]
     anchor = frames.index(request["reference"])
-    reference = read_frame(request["source"][anchor])
+    reference = read_gray(request["source"][anchor])
     shape = reference.shape
+    def color_frame(index):
+        image = read_frame(request["source"][index], color=True)
+        if image.shape[:2] != shape:
+            image = cv2.resize(image, shape[::-1], interpolation=cv2.INTER_AREA)
+        return image
     seeds = np.asarray(request["points"], dtype=np.float32)
     motion = request.get("planar_motion", "Perspective")
     planar = request["planar"]
@@ -394,14 +498,16 @@ def _track(request, ai, read_frame):
     corners = seeds.copy()
     if not np.isfinite(seeds).all():
         raise ValueError("Tracking points must contain finite coordinates.")
-    reference_holdout = read_frame(request["holdout"][anchor]) if request.get("holdout") else None
+    reference_holdout = read_gray(request["holdout"][anchor]) if request.get("holdout") else None
     if reference_holdout is not None and reference_holdout.shape != shape:
         raise ValueError("Occlusion must match the Source format.")
     if planar:
+        plane_window = _windows(None, request.get("pattern_size", (21, 21)), 1, 255)[0]
+        reference_holdout = patch_holdout(reference_holdout, plane_window)
         if not cv2.isContourConvex(corners) or cv2.contourArea(corners) < 64:
             raise ValueError("Set the four surface corners to a convex quadrilateral.")
         if request.get("region"):
-            mask = read_frame(request["region"])
+            mask = read_gray(request["region"])
             if mask.shape != shape:
                 raise ValueError("Track Area must match the Source format.")
         else:
@@ -410,6 +516,12 @@ def _track(request, ai, read_frame):
         mask = reference_mask(shape, roi, mask)
         seeds, mask = feature_points(reference, mask, request.get("feature_count", 120), 12,
                                      reference_holdout)
+        border = (PlanarBorder.from_reference(reference, mask, reference_holdout)
+                  if motion == "Perspective" and request.get("region") else None)
+        chroma = (ChromaBorder.from_reference(color_frame(anchor), mask, reference_holdout, border)
+                  if border is not None else None)
+        if border is None:
+            seeds = distributed_features(reference, mask, seeds, request.get("feature_count", 120), 12)
         if len(seeds) < 4:
             raise ValueError("The reference needs four or more well-spread visible features.")
         matcher = ReferenceMatcher(reference, mask)
@@ -428,12 +540,15 @@ def _track(request, ai, read_frame):
                         len(seeds), 4095)
     search_limits = np.asarray(searches, dtype=np.float32) * .5
 
+    if not planar and not visible_windows(seeds, shape, reference_holdout, patterns).all():
+        raise ValueError("A reference pattern overlaps the Occlusion matte. Choose a visible reference frame or a smaller pattern.")
+
     count = 4 if planar else len(seeds)
     samples = np.zeros((len(frames), count, 2), dtype=np.float64)
     measured = np.zeros((len(frames), count), dtype=bool)
     contextual = np.zeros_like(measured)
     edge_support = {}
-    neighbors = nearby_features(reference, seeds, patterns, searches, reference_holdout, roi
+    neighbors = nearby_features(reference, seeds, patterns, searches, patch_holdout(reference_holdout, (21, 21)), roi
                                 ) if ai is not None and not planar else []
     samples[anchor] = corners
     measured[anchor] = True
@@ -453,10 +568,12 @@ def _track(request, ai, read_frame):
         if ai is not None:
             ai.reset()
         for index in range(anchor + direction, len(frames) if direction > 0 else -1, direction):
-            current = read_frame(request["source"][index])
-            holdout = read_frame(request["holdout"][index]) if request.get("holdout") else None
+            current = read_gray(request["source"][index])
+            holdout = read_gray(request["holdout"][index]) if request.get("holdout") else None
             if current.shape != shape or (holdout is not None and holdout.shape != shape):
                 raise ValueError("Source and Occlusion must keep the reference format.")
+            if planar:
+                holdout = patch_holdout(holdout, plane_window)
             guesses = project(previous_matrix, seeds) if planar else previous_points + velocity
             predicted = guesses.copy()
             found, local = _lk_windows(previous, current, previous_points, guesses, patterns,
@@ -470,7 +587,13 @@ def _track(request, ai, read_frame):
                 proposed, confidence = ai.predict(request["source"][index])
                 use = ~local & (confidence >= .5) & allowed(proposed, shape, holdout)
             if planar:
-                matrix = fit_plane(seeds[local], found[local], corners, motion)
+                border_frame = chroma.matte(color_frame(index)) if chroma else current
+                active_border = chroma.border if chroma else border
+                border_matrix = (active_border.transform(border_frame, holdout, previous_matrix)
+                                 if active_border else None)
+                matrix = border_matrix
+                if matrix is None:
+                    matrix = fit_plane(seeds[local], found[local], corners, motion)
                 if matrix is None and use.any():
                     ai_points = guesses.copy()
                     ai_points[use] = proposed[use]
@@ -485,11 +608,16 @@ def _track(request, ai, read_frame):
                                        window=patterns[0])
                     good &= allowed(refined, shape, holdout)
                     matrix = fit_plane(seeds[good], refined[good], corners, motion)
-                if matrix is not None:
+                if matrix is not None and border_matrix is None:
                     fitted = refine_plane(reference, current, seeds, corners, matrix, holdout,
                                           patterns[0], motion)
                     if fitted is not None:
                         matrix = fitted
+                if border is not None and border_matrix is None and matrix is not None:
+                    # Features on one visible rim can fit a homography while the
+                    # opposite rim swings freely. Confirm reacquisition before
+                    # letting that extrapolation become the next search origin.
+                    matrix = active_border.transform(border_frame, holdout, matrix)
                 if matrix is not None:
                     samples[index] = project(matrix, corners)
                     measured[index] = True
@@ -513,21 +641,30 @@ def _track(request, ai, read_frame):
                 keep = local & ~good
                 refined[keep] = found[keep]
                 good |= keep
+                if holdout is not None:
+                    good &= visible_windows(refined, shape, holdout, patterns)
+                    good &= ~inside(predicted, shape) | allowed(predicted, shape, holdout)
                 if not good.all():
+                    # The target can reappear beside a still-covered prediction.
+                    # Require a unique reference patch at its new visible location.
                     recovered, candidates = recover_points(
-                        reference, current, seeds, guesses, ~good, holdout, template, searches)
+                        reference, current, seeds, predicted, ~good, holdout, template, searches)
                     aligned, reliable = _lk_windows(reference, current, seeds, recovered,
                                                     patterns, levels=0)
-                    reliable &= candidates & allowed(aligned, shape, holdout)
+                    reliable &= candidates & visible_windows(aligned, shape, holdout, patterns)
+                    reliable &= np.linalg.norm(aligned - recovered, axis=1) < 2
                     refined[reliable] = aligned[reliable]
                     good |= reliable
+                if holdout is not None:
+                    guesses[~good] = predicted[~good]
                 measured[index] = good
                 velocity[good & previous_good] = (refined - previous_points)[good & previous_good]
                 velocity[good & ~previous_good] = 0
                 refined[~good] = guesses[~good]
+                context_mask = patch_holdout(holdout, (21, 21)) if neighbors else None
                 for row, landmarks in enumerate(neighbors):
                     estimate = context_position(reference, current, landmarks, seeds[row],
-                                                refined[row], holdout)
+                                                refined[row], context_mask)
                     if good[row]:
                         consistent = estimate is not None and np.linalg.norm(estimate - refined[row]) < 2
                         consistent_context[row] = consistent_context[row] + 1 if consistent else 0
@@ -563,6 +700,8 @@ def _track(request, ai, read_frame):
     print("Stage Resolving trajectories", flush=True)
     support = group_motion(samples, measured) if not planar and count > 1 else None
     solved = repair(samples, measured | contextual, request["coast"], support)
+    if not planar and not measured.all():
+        bridge_point_gaps(solved, measured, request, read_gray, patterns, searches, roi)
     if planar:
         keys = np.flatnonzero(measured[:, 0])
         for index in np.flatnonzero(~measured[:, 0]):

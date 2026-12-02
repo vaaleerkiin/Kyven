@@ -2,6 +2,13 @@
 
 Open **Kyven → Tracking** in the Nodes menu. Choose **Point Tracker** to follow a feature such as a marker or a bolt. Choose **Planar Tracker** when several features share a flat surface, such as a roof or a screen. Both tools run a local tracking worker and export editable Nuke nodes.
 
+The second socket, **Occlusion**, takes an animated exclusion matte. White excludes
+foreground pixels and black leaves the plate available for tracking. Connect the
+alpha of your foreground roto or a grayscale RGB-only mask. Both trackers read the
+external matte on each run, including edits to the same Roto node. Keep the point's
+reference pattern clear of the mask. While the point is covered, inspect its
+predicted position and check the first measured frame after it reappears.
+
 ## Set up the shot
 
 1. Connect the plate to **Source**. Choose a **Reference Frame** where the feature is sharp and visible. **Set to Current** uses the playhead.
@@ -10,6 +17,8 @@ Open **Kyven → Tracking** in the Nodes menu. Choose **Point Tracker** to follo
 4. Choose **Method**. **Classical** runs on the CPU. **AI Hybrid** combines local tracking with the selected point model. Open **Model Manager** to install BootsTAPIR or TAPNext++. New nodes select AI Hybrid when the selected checkpoint is installed. **Process Resolution** sets the AI working size, with **Auto** using the model default.
 
 ## Example 1 · Follow a marker through an occlusion
+
+When the point reappears within the tracked range, Point Tracker checks nearby texture from the last visible frame before the gap and the first visible frame after it. If both estimates agree, it blends their positions across the gap. These frames still count as predicted. Include the reappearance in the render range to use this automatically.
 
 ![Fixed 3× close-up on the left, with the wider shot on the right as a pedestrian covers the blue roof vent.](images/demos/rooftop-point.gif)
 

@@ -52,7 +52,7 @@ def _runtime_probe(runtime_id: str) -> str:
                 "from tapnet.torch.tapir_model import TAPIR; "
                 "from tapnet.tapnextpp.votsp2026.model import TAPNextPP")
     if runtime_id == "base":
-        return "import numpy, PIL, onnxruntime; import kyven.server.app"
+        return "from kyven.server.bootstrap import reset_inherited_dll_directory; reset_inherited_dll_directory(); import numpy, PIL, onnxruntime, cv2, OpenEXR; import kyven.server.app"
     if runtime_id == "mage-fill":
         executable = config.runtime_dir() / "mage-fill/venv" / (
             "Scripts/python.exe" if os.name == "nt" else "bin/python")

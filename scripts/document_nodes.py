@@ -32,10 +32,42 @@ from kyven_nuke import (
     inpaint_node,
     node,
     refine_node,
+    tracking_node,
 )
 
 # Headless documentation capture must not dispatch GUI-only Live timers.
 dlss_node._schedule_live = lambda *args, **kwargs: None
+
+
+# Editorial descriptions for native controls that have no tooltip.
+CONTROL_HELP = {
+    "tracking_manager": "Open Model Manager to install the tracking weights.",
+    "set_reference": "Use the playhead frame as the reference for this solve.",
+    "go_reference": "Move the playhead to the reference frame.",
+    "create_area": "Create a Roto for the TrackArea input. Draw around the features to track.",
+    "create_occlusion": "Create a Roto for the Occlusion input. Draw over foreground objects that hide the feature.",
+    "seed_area": "Place feature points inside the selected tracking area.",
+    "show_point_preview": "Show the point preview in the Viewer.",
+    "analyze_back": "Track from the reference towards the first frame of the range.",
+    "analyze": "Track from the reference to both ends of the range.",
+    "analyze_forward": "Track from the reference towards the last frame of the range.",
+    "new_cache_version": "Select a new version before changing the solve to keep the previous result.",
+    "status": "Shows the current operation, completion message or failure.",
+    "point_box0": "Set the bounds of the first point's pattern in source pixels.",
+    "max_auto_points": "Maximum number of points to place with Find Points in ROI / Matte.",
+    "coast": "Number of frames a track may continue through missing observations.",
+    "checkpoint": "Path to the local BootsTAPIR model used by AI Hybrid.",
+    "key_correction": "Save a correction for the selected point on this frame.",
+    "clear_correction": "Remove the selected point's correction on this frame.",
+    "apply_surface_adjust": "Include the keyed surface adjustments in the planar result.",
+    "commit_surface": "Save the edited surface corners on this frame.",
+    "unkey_surface": "Remove the surface correction on this frame.",
+    "prev_correction": "Move to the preceding keyed correction.",
+    "next_correction": "Move to the next keyed correction.",
+    "feature_count": "Number of feature points requested inside the planar tracking region.",
+    "map_cache": "Choose a destination for the rendered STMap sequence.",
+    "export_type": "Choose the native Nuke output to build with Create Node.",
+}
 
 
 def plain(value: object) -> str:
@@ -54,7 +86,8 @@ def menu_label(value: object, choices: list[str]) -> object:
 def capture(current, standard: set[str]) -> dict:
     controls = []
     for knob in current.allKnobs():
-        if knob.name() in standard or not knob.visible():
+        if (knob.name() in standard or not knob.visible() or knob.name() in
+                {"", "gizmo_file", "surface_draw_tools", "point_caption_link"}):
             continue
         if knob.Class() in {"Text_Knob", "Tab_Knob"}:
             continue
@@ -65,14 +98,46 @@ def capture(current, standard: set[str]) -> dict:
         value = "Action" if action else menu_label(resolved.value(), choices)
         choices = [choice.partition("\t")[2] if "\t" in choice else choice
                    for choice in choices]
-        controls.append({"name": knob.name(), "label": plain(knob.label()) or knob.name(),
-                         "value": value, "choices": choices, "help": plain(knob.tooltip())})
+        label = plain(knob.label()) or knob.name()
+        if knob.name() == "point_editor":
+            label, value = "Points", "Point editor"
+        if knob.name() == "checkpoint":
+            value = "Model folder / tapir / " + Path(str(value)).name
+        if knob.name() == "area_shapes":
+            value = "Roto shape editor"
+        controls.append({"name": knob.name(), "label": label,
+                         "value": value, "choices": choices, "help": plain(knob.tooltip()) or CONTROL_HELP.get(knob.name(), "")})
+    conditional = []
+    if "planar" in current.knobs() and "range_mode" in current.knobs():
+        range_mode = current["range_mode"].value()
+        scope = current.knob("input_cache_scope")
+        scope_value = scope.value() if scope else None
+        visible = {item["name"] for item in controls}
+        try:
+            if scope:
+                scope.setValue("Frame Range")
+            current["range_mode"].setValue("Custom")
+            for name in ("range_mode", "range_first", "range_last", "first_frame",
+                         "last_frame", "first", "last", "process_range"):
+                knob = current.knob(name)
+                if knob and name not in standard and name not in visible and knob.visible():
+                    when = ("Range = Custom" if name not in {"range_mode", "process_range"}
+                            else "Frame Scope = Frame Range")
+                    purpose = {"process_range": "Process every frame in the selected range.",
+                               "range_mode": "Choose Global, Input or Custom."}.get(name)
+                    if purpose is None:
+                        purpose = ("First included frame." if "first" in name else "Last included frame.")
+                    conditional.append((plain(knob.label()), when, purpose))
+        finally:
+            current["range_mode"].setValue(range_mode)
+            if scope:
+                scope.setValue(scope_value)
     inputs = sorted(
         ({"index": int(child["number"].value()), "label": child.name()}
          for child in current.nodes() if child.Class() == "Input"),
         key=lambda item: item["index"],
     )
-    return {"name": current.name(), "inputs": inputs, "controls": controls}
+    return {"name": current.name(), "inputs": inputs, "controls": controls, "conditional": conditional}
 
 
 def main() -> None:
@@ -99,6 +164,12 @@ def main() -> None:
                 generative_fill_node._ensure_model_control(current)
                 current["steps"].setValue(20 if "Base" in label else 4)
                 records.append((f"Generative Fill / {label}", guide, capture(current, standard)))
+
+    for title, factory in (("Point Tracker", tracking_node.create_point_tracker),
+                           ("Planar Tracker", tracking_node.create_planar_tracker)):
+        for selected in nuke.selectedNodes():
+            selected.setSelected(False)
+        records.append((title, "TRACKING.md", capture(factory(), standard)))
 
     nuke.pluginAddPath(str(ROOT / "plugins/Cattery/WAFT"))
     current = nuke.createNode("WAFT", inpanel=False)
@@ -130,6 +201,12 @@ def main() -> None:
                 help_text += " Choices: " + "; ".join(plain(v) for v in item["choices"]) + "."
             lines.append(f"| **{item['label']}** (`{item['name']}`) | {value or 'Empty'} | {help_text} |")
         lines.append("")
+        if record["conditional"]:
+            lines.extend(["| Additional range control | Shown when | What it does |",
+                          "| --- | --- | --- |"])
+            for label, when, purpose in record["conditional"]:
+                lines.append(f"| **{label}** | {when} | {purpose} |")
+            lines.append("")
     (ROOT / "docs/NODE_CONTROLS.md").write_text("\n".join(lines), encoding="utf-8")
     report = ROOT / ".runtime/documentation-capture/nodes.json"
     report.parent.mkdir(parents=True, exist_ok=True)

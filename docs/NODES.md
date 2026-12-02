@@ -159,7 +159,11 @@ direction and units on a moving test frame.
 
 [Watch MP4 · 1024 × 360](images/demos/rooftop-point.mp4)
 
-Watch the vent in the left zoom. The square follows a predicted position during frames 34–49 and returns to a measured position on frame 50. [Point tracking workflow](TRACKING.md)
+**Connect and track.** Connect the plate to **Source**. On a clear reference frame, place the pattern box around a distinctive feature. You can place several points, find them inside a **TrackArea** matte, and exclude foreground objects with **Occlusion**. Track forward, backward or both ways.
+
+**Read the example.** The wide view shows when the shoe covers the vent. The close-up shows the tracked square relative to its rim. Frames 34–49 use predicted positions. Frame 50 gives the first visible measurement after the gap. If the point lands off the rim, use **Refine Track** on that point or drag a correction on the slipped frame.
+
+**Use the result.** Export a **Tracker** to edit the trajectories, a match-move or stabilize **Transform** for a 2D composite, or **CameraTracker** user tracks for a subsequent camera solve. [Point tracking workflow](TRACKING.md)
 
 ## Planar Tracker
 
@@ -167,7 +171,11 @@ Watch the vent in the left zoom. The square follows a predicted position during 
 
 [Watch MP4 · 1152 × 576](images/demos/rooftop-planar.mp4)
 
-Follow the black outline and grid as they pass over the pedestrian and the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](TRACKING.md)
+**Connect and track.** Connect the plate to **Source** and draw a closed spline around texture on one plane. The spline selects the features to track. Four surface corners define the warp for an insert. Use **Perspective** when the viewing angle changes and **Occlusion** to exclude crossing foreground objects.
+
+**Read the example.** The black outline is the tracked roof spline. The grid comes from a CornerPin export of the same solve. Its intersections should stay on the same roof details as the camera moves. The grid is drawn over the shoes for inspection; the pedestrian matte excludes the shoes from tracking. If the grid slips, use **Edit Surface** and key a corner correction.
+
+**Use the result.** Export **Tracked Roto** for an editable moving matte or a **Match-move CornerPin** for an insert. Transform, Tracker and STMap exports are also available. [Planar tracking workflow](TRACKING.md)
 
 ## DLSS
 

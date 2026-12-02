@@ -25,6 +25,8 @@ administrator access, registry changes, or a system-wide Python environment.
 
 | Tool | Included | Setup before use |
 | --- | --- | --- |
+| [Point Tracker](TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
+| [Planar Tracker](TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
 | WAFT SmartVector | Gizmo, callbacks and both embedded models through Git LFS | Connect `hosts/nuke` and restart Nuke 16 |
 | DLSS | Worker, shim and pinned runtime metadata | Use **Model Manager > Kyven DLSS Runtime > Install Selected** |
 | Segment / Refine / Inpaint | Adapters, providers and model catalog | Choose and install the model versions you need |
@@ -82,7 +84,8 @@ nuke.pluginAddPath("D:/Kyven/hosts/nuke")
    runtime and its weights install in order. Setup stays asynchronous and can be
    cancelled. Runtime changes wait for active processing to finish.
 
-**Kyven Base Runtime** installs/verifies the common environment. After setup, the
+**Kyven Base Runtime** includes OpenCV for Classical point and planar tracking
+and OpenEXR for map exports. These tools run without model weights. After setup, the
 manager reopens with the full server catalog, including DLSS. **Install Required
 Components** sets up only dependencies for a selected model without downloading
 its weights. If no compatible Python is found, setup downloads a pinned standalone

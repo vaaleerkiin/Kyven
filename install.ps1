@@ -268,7 +268,7 @@ try {
     }
 
     Write-Step "Installing Kyven inside .venv"
-    Invoke-Native $VenvPython @("-m", "pip", "install", "--upgrade", ".")
+    Invoke-Native $VenvPython @("-m", "pip", "install", "--upgrade", ".[tracking]")
 
     foreach ($SelectedModel in $SelectedModels) {
         if ($SelectedModel -eq "flux2-klein-4b-q4-lanpaint") {
@@ -295,12 +295,12 @@ try {
 
     Write-Step "Checking the installed runtime"
     if ($Lightweight) {
-        Invoke-Native $VenvPython @("-I", "-c", "import numpy, PIL, onnxruntime; import kyven.server.app; print('Kyven lightweight base ready')")
+        Invoke-Native $VenvPython @("-I", "-c", "import numpy, PIL, onnxruntime, cv2, OpenEXR; import kyven.server.app; print('Kyven lightweight base ready')")
     }
     else {
       Invoke-Native $VenvPython @(
         "-I", "-c",
-        "from kyven.server.bootstrap import reset_inherited_dll_directory; reset_inherited_dll_directory(); import torch, onnxruntime, timm; from transformers import VitMatteForImageMatting; from sam2.build_sam import build_sam2, build_sam2_hq_video_predictor; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"
+        "from kyven.server.bootstrap import reset_inherited_dll_directory; reset_inherited_dll_directory(); import torch, onnxruntime, timm, cv2, OpenEXR; from transformers import VitMatteForImageMatting; from sam2.build_sam import build_sam2, build_sam2_hq_video_predictor; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"
       )
     }
     Invoke-Native $VenvPython @(
