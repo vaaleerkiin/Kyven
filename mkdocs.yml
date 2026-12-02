@@ -71,6 +71,7 @@ nav:
       - Examples and settings: EXAMPLES.md
       - Troubleshooting: TROUBLESHOOTING.md
   - Tools:
+      - Point and Planar Trackers: TRACKING.md
       - Segment: SEGMENT.md
       - Refine: REFINE.md
       - Inpaint: INPAINT.md

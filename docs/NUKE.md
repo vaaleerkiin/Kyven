@@ -6,7 +6,7 @@
 
 This guide covers the five server-backed Kyven Nuke nodes. Each has a dedicated
 guide with its inputs, controls, processing, outputs and cache behavior. The
-[visual guide](NODES.md) explains all six nodes, including standalone WAFT;
+[visual guide](NODES.md) also covers the trackers and standalone WAFT;
 the [control reference](NODE_CONTROLS.md) lists captured native controls.
 
 **WAFT SmartVector** is an additional standalone Cattery plugin. Its native Nuke
@@ -21,6 +21,8 @@ motion and alpha guides. Its live/temporal and EXR-cache behavior is documented 
 
 | Goal | Node | Detailed guide |
 | --- | --- | --- |
+| Follow a marker and correct drift | **Kyven Point Tracker** | [Point and planar tracking](TRACKING.md) |
+| Move a spline or corner-pin an insert to a surface | **Kyven Planar Tracker** | [Point and planar tracking](TRACKING.md) |
 | Roto one frame or track through a shot | **Kyven Segment** | [Segment](SEGMENT.md) |
 | Turn a coarse mask/trimap into soft alpha | **Kyven Refine** | [Refine](REFINE.md) |
 | Remove an object and rebuild background | **Kyven Inpaint** | [Inpaint](INPAINT.md) |

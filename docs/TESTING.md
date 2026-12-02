@@ -4,6 +4,8 @@
 
 ## Host-independent checks
 
+The tracker suite also has a [licensed Nuke run](#tracker-checks-in-terminal-nuke).
+
 Use a development environment with the core package, pytest, ruff and OpenEXR installed:
 
 ```powershell
@@ -28,6 +30,19 @@ job cancellation, model lifecycle, artifact restoration, deterministic keys, old
 interface callbacks, alpha-only legacy selectors, Link_Knob reordering and the Git-free installer contract.
 
 ## Real Nuke checks
+
+### Tracker checks in terminal Nuke
+
+Run from the checkout with the Kyven environment installed. Set the executable to your licensed NukeX installation.
+
+```powershell
+$env:KYVEN_NUKE_EXECUTABLE = 'C:\Program Files\Nuke16.0v4\Nuke16.0.exe'
+.venv\Scripts\python -m pytest tests/test_tracking.py -q -p no:cacheprovider
+```
+
+The integration tests launch Nuke with `--nukex -i -t`, generate temporary plates and caches, and exercise the real node callbacks. They cover point reacquisition, two planes with different motion, corrections, native exports, missing cache frames, version rollover and saved-script reload. To include AI Hybrid checks, set `KYVEN_TAPIR_CHECKPOINT` to the installed BootsTAPIR checkpoint and `KYVEN_TEST_TAPNEXT=1` with TAPNext++ installed. [Artist workflows and example frames](TRACKING.md)
+
+### Other Nuke runtime checks
 
 Set the licensed executable explicitly. The test starts a fresh process, creates synthetic 12x10
 images and saves a temporary script; it does not operate on the artist's open script or run inference.

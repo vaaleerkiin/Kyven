@@ -21,6 +21,8 @@ make the capture inspectable. Timings in that file include cache reuse where
 `cache_hit` is true; they are not a comparative performance benchmark. The images
 demonstrate these particular runs, not universal image quality or temporal stability.
 
+For a sequence example, the [tracking guide](TRACKING.md) shows a measured point disappearing under full occlusion and returning on frame 7. It also walks through drawing a planar track area and exporting its moving contour.
+
 ## Segment
 
 **SAM 2.1 Small**, balanced profile, full-frame processing, Fill Holes off. Five

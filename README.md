@@ -1,6 +1,6 @@
 <h1><a href="https://github.com/vaaleerkiin/Kyven"><img src="hosts/nuke/icons/kyven_logo.png" alt="Kyven Tools logo" width="48" align="middle"></a>&nbsp;Kyven Tools</h1>
 
-**Local AI tools for Foundry Nuke: object mattes, soft alpha, object removal, generative edits, optical flow and RTX neural reconstruction.**
+**Local tools for Foundry Nuke covering point and planar tracking, object mattes, soft alpha, object removal, generative edits, optical flow and RTX reconstruction.**
 
 [Website](https://vaaleerkiin.github.io/Kyven/) · [Choose a tool](#real-examples) · [Combine the tools](#combine-the-tools) · [Install](#start-here) · [Documentation](docs/README.md)
 
@@ -149,6 +149,14 @@ Its backward vectors can also feed DLSS after verifying direction, channels and
 units for that shot.
 
 [WAFT guide: output channels and downstream use](docs/WAFT.md) · [Standalone packaging](plugins/README.md)
+
+## Tracking a shot
+
+Use **Point Tracker** to follow a marker through a cover, refine an individual track and export a native Tracker. Use **Planar Tracker** to draw a surface in the Viewer, correct a drifting corner and export the moving contour as editable Roto or drive an insert with a CornerPin.
+
+![Measured, predicted and recovered positions from a Nuke tracking test](docs/images/examples/tracking-occlusion.png)
+
+The test plate is fully covered on frames 4–6. On frame 7, the point returns to an image-supported measurement. Follow both examples in the [tracking guide](docs/TRACKING.md).
 
 ## Combine the tools
 

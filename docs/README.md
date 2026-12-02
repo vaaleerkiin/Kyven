@@ -6,7 +6,7 @@
 This is the main index for Kyven documentation. Choose the path that matches what you are trying to
 do; you do not need to read every guide in order.
 
-**[Start with the visual node guide](NODES.md)** to see what all six nodes do,
+**[Start with the visual node guide](NODES.md)** to see what each node does,
 what to connect, and how to inspect their results. It includes six real model
 comparisons; [capture notes and raw images](EXAMPLES.md) record their settings.
 The [control reference](NODE_CONTROLS.md) captures real Nuke controls,
@@ -23,6 +23,7 @@ Segment, Refine and Inpaint use separately installed model variants. See the
 2. Read [the shared Nuke workflow](NUKE.md) for connections, processing modes, output modes, cache,
    progress, cancellation, and updating old nodes.
 3. Open the guide for the task:
+   - [Point and planar tracking](TRACKING.md) for marker refinement, occlusion, surface corrections and native exports;
    - [Segment](SEGMENT.md) for point prompts, roto, correction frames, and SAM 2 tracking;
    - [Refine](REFINE.md) for trimaps, soft alpha, hair, and edge refinement;
    - [Inpaint](INPAINT.md) for object removal and clean-up;
@@ -60,7 +61,7 @@ Move to heavier models only when the shot demonstrates a quality limitation.
 
 | Guide | Audience | Read it for |
 | --- | --- | --- |
-| [Visual node guide](NODES.md) | Artist | All six nodes: inputs, first-frame settings, result channels and sequence limits |
+| [Visual node guide](NODES.md) | Artist | Tool selection, inputs, first-frame settings and result channels |
 | [Nuke control reference](NODE_CONTROLS.md) | Artist / TD | Captured control labels, factory values, choices and hover help |
 | [Installation](INSTALLATION.md) | Artist / admin | First install, update, move, model installation |
 | [Nuke workflow](NUKE.md) | Artist | Shared controls, ranges, outputs, cache, server behavior |

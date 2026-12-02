@@ -15,7 +15,7 @@ if str(Path(__file__).parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).parent))
 
 import kyven_nuke
-from kyven_nuke import tracking_maps_node, tracking_node
+from kyven_nuke import tracking_node
 
 ICONS_ROOT = Path(__file__).parent / "icons"
 nuke.pluginAddPath(str(ICONS_ROOT))
@@ -32,10 +32,6 @@ menu.addCommand("DLSS (Optional RTX)", kyven_nuke.create_dlss_node, icon=LOGO_IC
 trackers = menu.addMenu("Tracking", icon=LOGO_ICON)
 trackers.addCommand("Point Tracker", tracking_node.create_point_tracker, icon=LOGO_ICON)
 trackers.addCommand("Planar Tracker", tracking_node.create_planar_tracker, icon=LOGO_ICON)
-trackers.addSeparator()
-trackers.addCommand("STMap", tracking_maps_node.create_stmap_node, icon=LOGO_ICON)
-trackers.addCommand("Tracks to STMap", tracking_maps_node.create_track_to_map, icon=LOGO_ICON)
-trackers.addCommand("STMap to Tracks", tracking_maps_node.create_map_to_track, icon=LOGO_ICON)
 trackers.addSeparator()
 trackers.addCommand("Upgrade Selected Tracking UI", tracking_node.upgrade_selected_tracking_ui)
 if (KYVEN_ROOT / "plugins" / "Cattery" / "WAFT" / "WAFT.gizmo").is_file():

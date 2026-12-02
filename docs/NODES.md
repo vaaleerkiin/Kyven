@@ -1,4 +1,4 @@
-# Visual guide to all six nodes
+# Choose a Kyven node
 
 [Documentation home](README.md) · [Install](INSTALLATION.md) ·
 [Shared Nuke workflow](NUKE.md) · [Control reference](NODE_CONTROLS.md)
@@ -9,6 +9,8 @@ for raw images, settings, display transforms and scope. Quality depends on the s
 
 | I need… | Node | What comes out | Sequence behavior |
 | --- | --- | --- | --- |
+| Follow individual features through a shot | [Point Tracker](TRACKING.md) | Tracker, Transform or camera user tracks | Per-point solve, refinement and manual corrections |
+| Match a flat surface or move a drawn contour | [Planar Tracker](TRACKING.md) | Tracked Roto, CornerPin, Transform, Tracker or STMap | Surface motion from a reference spline |
 | A mask of an object | [Segment](#segment) | Binary alpha or three-state Edge Guide | SAM 2 tracking or independent frames |
 | A better soft edge on an existing mask | [Refine](#refine) | Soft refined alpha | Independent frames |
 | To remove an object without a prompt | [Inpaint](#inpaint) | Reconstructed RGB | Independent frames |

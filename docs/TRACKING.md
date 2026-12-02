@@ -1,0 +1,59 @@
+# Point and planar tracking in Nuke
+
+Open **Kyven → Tracking** in the Nodes menu. Choose **Point Tracker** to follow a feature such as a marker or a bolt. Choose **Planar Tracker** when several features share a flat surface, such as a roof or a screen. Both tools run a local tracking worker and export editable Nuke nodes.
+
+## Set up the shot
+
+1. Connect the plate to **Source**. Choose a **Reference Frame** where the feature is sharp and visible. **Set to Current** uses the playhead.
+2. Set **Cache Folder**. The field starts empty. **Track Name** and **Version** identify the solve inside that folder. For example, a folder of `D:/shots/010/cache`, a name of `roof` and a version of `v001` give `D:/shots/010/cache/roof/v001/tracking.json`. Kyven creates its working folders and writes the input frames itself.
+3. Choose **Range**. **Global** uses the project range and is the default. **Input** follows Source. **Custom** exposes First and Last. Include the reference frame in the range.
+4. Choose **Method**. **Classical** runs on the CPU. **AI Hybrid** combines local tracking with the selected point model. Open **Model Manager** to install BootsTAPIR or TAPNext++. New nodes select AI Hybrid when the selected checkpoint is installed. **Process Resolution** sets the AI working size, with **Auto** using the model default.
+
+## Example 1 · Follow a marker through an occlusion
+
+![Three frames from the Nuke tracking test. The square marks the reference on frame 2, its predicted position behind a full occlusion on frame 5, and the recovered measurement on frame 7.](images/examples/tracking-occlusion.png)
+
+These are frames from the synthetic 320 × 200 regression plate. The texture moves 1.25 pixels to the right per frame. Frames 4–6 are fully covered. The boxes and X coordinates above were drawn from the saved solve. On frame 5 the trajectory continues, and on frame 7 the tracker measures the feature again. Independent motion behind a complete cover can still introduce drift on a real shot.
+
+1. In **Point Tracker**, add a point and drag the center of its square onto the marker. Drag an edge to resize **Pattern** around a distinctive patch. **Search** sets the search window for classical matching. All active points can be viewed together on Source. **Q** toggles the Viewer overlays.
+2. If a foreground object crosses the marker, connect its animated alpha to **Occlusion**. White excludes the foreground from measurements. For automatic placement, **Find Points in ROI / Matte** uses the reference area.
+3. Click **Both Directions** to solve outward from the reference. Scrub across the cover and check **Measured (%)**. It reports the fraction of points supported by the image on the current frame. During a gap, surrounding features can support motion, and the solver can bridge missing measurements. For an exit from frame, check the last visible frame and the first frame back.
+4. If the track drifts, select its row and run **Refine Track**. The second pass follows the existing trajectory with a stabilized crop of source pixels, starting from the reference. **Process Resolution** controls the crop size. **Apply Refine** switches the selected point between its base and refined track. The table shows **Yes** when refinement is applied. Hover over **No** to distinguish an unused refinement from one that has been switched off.
+5. To correct a solved point manually, drag it on the frame that needs the edit. Use **Previous Edit** and **Next Edit** to review correction frames. **Clear Track** clears a selected result and keeps its reference point. **Delete Selected** removes the point as well.
+
+For a match-move, choose **Tracker** under **Export** and click **Create Node**. Inspect the exported tracks in **KyvenTracker**. A **CameraTracker** export supplies user tracks for a subsequent camera solve.
+
+## Example 2 · Track a roof and export the drawn Roto
+
+1. In **Planar Tracker**, choose a frame with a clear view of the roof. Draw a closed spline with the Viewer Roto tools. Include texture on the roof and keep buildings at other depths outside the shape. Connect a pedestrian matte to **Occlusion** if someone walks across it.
+2. Enable **Auto-fit Surface** to place the four surface corners around the reference matte during tracking. **Edit Corners** lets you place them manually. The spline defines which image features to track. The four corners define the surface used for warping and export.
+3. Choose a **Motion Model** and run **Both Directions**. Use **Translation** for a slide, **Similarity** for rotation and uniform scale, **Affine** for shear or independent scale, and **Perspective** for a changing view of a plane.
+4. Play the shot on **Source**. The purple spline follows the solved motion. **Q** hides it for a clean comparison. For drift, click **Edit Surface** and drag the affected corner. An edit on the reference frame places that corner across the shot. An edit on another frame keys a local correction. Use **Apply Corrections** to compare, or **Remove Correction** to remove the edit at the current frame.
+5. Choose **Tracked Roto → Create Node**. Open **KyvenRoto** and scrub. It contains the editable shape you drew with the solved motion. For a screen replacement, choose **Match-move CornerPin** instead and connect the prepared insert to the exported CornerPin.
+
+The planar regression test gives a small reproducible example of area selection. Two halves of a plate slide in opposite directions. With frame 3 as reference, a spline on the left yields about +4 px of X motion by frame 5. Moving the spline to the right yields about −6 px over the same interval. [Nuke integration fixture](../tests/nuke/tracking.py)
+
+## Choose an export
+
+| Result you need | Available on | Create |
+| --- | --- | --- |
+| Editable feature trajectories | Both trackers | Tracker |
+| Translate, rotate or scale a layer with the shot, or stabilize it | Both trackers | Match-move Transform or Stabilize Transform |
+| User tracks for a camera solve | Point | CameraTracker |
+| A four-corner perspective warp or its inverse | Planar | Match-move CornerPin or Stabilize CornerPin |
+| The drawn contour moving with the plane | Planar | Tracked Roto |
+| A UV warp for downstream compositing | Planar | Match-move STMap or Stabilize STMap |
+
+Exports use short names such as **KyvenRoto** and **KyvenCornerPin**. Repeated exports get a numeric suffix. Create a fresh export after changing a solve. The standalone STMap conversion commands are hidden from the Tracking menu. Existing scripts containing those nodes can still open.
+
+## Reuse a solve or start another version
+
+| Situation | Action |
+| --- | --- |
+| Prepare input frames before solving | **Cache Frames** writes missing frames in the selected version. Tracking also prepares the frames it needs. |
+| The upstream image or matte changed | **Refresh Frames**, then track again. |
+| Reopen a saved result | Restore the same Source, mask inputs, Cache Folder, Track Name and Version. Click **Load Tracked Result**. |
+| Try a different setup and keep the previous solve | Click **New Cache Version**. Kyven keeps the reference setup and selects the next available version. |
+| Open an older tracker panel | Select the node and choose **Kyven → Tracking → Upgrade Selected Tracking UI**. |
+
+For the licensed terminal checks covering occlusion, directional tracking, corrections, exports and cache versions, see [Testing Kyven](TESTING.md#tracker-checks-in-terminal-nuke).
