@@ -3,7 +3,21 @@
 [Project README](../README.md#real-examples) · [Visual node guide](NODES.md) ·
 [Documentation home](README.md)
 
-The README comparisons were captured on 2026-11-28 using the project's existing
+## Animated comparisons
+
+The [node gallery](NODES.md) shows one registered frame with a moving divider for
+Segment, Refine, Inpaint, Generative Fill and DLSS. On the site you can pause
+the divider or drag it to inspect a particular edge. Each reference board opens
+at full size. The sections below describe the inputs and outputs.
+
+WAFT shows consecutive frames of the rooftop shot beside their forward flow.
+Hue encodes direction and brightness reaches its maximum at 16 pixels per frame.
+The [tracker examples](TRACKING.md) use the same rooftop shot to show a point
+disappearing behind a shoe and a planar grid following the floor.
+
+## Street photograph reference boards
+
+The README reference boards were captured on 2026-11-28 using the project's existing
 local street qualification photograph, resized once to **1024 × 540**. The
 [source PNG](images/examples/source.png) is the exact input used by these runs.
 The source is already sRGB. No generated background, matte or detail was retouched
@@ -21,7 +35,7 @@ make the capture inspectable. Timings in that file include cache reuse where
 `cache_hit` is true; they are not a comparative performance benchmark. The images
 demonstrate these particular runs, not universal image quality or temporal stability.
 
-For a sequence example, the [tracking guide](TRACKING.md) shows a measured point disappearing under full occlusion and returning on frame 7. It also walks through drawing a planar track area and exporting its moving contour.
+For sequence examples, see the [rooftop tracking guide](TRACKING.md). Two annotated loops show the same pedestrian crossing a tracked area of rooftop floor and covering a point on a roof vent. A separate synthetic example shows recovery after a full-frame occlusion.
 
 ## Segment
 
@@ -40,7 +54,7 @@ multiplies Source by that alpha over a checkerboard to show the cutout.
 Generate Trimap is on, foreground erosion **5 px**, background dilation **8 px**,
 tiles **512 px**, overlap **64 px**, known-tile skipping on. The README shows the
 same crop `x=515..710, y=145..390` in Source, prepared trimap and refined alpha.
-The raw refined matte contains **10,609 pixels with fractional alpha**.
+The animated wipe uses a separate 1024 × 540 full-frame solve. We tested foreground/background trimap radii of 2/3, 4/6, 6/10 and 10/15 pixels with tiling off, and selected 4/6 for the silhouette around the head and shoulder. [Full-resolution alpha](images/examples/refine-full-frame.png). The original tiled reference matte contains **10,609 pixels with fractional alpha**.
 
 [Source](images/examples/source.png) · [Coarse alpha](images/examples/segment-alpha.png) ·
 [Actual trimap](images/examples/refine-trimap.png) · [Refined alpha](images/examples/refine-alpha.png)
@@ -60,6 +74,9 @@ The capture check verified byte-identical Source RGB outside the removal mask;
 [Actual result](images/examples/inpaint-result.png)
 
 ## Generative Fill
+
+The animated wipe feathers the generated patch into the source. It uses a four-pixel inward mask erosion followed by a four-pixel Gaussian blur, clipped to the removal mask. [Feathered composite](images/examples/generative-fill-feathered.png).
+
 
 **Mage-Flow Edit Turbo Q6**, seed **42**, **4 steps**, Processing Resolution **512**,
 Auto crop with **256 px** context, model grow **0**, Generation Overlap **32 px**,
@@ -84,6 +101,10 @@ between independently generated video frames.
 [Actual result](images/examples/generative-fill-result.png)
 
 ## DLSS
+
+The main wipe uses the burning-car composite on frame 570. Both sides come from the original 3840 × 2160 EXR input and cached Kyven result. The cache manifest records native resolution, source color preservation, HDR rolloff and single-frame processing. The web previews share an sRGB display conversion and are resized to 1280 × 720. The [DLSS guide](DLSS.md) also shows a separate Blender object integrated onto the rooftop plate.
+
+### Earlier street reference board
 
 The input photograph is converted from sRGB to scene-linear RGB and written as a
 32-bit float EXR with opaque alpha. **Kyven DLSS Runtime**, Temporal **off**,

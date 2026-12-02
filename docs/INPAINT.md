@@ -7,7 +7,9 @@ Kyven Inpaint removes masked content from a Source image and reconstructs the ba
 Processing ROI. It is designed for paint and clean-up work: the model sees only the useful crop,
 while Kyven restores the result to the untouched full input format.
 
-![Inpaint: Source and removal mask produce an estimated clean background](images/nodes/inpaint.png)
+![Inpaint before and after on a single frame](images/demos/inpaint.gif)
+
+[View the full reference board](images/nodes/inpaint.png)
 
 *Actual Big-LaMa Native removal. [Raw images and settings](EXAMPLES.md#inpaint) ·
 [Input/settings/result walkthrough](NODES.md#inpaint) ·

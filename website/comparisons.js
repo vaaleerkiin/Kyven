@@ -1,0 +1,115 @@
+(() => {
+  const pairs = {
+    segment: ["source", "segment-alpha", "Source", "Alpha"],
+    refine: ["segment-alpha", "refine-full-frame", "Coarse alpha", "Refined alpha", [475, 110, 290, 255]],
+    inpaint: ["source", "inpaint-result", "Source", "Big-LaMa removal"],
+    "generative-fill": ["source", "generative-fill-feathered", "Source", "Generative Fill"],
+    dlss: ["dlss-car-source", "dlss-car-result", "Source", "DLSS"],
+    "dlss-roof": ["dlss-roof-source", "dlss-roof-result", "Composite", "DLSS"]
+  };
+
+  function element(tag, className) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    return node;
+  }
+
+  function movie(image) {
+    const video = element("video", "kyven-movie");
+    video.controls = video.loop = video.muted = video.playsInline = true;
+    video.preload = "none";
+    video.poster = image.src.replace(/\.gif$/, ".jpg");
+    video.src = image.src.replace(/\.gif$/, ".mp4");
+    video.setAttribute("aria-label", image.alt);
+    video.addEventListener("error", () => video.replaceWith(image), {once: true});
+    image.replaceWith(video);
+    let started = false;
+    new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) video.pause();
+      else if (!started && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        started = true;
+        video.play().catch(() => {});
+      }
+    }, {threshold: 0.3}).observe(video);
+  }
+
+  async function comparison(image, [before, after, leftName, rightName, crop]) {
+    const images = await Promise.all([before, after].map(async name => {
+      const img = new Image();
+      img.src = new URL("../examples/" + name + ".png", image.src);
+      await img.decode();
+      return img;
+    }));
+    const [x, y, w, h] = crop || [0, 0, images[0].width, images[0].height];
+    const figure = element("figure", "kyven-comparison");
+    const picture = element("div", "kyven-comparison-picture");
+    const canvas = element("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    canvas.setAttribute("aria-label", image.alt);
+    const left = element("span", "kyven-view-label");
+    left.textContent = leftName;
+    const right = element("span", "kyven-view-label kyven-view-right");
+    right.textContent = rightName;
+    const wipe = element("input", "kyven-wipe");
+    wipe.type = "range";
+    wipe.value = 50;
+    wipe.setAttribute("aria-label", "Before and after divider");
+    const line = element("span", "kyven-wipe-line");
+    const bar = element("div", "kyven-comparison-bar");
+    const toggle = element("button");
+    toggle.type = "button";
+    picture.append(canvas, left, right, line, wipe);
+    bar.append(toggle);
+    figure.append(picture, bar);
+    image.parentElement.replaceWith(figure);
+
+    let automatic = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let visible = false;
+    let phase = Math.PI / 2;
+    let timer;
+    function draw() {
+      const fraction = Number(wipe.value) / 100;
+      ctx.drawImage(images[1], x, y, w, h, 0, 0, w, h);
+      if (fraction) ctx.drawImage(images[0], x, y, w * fraction, h, 0, 0, w * fraction, h);
+      line.style.left = wipe.value + "%";
+      left.hidden = fraction < .17;
+      right.hidden = fraction > .83;
+      line.hidden = fraction === 0 || fraction === 1;
+    }
+    function update() {
+      cancelAnimationFrame(timer);
+      toggle.textContent = automatic ? "Pause wipe" : "Play wipe";
+      if (!automatic || !visible) return;
+      let previous = performance.now();
+      function animate(now) {
+        phase += Math.min(100, now - previous) * Math.PI / 2000;
+        previous = now;
+        wipe.value = Math.round(50 + 50 * Math.cos(phase));
+        draw();
+        timer = requestAnimationFrame(animate);
+      }
+      timer = requestAnimationFrame(animate);
+    }
+    function manual() {
+      automatic = false;
+      phase = Math.acos(Number(wipe.value) / 50 - 1);
+      update();
+      draw();
+    }
+    wipe.addEventListener("pointerdown", manual);
+    wipe.addEventListener("input", manual);
+    toggle.onclick = () => { automatic = !automatic; update(); };
+    new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; update(); }).observe(picture);
+    draw();
+    update();
+  }
+
+  for (const img of document.querySelectorAll('.md-typeset p > img[src*="/demos/"]')) {
+    const key = new URL(img.src).pathname.split("/").pop().replace(/\.gif$/, "");
+    if (pairs[key]) comparison(img, pairs[key]).catch(() => {});
+    else if (["waft", "rooftop-point", "rooftop-planar"].includes(key)) movie(img);
+  }
+})();

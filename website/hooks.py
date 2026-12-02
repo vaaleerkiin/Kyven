@@ -48,6 +48,7 @@ def on_files(files, config):
         ("index.md", (ROOT / "README.md").read_text(encoding="utf-8")),
         ("guide.md", (ROOT / "docs/README.md").read_text(encoding="utf-8")),
         ("assets/site.css", (ROOT / "website/site.css").read_bytes()),
+        ("assets/comparisons.js", (ROOT / "website/comparisons.js").read_bytes()),
         ("assets/kyven-logo.png", (ROOT / "hosts/nuke/icons/kyven_logo.png").read_bytes()),
     ):
         files.append(File.generated(config, uri, content=content))

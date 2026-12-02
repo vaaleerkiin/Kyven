@@ -9,18 +9,20 @@ for raw images, settings, display transforms and scope. Quality depends on the s
 
 | I need… | Node | What comes out | Sequence behavior |
 | --- | --- | --- | --- |
-| Follow individual features through a shot | [Point Tracker](TRACKING.md) | Tracker, Transform or camera user tracks | Per-point solve, refinement and manual corrections |
-| Match a flat surface or move a drawn contour | [Planar Tracker](TRACKING.md) | Tracked Roto, CornerPin, Transform, Tracker or STMap | Surface motion from a reference spline |
 | A mask of an object | [Segment](#segment) | Binary alpha or three-state Edge Guide | SAM 2 tracking or independent frames |
 | A better soft edge on an existing mask | [Refine](#refine) | Soft refined alpha | Independent frames |
 | To remove an object without a prompt | [Inpaint](#inpaint) | Reconstructed RGB | Independent frames |
 | To add, replace, change or remove content using text | [Generative Fill](#generative-fill) | Generated RGB within the result permission mask | Independent frames |
-| Optional neural RGB reconstruction on RTX | [DLSS](#dlss) | Reconstructed RGB, original alpha/AOVs | Optional temporal history with external motion |
 | Motion data between adjacent frames | [WAFT SmartVector](#waft-smartvector) | Vector channels | Adjacent-frame optical flow |
+| Follow individual features through a shot | [Point Tracker](TRACKING.md) | Tracker, Transform or camera user tracks | Per-point solve, refinement and manual corrections |
+| Match a flat surface or move a drawn contour | [Planar Tracker](TRACKING.md) | Tracked Roto, CornerPin, Transform, Tracker or STMap | Surface motion from a reference spline |
+| Optional neural RGB reconstruction on RTX | [DLSS](#dlss) | Reconstructed RGB, original alpha/AOVs | Optional temporal history with external motion |
 
 ## Segment
 
-![Segment inputs and alpha output](images/nodes/segment.png)
+![Segment before and after on a single frame](images/demos/segment.gif)
+
+[View the full reference board](images/nodes/segment.png)
 
 **Connect:** original Source to the single input. Put a positive Viewer point
 inside the subject; enable negative points to reject unwanted regions.
@@ -42,7 +44,9 @@ Segment node tracks one object.
 
 ## Refine
 
-![Refine coarse mask, trimap and soft alpha](images/nodes/refine.png)
+![Refine before and after on a single frame](images/demos/refine.gif)
+
+[View the full reference board](images/nodes/refine.png)
 
 **Connect:** original Source to **input 1, Source** (left), coarse alpha or trimap
 to **input 0, Mask** (right). Source RGB supplies the edge detail.
@@ -64,7 +68,9 @@ the cached model matte before that integration.
 
 ## Inpaint
 
-![Actual Inpaint Source, removal mask and reconstructed background](images/nodes/inpaint.png)
+![Inpaint before and after on a single frame](images/demos/inpaint.gif)
+
+[View the full reference board](images/nodes/inpaint.png)
 
 **Connect:** Source to **input 1, Source** and removal alpha to **input 0, Mask**.
 White marks pixels to replace. Copy an RGB-only mask into alpha upstream.
@@ -87,7 +93,9 @@ Big-LaMa **Refined** is slower feature optimization, not temporal stabilization.
 
 ## Generative Fill
 
-![Actual Generative Fill Source, edit mask and generated background](images/nodes/generative-fill.png)
+![Generative-Fill before and after on a single frame](images/demos/generative-fill.gif)
+
+[View the full reference board](images/nodes/generative-fill.png)
 
 **Connect:** Source to **input 1, Source**, edit alpha to **input 0, Mask**. Enter
 an instruction such as “Add a blue ceramic vase” or “Remove the vase and continue
@@ -111,34 +119,11 @@ Edited RGB uses an 8-bit sRGB cache; protected live Source retains Nuke precisio
 [Full guide](GENERATIVE_FILL.md) · [Mage details](MAGE_FILL.md) ·
 [Controls](NODE_CONTROLS.md#generative-fill--mage)
 
-## DLSS
-
-![DLSS RGB reconstruction and preserved Source alpha/AOVs](images/nodes/dlss.png)
-
-**Connect:** Source to **input 0**. **Input 1 Motion** must be current-to-previous
-displacement for temporal processing; **input 2 Depth** and **input 3 Mask** are
-optional guides. Install **Kyven DLSS Runtime** in Model Manager. Requires Windows
-and NVIDIA RTX.
-
-**First frame:** set Cache Folder / Name / Version, then **Process Current Frame**.
-Compare **Result** with **Source**, adjusting Intensity and Preserve Source Color.
-Processing Size scales the working image; output retains Source resolution.
-The actual example compares a still-frame render with matching Source detail.
-Its amplified difference panel shows where display RGB changed.
-
-**Result:** float EXR RGB reconstruction; the connected Group preserves Source
-alpha and auxiliary channels. A mask guides changes rather than replacing output
-alpha. Configure Protect Outside Mask when using a guide.
-
-**For a shot:** connect valid Motion, verify channels/direction/units, enable
-**Enable Temporal (external vectors)** and process forward from the shot start.
-**Load Cache** reopens results without the server or runtime.
-
-[Full guide and temporal limits](DLSS.md) · [Controls](NODE_CONTROLS.md#dlss)
-
 ## WAFT SmartVector
 
-![Actual WAFT output on a controlled pan of a photographic plate](images/nodes/waft.png)
+![Rooftop motion and forward flow](images/demos/waft.gif)
+
+[View the full reference board](images/nodes/waft.png)
 
 **Connect:** a sequence to its single input; adjacent frames must be available.
 WAFT uses embedded FP16/FP32 models and native Nuke Inference, without Kyven Server
@@ -157,6 +142,45 @@ at sequence boundaries. Before using WAFT with DLSS, verify backward mapping,
 direction and units on a moving test frame.
 
 [Full guide and channels](WAFT.md) · [Controls](NODE_CONTROLS.md#waft-smartvector)
+
+## Point Tracker
+
+![The vent in a fixed close-up as the pedestrian covers and reveals it.](images/demos/rooftop-point.gif)
+
+Watch the vent in the left zoom. The square follows a predicted position during frames 34–49 and returns to a measured position on frame 50. [Point tracking workflow](TRACKING.md)
+
+## Planar Tracker
+
+![The inspection grid follows the rooftop floor while shoes and a shadow cross it.](images/demos/rooftop-planar.gif)
+
+Follow the violet boundary and the grid on the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](TRACKING.md)
+
+## DLSS
+
+![DLSS on the burning car composite, frame 570](images/demos/dlss.gif)
+
+[Source](images/examples/dlss-car-source.png) · [DLSS result](images/examples/dlss-car-result.png)
+
+**Connect:** Source to **input 0**. **Input 1 Motion** must be current-to-previous
+displacement for temporal processing; **input 2 Depth** and **input 3 Mask** are
+optional guides. Install **Kyven DLSS Runtime** in Model Manager. Requires Windows
+and NVIDIA RTX.
+
+**First frame:** set Cache Folder / Name / Version, then **Process Current Frame**.
+Compare **Result** with **Source**, adjusting Intensity and Preserve Source Color.
+Processing Size scales the working image; output retains Source resolution.
+The actual example compares a still-frame render with matching Source detail.
+Look at the fire, smoke and car silhouette on frame 570.
+
+**Result:** float EXR RGB reconstruction; the connected Group preserves Source
+alpha and auxiliary channels. A mask guides changes rather than replacing output
+alpha. Configure Protect Outside Mask when using a guide.
+
+**For a shot:** connect valid Motion, verify channels/direction/units, enable
+**Enable Temporal (external vectors)** and process forward from the shot start.
+**Load Cache** reopens results without the server or runtime.
+
+[Full guide and temporal limits](DLSS.md) · [Controls](NODE_CONTROLS.md#dlss)
 
 ## Check the first result
 

@@ -11,6 +11,14 @@ Open **Kyven → Tracking** in the Nodes menu. Choose **Point Tracker** to follo
 
 ## Example 1 · Follow a marker through an occlusion
 
+![Fixed 3× close-up on the left, with the wider shot on the right as a pedestrian covers the blue roof vent.](images/demos/rooftop-point.gif)
+
+**Watch the left window as the shoe clears the vent.** This fixed 3× crop magnifies the left rim and the native track square together. The right window shows the pedestrian crossing the roof. The square and label come from the node’s **Point Overlay** output. The solve records frames **34–49** as predicted and resumes image measurements on **frame 50**. On the 27 measured frames, the median distance from an independent integer-pixel template match was **0.43 source pixels**, with a maximum of **0.69 px**. The position under full cover cannot be checked against a visible marker. [Full-frame Point Tracker render · 2048 × 1080 MP4](images/examples/rooftop-point.mp4)
+
+Both examples use frames **15–57** from the ActionVFX practice clip `PF0018-01_Clip-1_REC709_2K.mp4`, decoded to a 2048 × 1080 sequence. NukeX 16.0v4 ran both solves with **Classical**, reference **15**, and an external animated **Occlusion** matte for the pedestrian. The point uses a **29 × 29** pattern and **129 × 129** search window. The GIF previews show every second frame. The full-frame videos play at the source rate of **23.976 fps**.
+
+### A controlled comparison
+
 ![Three frames from the Nuke tracking test. The square marks the reference on frame 2, its predicted position behind a full occlusion on frame 5, and the recovered measurement on frame 7.](images/examples/tracking-occlusion.png)
 
 These are frames from the synthetic 320 × 200 regression plate. The texture moves 1.25 pixels to the right per frame. Frames 4–6 are fully covered. The boxes and X coordinates above were drawn from the saved solve. On frame 5 the trajectory continues, and on frame 7 the tracker measures the feature again. Independent motion behind a complete cover can still introduce drift on a real shot.
@@ -24,6 +32,12 @@ These are frames from the synthetic 320 × 200 regression plate. The texture mov
 For a match-move, choose **Tracker** under **Export** and click **Create Node**. Inspect the exported tracks in **KyvenTracker**. A **CameraTracker** export supplies user tracks for a subsequent camera solve.
 
 ## Example 2 · Track a roof and export the drawn Roto
+
+![Tracked outline and inspection grid across the rooftop floor as the pedestrian and his shadow cross it.](images/demos/rooftop-planar.gif)
+
+**Watch the roof under the shoes and the moving shadow.** On reference frame 15, the seven-vertex shape covers the foreground floor from the left edge up to the base of the parapet. The thin violet boundary comes from the exported **Tracked Roto**. The interior grid uses the exported match-move **CornerPin** so you can judge alignment inside the shape. An external foreground holdout was used in the solve and to mask the grid. The underlying plate retains the moving shadow. [Full-frame Planar Tracker render · 2048 × 1080 MP4](images/examples/rooftop-planar.mp4)
+
+We compared **Affine** and **Perspective** on the same shape. Across 669 high-confidence patch matches at 38 distinct visible floor features, the 90th-percentile displacement error was **3.30 source pixels** for Affine and **0.62 px** for Perspective. The example uses Perspective. Its largest discrepancy in those samples was **1.39 px**. These checks cover visible, distinctive patches. Positions beneath the pedestrian come from the solved plane.
 
 1. In **Planar Tracker**, choose a frame with a clear view of the roof. Draw a closed spline with the Viewer Roto tools. Include texture on the roof and keep buildings at other depths outside the shape. Connect a pedestrian matte to **Occlusion** if someone walks across it.
 2. Enable **Auto-fit Surface** to place the four surface corners around the reference matte during tracking. **Edit Corners** lets you place them manually. The spline defines which image features to track. The four corners define the surface used for warping and export.

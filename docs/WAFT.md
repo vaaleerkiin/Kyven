@@ -8,7 +8,9 @@ Vectors or Smart Vectors. It is a self-contained Cattery plugin bundled alongsid
 Kyven: calculations use Nuke's native Inference nodes, with no Kyven Server or
 Model Manager download. Package version 5 uses five model iterations.
 
-![WAFT: adjacent frames produce motion data](images/nodes/waft.png)
+![Rooftop motion and forward flow](images/demos/waft.gif)
+
+[View the full reference board](images/nodes/waft.png)
 
 *Actual native Nuke render on a controlled 8 px/frame photographic pan.
 [Raw vectors, settings and scope](EXAMPLES.md#waft-smartvector) ·

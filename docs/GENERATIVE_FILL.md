@@ -8,7 +8,9 @@ add, replace or modify content with **Nodes > Kyven > Generative Fill**. The nat
 Nuke Group sends Source and Mask to a separate local worker. No ComfyUI or hosted
 inference service is required.
 
-![Actual Mage result: Source, edit mask and generated background](images/nodes/generative-fill.png)
+![Generative-Fill before and after on a single frame](images/demos/generative-fill.gif)
+
+[View the full reference board](images/nodes/generative-fill.png)
 
 *Actual Mage-Flow Edit Turbo Q6 generation. [Raw images and settings](EXAMPLES.md#generative-fill).*
 

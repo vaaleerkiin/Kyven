@@ -8,7 +8,9 @@ the same source RGB and binary mask/trimap inputs and produce the same alpha/out
 
 Refine converts a coarse mask into a soft alpha matte while keeping model inference outside the compositing host.
 
-![Refine: coarse mask, trimap guidance and soft alpha](images/nodes/refine.png)
+![Refine before and after on a single frame](images/demos/refine.gif)
+
+[View the full reference board](images/nodes/refine.png)
 
 *Actual ViTMatte Small detail crop. [Raw images and settings](EXAMPLES.md#refine) ·
 [Input/settings/result walkthrough](NODES.md#refine) ·

@@ -10,8 +10,7 @@ runs through Nuke's native Inference nodes.
 
 ## Real examples
 
-Choose the node that matches your compositing task. Each example below uses the
-same photographic plate and actual model output, with no result retouching.
+Watch the tracker and optical-flow examples in motion. The other five previews sweep between the input and result on one fixed frame. On the documentation site you can drag the divider yourself.
 [Capture notes](docs/EXAMPLES.md) include full-size results, masks and settings.
 
 ### Segment — create an object matte
@@ -21,7 +20,9 @@ compositing or an object-removal mask. Positive points identify the subject;
 negative points exclude unwanted regions. SAM 2 tracking can propagate that
 selection through a shot, with correction frames where needed.
 
-![Actual Segment result: photographic Source with prompts, generated alpha and cutout](docs/images/nodes/segment.png)
+![Segment before and after on a single frame](docs/images/demos/segment.gif)
+
+[View the full reference board](docs/images/nodes/segment.png)
 
 **In this example:** five positive points select the person. The middle panel
 shows the actual binary alpha; the right panel uses it to cut the person out of
@@ -41,7 +42,9 @@ already identifies the subject. Source RGB supplies the edge detail; the trimap
 marks known foreground, known background and the gray region to solve. Start
 with a Segment, keyer or painted alpha.
 
-![Actual Refine result: Source detail, black-gray-white trimap and refined alpha](docs/images/nodes/refine.png)
+![Refine before and after on a single frame](docs/images/demos/refine.gif)
+
+[View the full reference board](docs/images/nodes/refine.png)
 
 **In this example:** ViTMatte Small refines the Segment silhouette around the
 person's head and sleeves. The same detail crop shows Source, the generated
@@ -62,7 +65,9 @@ content when the surrounding image provides the background context. LaMa fills
 the masked region without a text prompt. A tight crop with enough context is a
 useful starting point for clean-up work.
 
-![Actual Inpaint result: original person, removal mask and Big-LaMa reconstructed background](docs/images/nodes/inpaint.png)
+![Inpaint before and after on a single frame](docs/images/demos/inpaint.gif)
+
+[View the full reference board](docs/images/nodes/inpaint.png)
 
 **In this example:** Big-LaMa Native removes the person using the Segment
 silhouette grown by 14 px. It estimates the hidden shopfront and pavement.
@@ -84,7 +89,9 @@ or removing content with an explicit description of the intended replacement.
 The prompt describes the edit; the alpha mask controls where RGB may change.
 Mage is the factory default, with FLUX alternatives available.
 
-![Actual Generative Fill result: original plate, edit mask and Mage person removal](docs/images/nodes/generative-fill.png)
+![Generative-Fill before and after on a single frame](docs/images/demos/generative-fill.gif)
+
+[View the full reference board](docs/images/nodes/generative-fill.png)
 
 **In this example:** Mage receives the same removal mask as Inpaint and an
 instruction to remove the man and restore the storefront and pavement. The
@@ -104,28 +111,6 @@ Use a normal Write on the Group to save the adjusted look.
 
 [Generative Fill guide: prompts, masks and outputs](docs/GENERATIVE_FILL.md) · [Mage setup](docs/MAGE_FILL.md)
 
-### DLSS — try neural RGB reconstruction on RTX
-
-**Use it for** exploring neural changes to image detail and appearance on an RTX
-system, then adjusting their contribution with **Intensity**. Use a mask guide
-to focus processing and **Preserve Source Color** to retain Source RGB ratios.
-Compare representative shot details before committing to a range.
-
-![Actual DLSS result: matching Source and reconstructed detail crops plus amplified difference](docs/images/nodes/dlss.png)
-
-**In this example:** an actual RTX still-frame render changes detail on the
-person's face and clothing. Source and Result use the same crop and display
-transform; the third panel amplifies the absolute display-RGB difference by 8.
-Temporal is off. These visible changes need artistic review; the output remains
-at Source resolution with Source alpha and auxiliary channels preserved.
-
-**Start:** install **Kyven DLSS Runtime**, connect Source and **Process Current
-Frame**. For temporal correction across a shot, connect valid current-to-previous
-Motion, check its channels and units, enable Temporal and process forward.
-DLSS requires Windows and NVIDIA RTX; it has no CPU inference provider.
-
-[DLSS guide: reconstruction, mask guides and temporal setup](docs/DLSS.md)
-
 ### WAFT SmartVector — generate motion for other nodes
 
 **Use it for** estimating movement between adjacent frames. Choose **Motion
@@ -133,7 +118,9 @@ Vectors** for consumers such as **VectorBlur**, or **Smart Vectors** for
 surface-following warps and projections with **VectorDistort**. WAFT produces
 vector channels that downstream nodes use to follow the shot's motion.
 
-![Actual native WAFT render: real photo at two controlled offsets and measured forward flow](docs/images/nodes/waft.png)
+![Rooftop motion and forward flow](docs/images/demos/waft.gif)
+
+[View the full reference board](docs/images/nodes/waft.png)
 
 **In this example:** Nuke pans the real photograph by 8 px per frame. Native
 WAFT measures a median **8.01 px horizontal** displacement and approximately
@@ -150,13 +137,37 @@ units for that shot.
 
 [WAFT guide: output channels and downstream use](docs/WAFT.md) · [Standalone packaging](plugins/README.md)
 
-## Tracking a shot
+### Point Tracker
 
-Use **Point Tracker** to follow a marker through a cover, refine an individual track and export a native Tracker. Use **Planar Tracker** to draw a surface in the Viewer, correct a drifting corner and export the moving contour as editable Roto or drive an insert with a CornerPin.
+![The vent in a fixed close-up as the pedestrian covers and reveals it.](docs/images/demos/rooftop-point.gif)
 
-![Measured, predicted and recovered positions from a Nuke tracking test](docs/images/examples/tracking-occlusion.png)
+Watch the vent in the left zoom. The square follows a predicted position during frames 34–49 and returns to a measured position on frame 50. [Point tracking workflow](docs/TRACKING.md)
 
-The test plate is fully covered on frames 4–6. On frame 7, the point returns to an image-supported measurement. Follow both examples in the [tracking guide](docs/TRACKING.md).
+### Planar Tracker
+
+![The inspection grid follows the rooftop floor while shoes and a shadow cross it.](docs/images/demos/rooftop-planar.gif)
+
+Follow the violet boundary and the grid on the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](docs/TRACKING.md)
+
+### DLSS — try neural RGB reconstruction on RTX
+
+**Use it for** exploring neural changes to image detail and appearance on an RTX
+system, then adjusting their contribution with **Intensity**. Use a mask guide
+to focus processing and **Preserve Source Color** to retain Source RGB ratios.
+Compare representative shot details before committing to a range.
+
+![DLSS on the burning car composite, frame 570](docs/images/demos/dlss.gif)
+
+[Source](docs/images/examples/dlss-car-source.png) · [DLSS result](docs/images/examples/dlss-car-result.png)
+
+Frame 570 compares the incoming 4K composite with the cached single-frame DLSS render. Inspect the smoke against the sky, the flames around the doors and the edge of the hood.
+
+**Start:** install **Kyven DLSS Runtime**, connect Source and **Process Current
+Frame**. For temporal correction across a shot, connect valid current-to-previous
+Motion, check its channels and units, enable Temporal and process forward.
+DLSS requires Windows and NVIDIA RTX; it has no CPU inference provider.
+
+[DLSS guide: reconstruction, mask guides and temporal setup](docs/DLSS.md)
 
 ## Combine the tools
 

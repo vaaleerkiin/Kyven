@@ -16,23 +16,41 @@
 .md-typeset pre > code { border: 1px solid rgba(120,150,170,.18); border-radius: 6px; }
 .md-nav__link { font-size: .75rem; }
 .md-footer { margin-top: 4rem; }
-.kyven-hero { display: grid; grid-template-columns: .9fr 1.1fr; gap: 3rem; align-items: center; padding: 3rem 0 3.5rem; border-bottom: 1px solid rgba(120,150,170,.25); }
-.kyven-eyebrow { font: 600 .65rem/1.5 var(--md-code-font); letter-spacing: .12em; color: var(--md-typeset-a-color); }
-.md-typeset .kyven-hero h1 { margin: .6rem 0 1rem; font-size: clamp(3rem, 6vw, 5rem); line-height: .98; letter-spacing: -.065em; }
-.kyven-hero h1 span { display: block; color: var(--md-typeset-a-color); }
-.kyven-hero p { max-width: 32rem; color: var(--md-default-fg-color--light); font-size: .95rem; line-height: 1.7; }
-.kyven-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin: 1.6rem 0 1rem; }
-.md-typeset .kyven-button { display: inline-block; padding: .6rem 1rem; border: 1px solid var(--md-typeset-a-color); border-radius: 4px; background: var(--md-typeset-a-color); color: var(--md-default-bg-color); font-size: .75rem; font-weight: 700; }
-.md-typeset .kyven-button--quiet { background: transparent; color: var(--md-default-fg-color); border-color: rgba(120,150,170,.5); }
-.kyven-caption { display: block; font-size: .65rem; color: var(--md-default-fg-color--light); }
-.kyven-hero__image { display: block; overflow: hidden; border: 1px solid rgba(120,150,170,.35); border-radius: 8px; background: rgba(90,120,140,.08); transition: border-color .2s; }
-.kyven-hero__image:hover { border-color: var(--md-typeset-a-color); }
-.kyven-hero__image img { display: block; width: 100%; height: auto; border-radius: 0; }
-.kyven-hero__image > span { display: flex; justify-content: space-between; padding: .75rem 1rem; font: .6rem/1.4 var(--md-code-font); color: var(--md-default-fg-color--light); }
-.kyven-hero__image b { color: var(--md-typeset-a-color); font-weight: 500; }
+.kyven-hero { padding: .8rem 0 1rem; border-bottom: 1px solid var(--md-default-fg-color--lightest); }
+.md-typeset .kyven-hero h1 { margin: 0 0 .25rem; font-size: clamp(2rem, 4vw, 3rem); }
+.kyven-hero p { margin: 0; max-width: 46rem; color: var(--md-default-fg-color--light); }
+.kyven-movie { display: block; width: min(100%, 48rem); height: auto; border-radius: 6px; background: #17191c; }
 .kyven-home-content > h2 { font-size: 1.8rem; }
-.kyven-home-content > h3 { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid rgba(120,150,170,.25); font-size: 1.3rem; }
-@media (max-width: 900px) { .kyven-hero { grid-template-columns: 1fr; gap: 2rem; padding-top: 1.5rem; } .kyven-hero h1 span { display: inline; margin-left: .2em; } .kyven-hero__copy p { max-width: 40rem; } }
-@media (prefers-reduced-motion: reduce) { .kyven-hero__image { transition: none; } }
-
+.kyven-home-content > h3 { margin-top: 1.6rem; padding-top: .75rem; border-top: 1px solid rgba(120,150,170,.25); font-size: 1.3rem; }
 .kyven-home-content > h1 { display: none; }
+
+/* A single divider and transport keep the two views on the same frame. */
+.md-typeset .kyven-comparison {
+  margin: 1.1rem 0 .4rem; width: min(100%, 42rem); text-align: left;
+}
+.kyven-comparison-picture { position: relative; overflow: hidden; background: #17191c; border-radius: 6px; }
+.kyven-comparison canvas { width: 100%; height: auto; display: block; }
+.kyven-view-label {
+  position: absolute; top: .5rem; left: .5rem; background: #17191cdb; color: white;
+  padding: .08rem .4rem; border-radius: 3px; font-size: .68rem; pointer-events: none;
+}
+.kyven-view-right { left: auto; right: .5rem; }
+.kyven-wipe { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.kyven-comparison-picture:focus-within { outline: 2px solid var(--md-typeset-a-color); outline-offset: 2px; }
+.kyven-wipe-line { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 2px #111; pointer-events: none; }
+.kyven-wipe-line::after {
+  content: "↔"; position: absolute; top: 50%; left: 1px; transform: translate(-50%,-50%);
+  color: white; background: #20232a; border: 1px solid white; border-radius: 50%;
+  font: 16px/26px sans-serif; text-align: center; width: 26px;
+}
+.kyven-comparison-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-top: .4rem; }
+.kyven-comparison-bar:empty { display: none; }
+.kyven-comparison-bar input { flex: 1 1 5rem; min-width: 3rem; accent-color: var(--md-typeset-a-color); }
+.kyven-comparison-bar output { font: .68rem var(--md-code-font); min-width: 4.2rem; }
+.kyven-comparison-bar button, .kyven-comparison-bar select {
+  font: inherit; font-size: .72rem; color: var(--md-default-fg-color); background: var(--md-default-bg-color);
+  border: 1px solid var(--md-default-fg-color--lighter); border-radius: 4px; padding: .2rem .5rem;
+}
+.kyven-comparison-bar button { min-width: 3rem; cursor: pointer; }
+.kyven-comparison-bar :disabled { opacity: .55; }
+.md-typeset .kyven-comparison figcaption { margin: .35rem 0 0; font-size: .72rem; font-style: normal; color: var(--md-default-fg-color--light); }

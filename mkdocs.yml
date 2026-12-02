@@ -59,6 +59,8 @@ markdown_extensions:
       alternate_style: true
 extra_css:
   - assets/site.css
+extra_javascript:
+  - assets/comparisons.js
 extra:
   generator: false
 nav:
@@ -71,15 +73,15 @@ nav:
       - Examples and settings: EXAMPLES.md
       - Troubleshooting: TROUBLESHOOTING.md
   - Tools:
-      - Point and Planar Trackers: TRACKING.md
       - Segment: SEGMENT.md
       - Refine: REFINE.md
       - Inpaint: INPAINT.md
       - Generative Fill: GENERATIVE_FILL.md
       - Mage: MAGE_FILL.md
+      - WAFT SmartVector: WAFT.md
+      - Point and Planar Trackers: TRACKING.md
       - DLSS: DLSS.md
       - DLSS temporal: DLSS_TEMPORAL.md
-      - WAFT SmartVector: WAFT.md
       - Controls: NODE_CONTROLS.md
   - Models:
       - Model catalog: MODELS.md

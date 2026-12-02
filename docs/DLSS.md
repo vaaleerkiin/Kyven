@@ -9,10 +9,18 @@ Neural Rendering component. The runtime uses
 undocumented interfaces. Transport tests alone do not establish runtime compatibility or the
 artistic effect of its experimental guide inputs.
 
-![DLSS: RGB reconstruction with optional motion, depth and mask guides](images/nodes/dlss.png)
+![DLSS on the burning car composite, frame 570](images/demos/dlss.gif)
+
+[Source](images/examples/dlss-car-source.png) · [DLSS result](images/examples/dlss-car-result.png)
 
 *Actual RTX still-frame comparison. [Raw images and display notes](EXAMPLES.md#dlss) ·
 [Input/settings/result walkthrough](NODES.md#dlss) · [Captured Nuke controls](NODE_CONTROLS.md#dlss).*
+
+## 3D integration on a roof
+
+![Blender enamel ring and contact shadow composited into the rooftop plate, before and after DLSS](images/demos/dlss-roof.gif)
+
+A Cycles render supplies the orange ring, machined base and cast shadow. The render is composited over the photographed floor in linear light. Kyven DLSS processes the finished 1024 × 540 composite at native size with Temporal off. [Source composite](images/examples/dlss-roof-source.png) · [DLSS result](images/examples/dlss-roof-result.png)
 
 ## Setup
 
