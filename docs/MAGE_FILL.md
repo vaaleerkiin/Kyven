@@ -38,16 +38,18 @@ After one generation, these controls update cached pixels directly in Nuke:
 
 For example, set Match Luminance to 0 and tune Match Chroma to correct a color cast
 while retaining generated brightness. Set strength to 0 or choose Off to compare
-the raw patch. Preview Model Mask shows the exact binary alpha exported to Mage.
+the raw patch.
 
 The fit uses standard Reinhard mean/std transfer in D65 Lab, inspired by the
 [DLSS5 Color Matcher in this ComfyUI pack](https://github.com/Strix-3D/ComfyUI-DLSS5-Enhancer-v15/blob/main/nodes.py).
 Statistics use paired clean context outside the inference mask and its fringe;
 removed Source subjects are excluded. Insufficient context leaves the patch
 unchanged. Bounded NumPy samples need no new model or heavy dependency.
-For removals with clean nearby context, Lab matching also corrects color
-within a narrow inward band at the artist mask. The patch interior keeps its
-generated structure. The raw patch remains available through Off.
+For removals with clean nearby context, Lab matching compares the generated
+pixels just inside the artist mask with Source just outside it. The cached
+color adjustment tapers away from the seam on both sides, including the
+context that a positive Grow can expose. The raw patch remains available
+through Off.
 
 Generation stores raw and fully matched straight-RGBA patches, with generated
 crop coverage in alpha. Native Nuke operators blend luminance/chroma in Lab and
@@ -65,8 +67,8 @@ FLUX and legacy CLI requests retain Auto/Context/Background worker matching.
 
 ## Input mask and result mask
 
-Mage receives the nonzero input alpha as a binary mask, with optional Invert Mask.
-The same graph feeds Preview Model Mask and the exported model-mask file. Hidden
+Mage receives the nonzero input alpha as a binary mask, with optional
+**Invert Input Mask** in **Advanced**. Hidden
 legacy Model Mask Grow, Threshold and Generation Overlap do not affect Mage.
 The worker crops and resamples this mask to Processing Resolution; no result mask
 control adds dilation, erosion or blur on the model path.
@@ -100,12 +102,16 @@ The editing reference is capped at 768 pixels for conditioning. Above 1024 px,
 **Auto High-Res Detail Pass** makes a 768 px draft across the full selected
 context for explicit removals with a broad, mostly filled mask. When a smaller
 area around the mask fits, the second pass refines that area at up to the
-selected Processing Resolution. It uses the aligned draft inside the model
-mask and Source around it. Fine detail is transferred where the two passes
+selected Processing Resolution. It starts with the aligned draft inside the
+model mask and Source around it. The unedited Source crop is passed separately
+as the visual reference. Fine detail is transferred where the two passes
 agree on the underlying structure. Thin, scattered, and other edits use a
-single pass. The Advanced toggle makes every edit use a single pass.
-**Preview Model Context** outlines the wide context in green and the smaller
-detail region in orange when present. Status reports both canvas sizes.
+single pass. Find the toggle and **Detail Strength** under **Processing ROI /
+Model Crop**. Lower strength holds closer to the draft. The default is 0.35.
+**Show Model Context** outlines the wide context in green in the Nuke Viewer
+and the smaller detail region in orange when present. Status reports both
+canvas sizes. The Context Padding slider updates the preview in Auto mode.
+The Group output stays on the composite.
 Explicit removals on repeating surfaces can reuse a matching area of Source
 when the texture agrees around all sides of the mask. Explicit recolors use
 the predicted color change while keeping the original fine texture.

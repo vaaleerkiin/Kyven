@@ -86,22 +86,22 @@ class Runtime:
             bundle.extractall(destination)
         marker.write_text(str(archive.stat().st_size))
 
-    def command(self, source, mask, output, prompt, seed, steps, strength=1.0):
+    def command(self, source, mask, output, prompt, seed, steps, strength=1.0, *, reference=None):
         from PIL import Image
 
         from kyven.generative_fill.canvas import MAGE_REFERENCE_MAX_SIDE
 
         with Image.open(source) as image:
             width, height = image.size
-            # Bound Qwen3-VL image tokens independently of the diffusion canvas.
-            # The original -i image and mask retain their processing resolution.
-            reference = Path(output).with_name(Path(output).stem + "-reference.png")
+        reference = source if reference is None else reference
+        # Bound reference tokens independently from the full-size sampling image.
+        with Image.open(reference) as image:
             if max(image.size) > MAGE_REFERENCE_MAX_SIDE:
+                reference = Path(output).with_name(Path(output).stem + "-reference.png")
                 image = image.convert("RGB")
                 image.thumbnail((MAGE_REFERENCE_MAX_SIDE,) * 2, Image.Resampling.LANCZOS)
                 image.save(reference)
-            else:
-                reference = source
+        memory_options = ["--mmap"] if self.device == "cpu" else ["--offload-to-cpu"]
         return [
             str(self.cli),
             "--diffusion-model",
@@ -114,7 +114,7 @@ class Runtime:
             str(self.models / "mage_flow_vae_bf16.safetensors"),
             "--backend",
             "cpu" if self.device == "cpu" else "te=cpu,vae=cuda0,diffusion=cuda0",
-            "--offload-to-cpu",
+            *memory_options,
             "--disable-prefetch",
             "--diffusion-fa",
             "-t",
@@ -292,7 +292,10 @@ class Runtime:
             raise RuntimeError("The Mage generation time limit expired before rendering the crop.")
         source = source.resize(content, Image.Resampling.LANCZOS)
         selected = Image.fromarray(resize_mask_coverage(mask, content).astype(np.uint8) * 255)
+        reference = None
         if draft is not None:
+            reference = root / "detail-source-reference.png"
+            source.save(reference)
             source = Image.composite(draft.resize(content, Image.Resampling.LANCZOS), source, selected)
         padded = np.pad(
             np.asarray(source),
@@ -305,8 +308,9 @@ class Runtime:
         model_mask.save(root / "mask.png")
         output = root / "raw.png"
         output.unlink(missing_ok=True)
+        strength = settings.get("mage_detail_strength", .35) if draft is not None else 1.0
         self.run(self.command(root / "source.png", root / "mask.png", output, prompt,
-                              settings["seed"], settings["steps"], 0.35 if draft is not None else 1.0),
+                              settings["seed"], settings["steps"], strength, reference=reference),
                  remaining)
         with Image.open(output) as raw:
             if raw.size != canvas:
@@ -420,6 +424,8 @@ class Runtime:
                     "working_size": list(canvas), "reference_max_side": min(MAGE_REFERENCE_MAX_SIDE, max(canvas)),
                     "draft_size": list(draft_size) if draft is not None else None,
                     "detail_roi": list(detail_roi) if detail_roi is not None else None,
+                    "detail_strength": settings.get("mage_detail_strength", .35)
+                    if draft is not None and not detail_fallback else None,
                     "detail_fallback": detail_fallback,
                     "preserved_recolor_texture": operation == "recolor",
                     "source_pattern_score": pattern_score,

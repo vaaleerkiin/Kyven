@@ -6,7 +6,7 @@ import numpy as np
 
 
 def match_local_boundary(generated, source, permission, sampling_mask):
-    """Match nearby color at a removal seam without moving image detail."""
+    """Match colors across a removal seam, including context exposed by live Grow."""
     import cv2
 
     selected = np.asarray(permission) > 0
@@ -24,29 +24,71 @@ def match_local_boundary(generated, source, permission, sampling_mask):
     mask = selected[window]
     if mask.all():
         return generated, {"applied": False}
-    outside_distance = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 5)
-    samples = (~mask) & (outside_distance <= 17) & (np.asarray(sampling_mask)[window] == 0)
-    if np.count_nonzero(samples) < 24:
+    distance_out = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 5)
+    clean = (~mask) & (np.asarray(sampling_mask)[window] == 0)
+    outside_samples = clean & (distance_out <= 12)
+    if np.count_nonzero(outside_samples) < 24:
         return generated, {"applied": False}
+    distance_in = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+    depth = float(distance_in.max())
+    width = max(2, min(27, depth / 2))
+    inside_samples = mask & (distance_in <= 5)
+    inner_edge = mask & (distance_in <= 2)
     src = np.asarray(source)[window].astype(np.float32)
     patch = np.asarray(generated)[window].astype(np.float32)
-    luminance = cv2.cvtColor(src, cv2.COLOR_RGB2GRAY)
-    dx = cv2.Sobel(luminance, cv2.CV_32F, 1, 0, scale=0.125)
-    dy = cv2.Sobel(luminance, cv2.CV_32F, 0, 1, scale=0.125)
-    weight = samples / (1 + (dx * dx + dy * dy) / 100)
-    support = cv2.GaussianBlur(weight, (0, 0), 12)
-    delta = np.clip(src - patch, -32, 32)
-    change = cv2.GaussianBlur(delta * weight[..., None], (0, 0), 12)
-    change /= np.maximum(support[..., None], 0.01)
-    distance = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
-    band = mask & (distance < 16) & (support > 0.01)
-    if not band.any():
-        return generated, {"applied": False}
-    fade = (1 - distance[band] / 16) ** 1.4
-    correction = change[band] * (fade * np.minimum(1, support[band] / 0.07))[:, None]
+
+    def local_mean(pixels, weights, sigma):
+        weights = weights.astype(np.float32, copy=False)
+        support = cv2.GaussianBlur(weights, (0, 0), sigma)
+        mean = cv2.GaussianBlur(pixels * weights[..., None], (0, 0), sigma)
+        return mean / np.maximum(support[..., None], 1e-4)
+
+    context_mean = local_mean(src, outside_samples, 4)
+    context_square = local_mean(src * src, outside_samples, 4)
+    variance = np.maximum(context_square[inner_edge] - context_mean[inner_edge] ** 2, 0)
+    variation = np.sqrt(variance).mean(axis=-1)
+    pair_across_edge = depth >= 18 and np.median(variation) < 8
+    if pair_across_edge:
+        # Compare corresponding sides of the contour instead of averaging
+        # the wall and ceiling together across the silhouette.
+        outside_distance, outside_labels = cv2.distanceTransformWithLabels(
+            (~outside_samples).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL,
+        )
+        plate_colors = np.zeros((int(outside_labels.max()) + 1, 3), dtype=np.float32)
+        plate_colors[outside_labels[outside_samples]] = local_mean(src, outside_samples, 2)[outside_samples]
+        patch_mean = local_mean(patch, inside_samples, 3)
+        edge_delta = np.clip(plate_colors[outside_labels[inner_edge]] - patch_mean[inner_edge], -32, 32)
+        edge_delta *= (np.clip((16 - outside_distance[inner_edge]) / 8, 0, 1)
+                       * np.clip((8 - variation) / 5, 0, 1))[:, None]
+        _, inside_labels = cv2.distanceTransformWithLabels(
+            (~inner_edge).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL,
+        )
+        offsets = np.zeros((int(inside_labels.max()) + 1, 3), dtype=np.float32)
+        offsets[inside_labels[inner_edge]] = edge_delta
+        in_weight = np.clip(1 - distance_in / width, 0, 1) * mask
+        band = in_weight > 0
+        patch[band] += offsets[inside_labels[band]] * in_weight[band, None]
+    else:
+        # For thin repairs or busy texture, keep the existing gentle
+        # calibration from paired exterior pixels.
+        luminance = cv2.cvtColor(src, cv2.COLOR_RGB2GRAY)
+        dx = cv2.Sobel(luminance, cv2.CV_32F, 1, 0, scale=.125)
+        dy = cv2.Sobel(luminance, cv2.CV_32F, 0, 1, scale=.125)
+        weights = (clean & (distance_out <= 17)) / (1 + (dx * dx + dy * dy) / 100)
+        support = cv2.GaussianBlur(weights, (0, 0), 12)
+        change = local_mean(np.clip(src - patch, -32, 32), weights, 12)
+        band = mask & (distance_in < 16) & (support > .01)
+        fade = (1 - distance_in[band] / 16) ** 1.4
+        patch[band] += change[band] * (fade * np.minimum(1, support[band] / .07))[:, None]
+    # Keep the clean plate through small live Grow values. Begin the
+    # transition farther out so the grown mask doesn't reveal a second rim.
+    out_weight = np.clip((28 - distance_out) / 12, 0, 1)
+    out_weight = out_weight**2 * (3 - 2 * out_weight) * clean
+    patch += (src - patch) * out_weight[..., None]
     result = np.asarray(generated).copy()
-    result[window][band] = np.clip(np.rint(patch[band] + correction), 0, 255).astype(np.uint8)
-    return result, {"applied": True, "method": "local_color_boundary", "band_pixels": int(band.sum())}
+    result[window] = np.clip(np.rint(patch), 0, 255).astype(np.uint8)
+    return result, {"applied": True, "method": "paired_color_boundary" if pair_across_edge
+                    else "exterior_color_boundary", "band_pixels": int(band.sum())}
 
 
 def repair_boundary(generated, source, mask, width=24):

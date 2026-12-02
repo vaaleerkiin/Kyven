@@ -7,10 +7,12 @@ from typing import Any
 from kyven_nuke import generative_fill_context as context
 from kyven_nuke import generative_fill_post as post
 from kyven_nuke import inpaint_node
+from kyven_nuke.knob_tools import suspend_callbacks
 from kyven_nuke.node import (
     _add_knob,
     _add_section,
     _begin_node_operation,
+    _ensure_double_slider,
     _job_error_text,
     _nuke,
     _operation_node,
@@ -26,6 +28,66 @@ BASE_PROVIDER_ID = "flux2-klein-base-4b-q4-lanpaint"
 BASE_LABEL = "FLUX.2 Klein 4B Base Q4 + LanPaint (Legacy)"
 MODEL_IDS = (PROVIDER_ID, MAGE_PROVIDER_ID)
 MODEL_LABELS = ("FLUX.2 Klein 4B Q4 + LanPaint", "Mage-Flow Edit Turbo Q6")
+
+class PromptEditor:
+    """Edit the saved native prompt using a field with a stable minimum height."""
+
+    def __init__(self) -> None:
+        self.prompt = _nuke().thisNode()["prompt"]
+        self.widget: Any = None
+
+    def makeUI(self) -> Any:
+        try:
+            from PySide6 import QtCore, QtWidgets
+        except ImportError:
+            from PySide2 import QtCore, QtWidgets
+
+        class PromptField(QtWidgets.QPlainTextEdit):
+            def sizeHint(self) -> Any:
+                return QtCore.QSize(240, 5 * self.fontMetrics().lineSpacing() + 14)
+
+            def minimumSizeHint(self) -> Any:
+                return QtCore.QSize(60, self.sizeHint().height())
+
+        self.widget = widget = PromptField()
+        widget.setObjectName("kyvenFillPrompt")
+        widget.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        widget.setFixedHeight(widget.sizeHint().height())
+        widget.setTabChangesFocus(True)
+        widget.textChanged.connect(lambda: self.prompt.setValue(widget.toPlainText()))
+        self.updateValue()
+        return widget
+
+    def updateValue(self) -> None:
+        text = self.prompt.getText()
+        if self.widget is not None and self.widget.toPlainText() != text:
+            blocked = self.widget.blockSignals(True)
+            try:
+                self.widget.setPlainText(text)
+            finally:
+                self.widget.blockSignals(blocked)
+
+
+@suspend_callbacks
+def ensure_prompt_layout(node: Any) -> None:
+    nuke = _nuke()
+    if "fill_prompt_heading" not in node.knobs():
+        _add_section(nuke, node, "fill_prompt_heading", "PROMPT")
+        _place_knob_after(node, "fill_prompt_heading", "kyven_title")
+    prompt = node["prompt"]
+    prompt.setLabel("")
+    if "fill_prompt_editor" not in node.knobs():
+        editor = nuke.PyCustom_Knob("fill_prompt_editor", "", "kyven_nuke.generative_fill_node.PromptEditor()")
+        _add_knob(nuke, node, editor)
+        editor.setTooltip(prompt.tooltip())
+        _place_knob_after(node, "fill_prompt_editor", "prompt")
+    node["fill_prompt_editor"].setFlag(nuke.STARTLINE | nuke.ENDLINE)
+    prompt.setVisible(False)
+    node["improve_prompt"].setFlag(nuke.STARTLINE)
+    node["improve_prompt"].clearFlag(nuke.ENDLINE)
+    node["restore_prompt"].clearFlag(nuke.STARTLINE)
+    node["restore_prompt"].setFlag(nuke.ENDLINE)
+    node["seed"].setFlag(nuke.STARTLINE)
 
 
 def _model_id(node: Any) -> str:
@@ -51,6 +113,24 @@ def upgrade_selected_generative_fill_node() -> None:
                 if not post.native_ready(node) else "Live Lab and edge controls ready.")
 
 
+@suspend_callbacks
+def _configure_mask_controls(node: Any) -> None:
+    for name in ("mask_section", "mask_help", "preprocess_mask", "preview_model_mask"):
+        if name in node.knobs():
+            node[name].setVisible(False)
+    if "preview_model_mask" in node.knobs() and node["preview_model_mask"].value():
+        node["preview_model_mask"].setValue(False)
+    if "advanced" in node.knobs():
+        for name, anchor in (("invert_mask", "advanced"), ("mask_threshold", "invert_mask"),
+                             ("mask_grow", "mask_threshold")):
+            names = list(node.knobs())
+            if name in names and anchor in names and names.index(name) < names.index(anchor):
+                knob = node[name]
+                node.removeKnob(knob)
+                node.addKnob(knob)
+            _place_knob_after(node, name, anchor)
+
+
 def _ensure_model_control(node: Any) -> None:
     if "model" not in node.knobs():
         return
@@ -73,7 +153,6 @@ def _ensure_model_control(node: Any) -> None:
         detail = _nuke().Boolean_Knob("fill_mage_detail_pass", "Auto High-Res Detail Pass")
         detail.setValue(True)
         node.addKnob(detail)
-        _place_knob_after(node, "fill_mage_detail_pass", "generation_timeout")
     if "fill_mage_detail_pass" in node.knobs():
         detail = node["fill_mage_detail_pass"]
         detail.setLabel("Auto High-Res Detail Pass")
@@ -81,6 +160,14 @@ def _ensure_model_control(node: Any) -> None:
                           "Other edits use the selected size directly. If refinement runs out of "
                           "memory, Retry Smaller keeps the draft.")
         detail.setVisible(mage)
+        detail.setFlag(_nuke().STARTLINE)
+        _place_knob_after(node, "fill_mage_detail_pass", "show_fill_context")
+        strength = _ensure_double_slider(node, "fill_mage_detail_strength", "Detail Strength", .10, .65, .35)
+        _place_knob_after(node, "fill_mage_detail_strength", "fill_mage_detail_pass")
+        strength.setTooltip("Controls how strongly Mage can change the draft in the second pass. "
+                            "Lower values hold the draft more closely.")
+        strength.setVisible(mage)
+        strength.setEnabled(bool(detail.value()))
     if "fill_is_mage" not in node.knobs():
         flag = _nuke().Boolean_Knob("fill_is_mage", "Mage Backend")
         flag.setVisible(False)
@@ -125,6 +212,7 @@ def _ensure_model_control(node: Any) -> None:
             node[name].setTooltip(tip)
     if "fill_smooth_removal" in node.knobs():
         node["fill_smooth_removal"].setVisible(False)
+    _configure_mask_controls(node)
     for name in ("mask_grow", "mask_threshold", "fill_mask_overlap"):
         if name in node.knobs():
             node[name].setVisible(not mage)
@@ -260,6 +348,8 @@ def _payload(node: Any, *args: Any, frame: int | None = None) -> dict[str, Any]:
         payload["fill"]["mage_detail_pass"] = (
             "fill_mage_detail_pass" not in node.knobs() or bool(node["fill_mage_detail_pass"].value())
         )
+        if "fill_mage_detail_strength" in node.knobs():
+            payload["fill"]["mage_detail_strength"] = float(node["fill_mage_detail_strength"].value())
     return payload
 
 
@@ -268,8 +358,7 @@ def process_current_frame(node: Any | None = None, live: bool = False) -> None:
     if not str(node["prompt"].value()).strip():
         _set_status(str(node.fullName()), "Enter a prompt before generating.")
         return
-    if "fill_context_active" in node.knobs():
-        node["fill_context_active"].setValue(False)
+    context.hide_preview(node)
     inpaint_node.process_current_frame_for_node(
         node, live=live, payload_builder=_payload,
         submit_method="submit_generative_fill", display_name="Generative Fill",
@@ -281,8 +370,7 @@ def process_frame_range() -> None:
     if not str(node["prompt"].value()).strip():
         _set_status(str(node.fullName()), "Enter a prompt before generating.")
         return
-    if "fill_context_active" in node.knobs():
-        node["fill_context_active"].setValue(False)
+    context.hide_preview(node)
     inpaint_node.process_frame_range_for_node(
         node, payload_builder=_payload, submit_method="submit_generative_fill",
         display_name="Generative Fill",
@@ -413,11 +501,23 @@ def knob_changed() -> None:
     nuke = _nuke()
     node = nuke.thisNode()
     knob = nuke.thisKnob().name()
+    if knob == "prompt" and nuke.GUI and node.shown() and "fill_prompt_editor" in node.knobs():
+        editor = node["fill_prompt_editor"].getObject()
+        if editor is not None:
+            editor.updateValue()
+        return
     from kyven_nuke.input_cache import scope_changed
     if scope_changed(node, knob):
         return
-    if knob in context.SETTINGS and "fill_context_active" in node.knobs():
-        node["fill_context_active"].setValue(False)
+    if knob == "show_fill_context":
+        context.toggle_preview()
+        return
+    if knob in {"context_padding", "fill_mage_detail_pass"}:
+        context.request_refresh(node)
+    elif knob in context.SETTINGS:
+        context.hide_preview(node)
+    if knob == "fill_mage_detail_pass" and "fill_mage_detail_strength" in node.knobs():
+        node["fill_mage_detail_strength"].setEnabled(bool(node["fill_mage_detail_pass"].value()))
     if knob in post.LIVE_CONTROLS and _model_id(node) == MAGE_PROVIDER_ID:
         enabled = node["fill_color_mode"].value() != "Off"
         for name in ("fill_color_match", "fill_match_luminance", "fill_match_chroma"):
@@ -449,6 +549,7 @@ def knob_changed() -> None:
     if knob in {"fill_blend_margin", "fill_mask_overlap", "edge_softness", "fill_color_mode",
                 "fill_color_match", "fill_color_radius", "context_padding", "working_size",
                 "prompt", "seed", "steps", "mask_threshold", "invert_mask", "mask_grow",
+                "fill_mage_detail_pass", "fill_mage_detail_strength",
                 "crop_mode", "processing_roi", "in_colorspace", "profile"}:
         _set_status(str(node.fullName()), "Fill settings changed. Generate Current Frame to update the cached result.")
     if knob == "in_colorspace":
@@ -461,8 +562,9 @@ def knob_changed() -> None:
 def _ensure_fill_graph(node: Any) -> None:
     """Keep original float Source and alpha outside the artist mask in Nuke."""
     nuke = _nuke()
-    _ensure_model_control(node)
+    ensure_prompt_layout(node)
     context.ensure_controls(node)
+    _ensure_model_control(node)
     inpaint_node._configure_color_io(node)
     node.begin()
     try:
@@ -548,7 +650,7 @@ def _ensure_fill_graph(node: Any) -> None:
         output.setInput(0, preserve)
         output.setInput(6, model_mask)
         post.ensure_graph(node)
-        context.ensure_graph(nuke, source)
+        context.ensure_graph(nuke)
         # Retain the established output selector's other modes and cache plumbing.
     finally:
         node.end()

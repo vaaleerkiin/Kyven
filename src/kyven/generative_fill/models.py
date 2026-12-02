@@ -49,6 +49,7 @@ class FillSettings:
     moss_guidance: float = 4.0
     native_postprocess: bool = False
     mage_detail_pass: bool = True
+    mage_detail_strength: float = .35
 
     def validate(self) -> None:
         if not isinstance(self.prompt, str) or not self.prompt.strip() or len(self.prompt) > 16000:
@@ -66,6 +67,7 @@ class FillSettings:
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
                 _invalid(f"{name} must be an integer between {low} and {high}.")
         for name, low, high in (
+            ("mage_detail_strength", .10, .65),
             ("moss_guidance", 1.0, 10.0),
             ("color_match", 0.0, 1.0),
             ("step_size", 0.001, 1.0), ("friction", 0.1, 50.0),
@@ -146,6 +148,7 @@ class GenerativeFillRequest(InpaintRequest):
                             color_match_radius=64, seamless_blend="off", seam_repair="off", seam_width=24)
         if self.provider_id != MAGE_PROVIDER_ID:
             settings.pop("mage_detail_pass")
+            settings.pop("mage_detail_strength")
         if self.provider_id == PROVIDER_ID:
             settings.pop("moss_guidance")
         return {**common, "fill": settings,

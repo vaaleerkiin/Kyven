@@ -153,7 +153,7 @@ def _configure_color_io(node: Any) -> None:
         _set_colorspace(transform, "colorspace_out", selected)
     set_data_io(source_writer)
     for name in ("KyvenResultRead", "KyvenPatchRead"):
-        read = _inside(node, name)
+        read = node.node(name)
         if read is not None:
             set_data_io(read)
     nuke = _nuke()
@@ -453,7 +453,7 @@ def _ensure_inpaint_preview_graph(node: Any) -> None:
             result_from_srgb = nuke.nodes.Colorspace(name="KyvenResultFromSRGB")
         _set_colorspace(result_from_srgb, "colorspace_in", CATTERY_MODEL_COLORSPACE)
         _set_colorspace(result_from_srgb, "colorspace_out", selected_colorspace)
-        result_read = nuke.toNode("KyvenResultRead")
+        result_read = node.node("KyvenResultRead")
         if result_read is not None:
             set_data_io(result_read)
             result_from_srgb.setInput(0, result_read)
@@ -463,7 +463,7 @@ def _ensure_inpaint_preview_graph(node: Any) -> None:
             patch_from_srgb = nuke.nodes.Colorspace(name="KyvenPatchFromSRGB")
         _set_colorspace(patch_from_srgb, "colorspace_in", CATTERY_MODEL_COLORSPACE)
         _set_colorspace(patch_from_srgb, "colorspace_out", selected_colorspace)
-        patch_read = nuke.toNode("KyvenPatchRead")
+        patch_read = node.node("KyvenPatchRead")
         if patch_read is not None:
             set_data_io(patch_read)
             patch_from_srgb.setInput(0, patch_read)
@@ -640,7 +640,8 @@ def _prepare_input_export_graph(node: Any) -> None:
     if _inside(node, "KyvenInpaintModelMaskWrite") is None:
         _ensure_inpaint_preview_graph(node)
     elif "qwen_system_prompt" in node.knobs() and (
-        _inside(node, "KyvenFillModelMaskFormat") is None or "fill_preview_context" not in node.knobs()
+        _inside(node, "KyvenFillModelMaskFormat") is None or "fill_mage_detail_strength" not in node.knobs()
+        or node["mask_section"].visible()
     ):
         from kyven_nuke.generative_fill_node import _ensure_fill_graph
         _ensure_fill_graph(node)

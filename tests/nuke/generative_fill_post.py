@@ -37,17 +37,53 @@ try:
     node.setInput(1, source)
     node.setInput(0, mask)
     node["edge_softness"].setValue(0)
+    node["prompt"].setValue("Remove the mark.\nKeep the background.")
+    names = list(node.knobs())
+    prompt_index = names.index("fill_prompt_heading")
+    check("prompt occupies its own row and the two actions share the next",
+          names[prompt_index:prompt_index + 6]
+          == ["fill_prompt_heading", "prompt", "fill_prompt_editor", "improve_prompt", "restore_prompt", "seed"]
+          and not node["prompt"].visible() and node["fill_prompt_editor"].getFlag(nuke.ENDLINE)
+          and node["improve_prompt"].getFlag(nuke.STARTLINE) and not node["restore_prompt"].getFlag(nuke.STARTLINE))
+    check("context padding is a slider and detail controls follow the preview",
+          isinstance(node["context_padding"], nuke.Double_Knob)
+          and list(node.knobs()).index("show_fill_context") < list(node.knobs()).index("fill_mage_detail_pass")
+          < list(node.knobs()).index("fill_mage_detail_strength"))
+    node["fill_mage_detail_pass"].setValue(False)
+    check("turning off the detail pass disables its strength", not node["fill_mage_detail_strength"].enabled())
+    node["fill_mage_detail_pass"].setValue(True)
+    check("Fill has no Mask block and keeps mask inversion in Advanced",
+          all(not node[key].visible() for key in ("mask_section", "mask_help", "preview_model_mask"))
+          and list(node.knobs()).index("advanced") < list(node.knobs()).index("invert_mask"))
     nuke.frame(1)
     sample_channel = "rgba.red"
+    viewer_input = nuke.nodes.NoOp(inputs=[node])
+    real_active_viewer = nuke.activeViewer
+
+    class PreviewViewer:
+        def node(self):
+            return viewer_input
+
+        def activeInput(self):
+            return 0
+
+        def activateInput(self, slot):
+            assert slot == 0
+
+    nuke.activeViewer = PreviewViewer
+    context._set_show(node, True)
     assert _begin_node_operation(node)
     context._finish(node.fullName(), 1, context._signature(node), {
         "processing_roi": {"x0": 20, "y0": 8, "x1": 80, "y1": 52, "source_height": 64,
                            "width": 60, "height": 44},
         "working_size": [64, 48], "reference_max_side": 64, "detail_roi": [12, 9, 38, 33],
     })
-    check("context preview is active", node["fill_context_active"].value())
+    nuke.activeViewer = real_active_viewer
+    overlay = viewer_input.input(0)
+    check("context preview is active in the Viewer", node["show_fill_context"].value()
+          and overlay != node and overlay.input(0) == source)
     context_file = destination.with_name("context-preview.exr")
-    context_write = nuke.nodes.Write(inputs=[node], file=context_file.as_posix(), file_type="exr")
+    context_write = nuke.nodes.Write(inputs=[overlay], file=context_file.as_posix(), file_type="exr")
     context_write["datatype"].setValue("32 bit float")
     set_data_io(context_write)
     nuke.execute(context_write, 1, 1)
@@ -61,8 +97,47 @@ try:
     check("context viewer dims outside the crop",
           abs(context_read.sample(sample_channel, 88.5, 28.5)
               - source.sample(sample_channel, 88.5, 28.5) * .25) < 1e-6)
-    node["context_padding"].setValue(node["context_padding"].value() + 1)
-    check("changing crop settings clears the pending context display", not node["fill_context_active"].value())
+    check("the overlay never changes the Group output",
+          node.node("Output").input(0) == node.node("KyvenOutputSwitch")
+          and abs(node.sample(sample_channel, 88.5, 28.5)
+                  - source.sample(sample_channel, 88.5, 28.5)) < 1e-6)
+    context_write.setInput(0, None)
+    class QuietTimer:
+        def __init__(self, _delay, _callback):
+            pass
+
+        def start(self):
+            pass
+
+    timer, request = context.threading.Timer, context._request_preview
+    requested = []
+    try:
+        context.threading.Timer = QuietTimer
+        context._request_preview = requested.append
+        name = node.fullName()
+        node["context_padding"].setValue(275)
+        first = context._preview_updates[name]
+        node["context_padding"].setValue(283)
+        latest = context._preview_updates[name]
+        context._apply_refresh(name, first)
+        context._apply_refresh(name, latest)
+        check("moving Context Padding keeps the preview on and refreshes only the last value",
+              node["show_fill_context"].value() and requested == [node])
+        node["fill_mage_detail_pass"].setValue(False)
+        context._apply_refresh(name, context._preview_updates[name])
+        check("disabling the detail pass keeps the Viewer preview active",
+              node["show_fill_context"].value() and not node["fill_mage_detail_strength"].enabled()
+              and requested == [node, node])
+        node["fill_mage_detail_pass"].setValue(True)
+        context._apply_refresh(name, context._preview_updates[name])
+    finally:
+        context.threading.Timer, context._request_preview = timer, request
+    crop_mode = str(node["crop_mode"].value())
+    node["crop_mode"].setValue("full")
+    check("changing crop settings restores the original Viewer branch",
+          not node["show_fill_context"].value() and viewer_input.input(0) == node)
+    check("closing the Viewer preview preserves the detail pass", node["fill_mage_detail_pass"].value())
+    node["crop_mode"].setValue(crop_mode)
     def forbidden_server():
         raise AssertionError("A live look adjustment requested the inference server")
     fill.ensure_server = forbidden_server
@@ -96,7 +171,7 @@ try:
     constant = nuke.nodes.Constant(format=fmt.name())
     writer = nuke.nodes.Write(inputs=[constant], file_type="png")
     writer["channels"].setValue("rgba")
-    writer["raw"].setValue(True)
+    set_data_io(writer)
     for path, color in ((patch, [.8, .2, .2, 1]), (matched, [.2, .8, .3, 1])):
         constant["color"].setValue(color)
         writer["file"].setValue(path.as_posix())
@@ -208,13 +283,25 @@ try:
     node["model"].setValue(fill.MODEL_LABELS[1])
     script = destination.with_suffix(".nk")
     name = node.name()
+    nuke.activeViewer = PreviewViewer
+    try:
+        context._show_in_viewer(nuke, node, 1, (20, 12, 80, 56), None)
+        context._set_show(node, True)
+    finally:
+        nuke.activeViewer = real_active_viewer
     nuke.scriptSaveAs(script.as_posix(), overwrite=1)
+    check("saving restores the previous Viewer input", viewer_input.input(0) == node)
+    check("the temporary Viewer branch is not saved", "KyvenModelContextViewer" not in script.read_text())
+    check("hidden raw I/O display settings are not serialized",
+          not any(line.strip().startswith(("display ", "view ")) for line in script.read_text().splitlines()))
     nuke.scriptClear()
     nuke.scriptOpen(script.as_posix())
     reopened = nuke.toNode(name)
     check("controls survive reopen", reopened["fill_color_match"].value() == .37
           and reopened["edge_softness"].value() == 3)
     check("paired cache survives reopen", post.native_ready(reopened))
+    check("the multiline prompt survives reopen", reopened["prompt"].getText() == "Remove the mark.\nKeep the background.")
+    check("context checkbox reopens switched off", not reopened["show_fill_context"].value())
     report["ok"] = True
 except Exception:  # noqa: BLE001 - persist failures from the separate Nuke process
     report.update(ok=False, traceback=traceback.format_exc())

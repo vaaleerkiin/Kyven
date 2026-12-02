@@ -6,6 +6,9 @@ from typing import Any
 
 from kyven_nuke.project_color import PROJECT_KNOBS, configure_ocio, project_rgb
 
+# Nuke's Knob::DO_NOT_WRITE flag, also used for project-specific raw I/O defaults.
+_DO_NOT_WRITE = 0x0200
+
 
 def ocio_bridge(nuke: Any, name: str, source: Any) -> Any:
     node = nuke.toNode(name)
@@ -57,7 +60,12 @@ def refresh_project_color(nuke: Any) -> None:
             elif kind.value() == "refine":
                 configure_source_exports(nuke, group, ("KyvenRefineSourceWrite",))
             elif kind.value() == "inpaint":
-                if "qwen_system_prompt" in group.knobs() and "fill_preview_context" not in group.knobs():
+                if "qwen_system_prompt" in group.knobs() and "fill_prompt_editor" not in group.knobs():
+                    from kyven_nuke.generative_fill_node import ensure_prompt_layout
+                    ensure_prompt_layout(group)
+                if "qwen_system_prompt" in group.knobs() and (
+                    "fill_mage_detail_strength" not in group.knobs() or group["mask_section"].visible()
+                ):
                     from kyven_nuke.generative_fill_node import _ensure_fill_graph
                     _ensure_fill_graph(group)
                 else:
@@ -122,6 +130,11 @@ def set_data_io(node: Any) -> None:
                 break
     if "raw" in knobs:
         node["raw"].setValue(True)
+        # A raw file ignores display and view. Saving their current names can
+        # trigger an invalid-enum dialog when another OCIO config loads the script.
+        for name in ("display", "view"):
+            if name in knobs:
+                node[name].setFlag(_DO_NOT_WRITE)
 
 
 def set_interchange_color_io(node: Any) -> None:

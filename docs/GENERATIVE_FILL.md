@@ -63,13 +63,13 @@ Nuke aligns a smaller mask format to Source coordinates without rescaling it.
 **Processing Resolution** caps the crop with aspect-preserving resizing and
 padding. Downsampling keeps single-pixel mask details selected for inference.
 The patch is scaled back to its original position in the full Source format.
-**Preview Model Context** outlines the crop on Source and shows its dimensions,
+**Show Model Context** outlines the crop on Source in the Nuke Viewer and shows its dimensions,
 the planned model canvas and the Mage reference limit. Mage outlines a distinct
 detail crop in orange when one is planned. It uses the same cached
 inputs as Generate and runs without loading a model. Refresh Frames after
-upstream edits, then run the preview again.
-Click the preview button again before rendering the Group to return its output
-to the composite.
+upstream edits, then run the preview again. Turn the checkbox off to restore
+the previous Viewer input. The Group output stays on the composite while the
+preview is active.
 
 Start at 512. More context can help continuation, but a larger crop at the same
 working side reduces detail per source pixel. Mage supports up to 2048 and caps
@@ -77,7 +77,8 @@ its reference image at 768 pixels on the long side. Above 1024,
 **Auto High-Res Detail Pass** makes a 768 px draft over the whole selected
 context for broad removals, then refines matching texture near the mask. Thin and scattered masks,
 replacements, additions and recolors use one pass. Disable the pass in
-Advanced to use one pass at every resolution.
+**Processing ROI / Model Crop** to use one pass at every resolution. Use
+**Detail Strength** in the same section to control the second pass.
 FLUX is limited to 1024.
 Mage's dropdown offers 256 (preview), 512, 768, 1024, 1280, 1536, 1792 and 2048;
 FLUX stops at 1024. Saved custom sizes remain available. Changing resolution needs
@@ -87,8 +88,8 @@ new generation. CLI/API defaults to 768; new Nuke nodes start at 512.
 
 Mage keeps generation and compositing separate:
 
-- **Model mask:** nonzero input alpha, optionally inverted, exported as a binary
-  mask. Preview Model Mask shows that exact export. Crop and working-resolution
+- **Model mask:** nonzero input alpha, optionally inverted in **Advanced**,
+  exported as a binary mask. Crop and working-resolution
   resampling happen in the worker; result controls do not change this mask.
 - **Result mask:** input alpha, **Grow / Erode (px)**, **Mask Blur (px)**, then
   generated crop coverage. Both controls default to 0 and operate after generation.

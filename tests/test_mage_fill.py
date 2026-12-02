@@ -59,12 +59,48 @@ def test_local_boundary_matches_clean_context_without_touching_generated_core():
     assert metadata["applied"]
     assert abs(int(result[20, 48, 0]) - 100) < 5
     np.testing.assert_array_equal(result[36:60, 36:60], generated[36:60, 36:60])
-    np.testing.assert_array_equal(result[permission == 0], generated[permission == 0])
+    assert abs(int(result[19, 48, 0]) - 100) < 5
+    np.testing.assert_array_equal(result[0, 0], generated[0, 0])
     unmatched, metadata = match_local_boundary(
         generated, source, permission, np.full_like(permission, 255),
     )
     assert not metadata["applied"]
     np.testing.assert_array_equal(unmatched, generated)
+
+
+def test_color_match_does_not_create_a_dark_rim_on_a_correct_removal():
+    from kyven.generative_fill.boundary import match_local_boundary
+
+    y, x = np.indices((128, 160))
+    selected = (x - 80) ** 2 + (y - 64) ** 2 < 33 ** 2
+    mask = selected.astype(np.uint8) * 255
+    source = np.full((128, 160, 3), [121, 138, 126], np.uint8)
+    raw = source.copy()
+    raw[~selected] += 18
+    matched = raw.copy()
+    matched[selected] -= 6
+    result, metadata = match_local_boundary(matched, source, mask, mask)
+    assert metadata["applied"]
+    assert metadata["method"] == "paired_color_boundary"
+    rim = selected & ((x - 80) ** 2 + (y - 64) ** 2 > 30 ** 2)
+    assert np.abs(result[rim].astype(float) - source[rim]).max() <= 2
+    np.testing.assert_array_equal(result[64, 80], matched[64, 80])
+    assert np.abs(result[64, 113].astype(float) - source[64, 113]).max() <= 2
+    np.testing.assert_array_equal(result[64, 113:129], source[64, 113:129])
+    assert np.all(result[64, 136] > source[64, 136])
+    assert np.all(result[64, 136] < matched[64, 136])
+    np.testing.assert_array_equal(result[0, 0], matched[0, 0])
+
+
+def test_color_boundary_keeps_the_gentle_fit_on_thin_repairs():
+    from kyven.generative_fill.boundary import match_local_boundary
+
+    source = np.full((96, 96, 3), 100, np.uint8)
+    generated = np.full_like(source, 114)
+    selection = np.zeros(source.shape[:2], np.uint8)
+    selection[12:84, 40:48] = 255
+    _, metadata = match_local_boundary(generated, source, selection, selection)
+    assert metadata["method"] == "exterior_color_boundary"
 
 
 def test_mage_drafts_only_for_broad_explicit_removals():
@@ -162,6 +198,34 @@ def test_mage_runtime_setup_is_separate_from_klein(monkeypatch, tmp_path):
     assert repr(str(worker.python)) in _runtime_probe("mage-fill")
 
 
+def test_detail_pass_samples_draft_with_the_unedited_plate_as_reference(tmp_path, monkeypatch):
+    from PIL import Image
+
+    module = _mage_worker()
+    runtime = module.Runtime.__new__(module.Runtime)
+    runtime.cli, runtime.models, runtime.device = Path("sd-cli.exe"), tmp_path, "cpu"
+    source = Image.new("RGB", (32, 24), "red")
+    draft = Image.new("RGB", (16, 12), "blue")
+    mask = Image.new("L", source.size)
+    mask.paste(255, (8, 8, 24, 16))
+
+    def run(command, remaining):
+        assert command[command.index("--strength") + 1] == "0.24"
+        with Image.open(command[command.index("-r") + 1]) as reference:
+            assert reference.size == (32, 24)
+            assert reference.getpixel((16, 12)) == (255, 0, 0)
+        with Image.open(command[command.index("-i") + 1]) as initial:
+            assert initial.size == (32, 32)
+            assert initial.getpixel((16, 12)) == (0, 0, 255)
+            assert initial.getpixel((0, 0)) == (255, 0, 0)
+            initial.save(command[command.index("-o") + 1])
+
+    monkeypatch.setattr(runtime, "run", run)
+    settings = {"seed": 42, "steps": 4, "mage_detail_strength": .24}
+    out = runtime.render_crop(tmp_path, source, mask, source.size, (32, 32), settings, "Remove", 10, draft)
+    assert out.size == source.size
+
+
 def test_mage_2048_keeps_full_source_and_limits_reference(tmp_path):
     import importlib.util
 
@@ -180,12 +244,18 @@ def test_mage_2048_keeps_full_source_and_limits_reference(tmp_path):
     Image.new("RGB", (2048, 1088)).save(source)
     Image.new("L", (2048, 1088), 255).save(mask)
     command = runtime.command(source, mask, tmp_path / "raw.png", "Remove a person", 42, 4)
+    assert "--offload-to-cpu" in command
+    assert "--mmap" not in command
     assert command[command.index("-i") + 1] == str(source)
     assert command[command.index("--mask") + 1] == str(mask)
     assert command[command.index("-W") + 1] == "2048"
     with Image.open(command[command.index("-r") + 1]) as reference:
         assert reference.size == (768, 408)
     assert Image.open(source).size == (2048, 1088)
+    runtime.device = "cpu"
+    cpu_command = runtime.command(source, mask, tmp_path / "cpu.png", "Remove a person", 42, 4)
+    assert "--mmap" in cpu_command
+    assert "--offload-to-cpu" not in cpu_command
     FillSettings(prompt="Remove a person", working_size=2048).validate()
 
 

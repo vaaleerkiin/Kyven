@@ -350,7 +350,7 @@ def test_mage_retries_reported_device_budget_failure(monkeypatch, tmp_path):
                 raise RuntimeError("execution engine cannot make enough memory available on CUDA0")
             image.save(output_path)
 
-    monkeypatch.setattr(runtime, "command", lambda *args: args)
+    monkeypatch.setattr(runtime, "command", lambda *args, **kwargs: args)
     monkeypatch.setattr(runtime, "run", run)
     response = runtime.fill({
         "source": source, "mask": mask, "output": output,

@@ -32,7 +32,7 @@ class MageProvider(KleinLanPaintProvider):
         return InpaintCapabilities(
             MAGE_PROVIDER_ID,
             "Mage-Flow Edit Turbo Q6",
-            "1.8.0",
+            "1.9.2",
             manifest_checksum(MAGE_PROVIDER_ID),
             "MIT; Apache-2.0 encoder; NVIDIA CUDA redistributables",
             "https://github.com/microsoft/Mage/blob/main/LICENSE",
