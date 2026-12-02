@@ -10,6 +10,8 @@ inference service is required.
 
 ![Generative-Fill before and after on a single frame](images/demos/generative-fill.gif)
 
+[Watch MP4 · 1024 × 540](images/demos/generative-fill.mp4)
+
 [View the full reference board](images/nodes/generative-fill.png)
 
 *Actual Mage-Flow Edit Turbo Q6 generation. [Raw images and settings](EXAMPLES.md#generative-fill).*

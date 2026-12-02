@@ -9,6 +9,8 @@ while Kyven restores the result to the untouched full input format.
 
 ![Inpaint before and after on a single frame](images/demos/inpaint.gif)
 
+[Watch MP4 · 1024 × 540](images/demos/inpaint.mp4)
+
 [View the full reference board](images/nodes/inpaint.png)
 
 *Actual Big-LaMa Native removal. [Raw images and settings](EXAMPLES.md#inpaint) ·

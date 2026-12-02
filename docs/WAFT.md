@@ -10,6 +10,8 @@ Model Manager download. Package version 5 uses five model iterations.
 
 ![Rooftop motion and forward flow](images/demos/waft.gif)
 
+[Watch MP4 · 2304 × 864](images/demos/waft.mp4)
+
 [View the full reference board](images/nodes/waft.png)
 
 *Actual native Nuke render on a controlled 8 px/frame photographic pan.

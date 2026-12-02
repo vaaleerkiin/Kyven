@@ -13,6 +13,8 @@ Open **Kyven → Tracking** in the Nodes menu. Choose **Point Tracker** to follo
 
 ![Fixed 3× close-up on the left, with the wider shot on the right as a pedestrian covers the blue roof vent.](images/demos/rooftop-point.gif)
 
+[Watch MP4 · 1024 × 360](images/demos/rooftop-point.mp4)
+
 **Watch the left window as the shoe clears the vent.** This fixed 3× crop magnifies the left rim and the native track square together. The right window shows the pedestrian crossing the roof. The square and label come from the node’s **Point Overlay** output. The solve records frames **34–49** as predicted and resumes image measurements on **frame 50**. On the 27 measured frames, the median distance from an independent integer-pixel template match was **0.43 source pixels**, with a maximum of **0.69 px**. The position under full cover cannot be checked against a visible marker. [Full-frame Point Tracker render · 2048 × 1080 MP4](images/examples/rooftop-point.mp4)
 
 Both examples use frames **15–57** from the ActionVFX practice clip `PF0018-01_Clip-1_REC709_2K.mp4`, decoded to a 2048 × 1080 sequence. NukeX 16.0v4 ran both solves with **Classical**, reference **15**, and an external animated **Occlusion** matte for the pedestrian. The point uses a **29 × 29** pattern and **129 × 129** search window. The GIF previews show every second frame. The full-frame videos play at the source rate of **23.976 fps**.
@@ -34,6 +36,8 @@ For a match-move, choose **Tracker** under **Export** and click **Create Node**.
 ## Example 2 · Track a roof and export the drawn Roto
 
 ![Tracked outline and inspection grid across the rooftop floor as the pedestrian and his shadow cross it.](images/demos/rooftop-planar.gif)
+
+[Watch MP4 · 1152 × 576](images/demos/rooftop-planar.mp4)
 
 **Watch the roof under the shoes and the moving shadow.** On reference frame 15, the seven-vertex shape covers the foreground floor from the left edge up to the base of the parapet. The thin violet boundary comes from the exported **Tracked Roto**. The interior grid uses the exported match-move **CornerPin** so you can judge alignment inside the shape. An external foreground holdout was used in the solve and to mask the grid. The underlying plate retains the moving shadow. [Full-frame Planar Tracker render · 2048 × 1080 MP4](images/examples/rooftop-planar.mp4)
 

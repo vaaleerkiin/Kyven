@@ -1,7 +1,7 @@
 (() => {
   const pairs = {
-    segment: ["source", "segment-alpha", "Source", "Alpha"],
-    refine: ["segment-alpha", "refine-full-frame", "Coarse alpha", "Refined alpha", [475, 110, 290, 255]],
+    segment: ["street-2k.jpg", "segment-2k", "Source", "Alpha", [630, 120, 1050, 960]],
+    refine: ["segment-2k", "refine-2k", "Coarse alpha", "Refined alpha", [836, 203, 728, 662]],
     inpaint: ["source", "inpaint-result", "Source", "Big-LaMa removal"],
     "generative-fill": ["source", "generative-fill-feathered", "Source", "Generative Fill"],
     dlss: ["dlss-car-source", "dlss-car-result", "Source", "DLSS"],
@@ -23,11 +23,14 @@
     video.setAttribute("aria-label", image.alt);
     video.addEventListener("error", () => video.replaceWith(image), {once: true});
     image.replaceWith(video);
-    let started = false;
+    let visible = false;
+    let manualPause = false;
+    video.addEventListener("pause", () => { if (visible) manualPause = true; });
+    video.addEventListener("play", () => { manualPause = false; });
     new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) video.pause();
-      else if (!started && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        started = true;
+      visible = entry.intersectionRatio >= 0.3;
+      if (!visible) video.pause();
+      else if (!manualPause && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         video.play().catch(() => {});
       }
     }, {threshold: 0.3}).observe(video);
@@ -36,7 +39,7 @@
   async function comparison(image, [before, after, leftName, rightName, crop]) {
     const images = await Promise.all([before, after].map(async name => {
       const img = new Image();
-      img.src = new URL("../examples/" + name + ".png", image.src);
+      img.src = new URL("../examples/" + (name.includes(".") ? name : name + ".png"), image.src);
       await img.decode();
       return img;
     }));

@@ -10,6 +10,8 @@ Refine converts a coarse mask into a soft alpha matte while keeping model infere
 
 ![Refine before and after on a single frame](images/demos/refine.gif)
 
+[Watch MP4 · 2048 × 1080](images/demos/refine.mp4)
+
 [View the full reference board](images/nodes/refine.png)
 
 *Actual ViTMatte Small detail crop. [Raw images and settings](EXAMPLES.md#refine) ·

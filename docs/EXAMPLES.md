@@ -11,7 +11,7 @@ the divider or drag it to inspect a particular edge. Each reference board opens
 at full size. The sections below describe the inputs and outputs.
 
 WAFT shows consecutive frames of the rooftop shot beside their forward flow.
-Hue encodes direction and brightness reaches its maximum at 16 pixels per frame.
+Hue encodes direction and brightness reaches its maximum at 28.8 pixels per frame at the 1152 × 864 input size.
 The [tracker examples](TRACKING.md) use the same rooftop shot to show a point
 disappearing behind a shoe and a planar grid following the floor.
 
@@ -54,7 +54,7 @@ multiplies Source by that alpha over a checkerboard to show the cutout.
 Generate Trimap is on, foreground erosion **5 px**, background dilation **8 px**,
 tiles **512 px**, overlap **64 px**, known-tile skipping on. The README shows the
 same crop `x=515..710, y=145..390` in Source, prepared trimap and refined alpha.
-The animated wipe uses a separate 1024 × 540 full-frame solve. We tested foreground/background trimap radii of 2/3, 4/6, 6/10 and 10/15 pixels with tiling off, and selected 4/6 for the silhouette around the head and shoulder. [Full-resolution alpha](images/examples/refine-full-frame.png). The original tiled reference matte contains **10,609 pixels with fractional alpha**.
+The current 2048 × 1080 demo uses HQ-SAM 2.1 Large with a subject ROI, followed by ViTMatte Base Distinctions-646 with a 7/11 px trimap and 768 px tiles with 96 px overlap. The web wipe crops around the edge at native pixel density; the MP4 contains the whole frame. [2K Segment matte](images/examples/segment-2k.png) · [2K Refine matte](images/examples/refine-2k.png). The original tiled reference matte contains **10,609 pixels with fractional alpha**.
 
 [Source](images/examples/source.png) · [Coarse alpha](images/examples/segment-alpha.png) ·
 [Actual trimap](images/examples/refine-trimap.png) · [Refined alpha](images/examples/refine-alpha.png)
@@ -102,7 +102,7 @@ between independently generated video frames.
 
 ## DLSS
 
-The main wipe uses the burning-car composite on frame 570. Both sides come from the original 3840 × 2160 EXR input and cached Kyven result. The cache manifest records native resolution, source color preservation, HDR rolloff and single-frame processing. The web previews share an sRGB display conversion and are resized to 1280 × 720. The [DLSS guide](DLSS.md) also shows a separate Blender object integrated onto the rooftop plate.
+The main wipe uses the burning-car composite on frame 570. Both sides come from the original 3840 × 2160 EXR input and cached Kyven result. The cache manifest records native resolution, native relighting (Preserve Source Color off), HDR rolloff and single-frame processing. The web previews share an sRGB display conversion and are resized to 1920 × 1080; the downloadable MP4 uses the original 3840 × 2160. The [DLSS guide](DLSS.md) also shows a separate Blender object integrated onto the rooftop plate.
 
 ### Earlier street reference board
 

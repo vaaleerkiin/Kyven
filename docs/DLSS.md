@@ -11,6 +11,8 @@ artistic effect of its experimental guide inputs.
 
 ![DLSS on the burning car composite, frame 570](images/demos/dlss.gif)
 
+[Watch MP4 · 3840 × 2160](images/demos/dlss.mp4)
+
 [Source](images/examples/dlss-car-source.png) · [DLSS result](images/examples/dlss-car-result.png)
 
 *Actual RTX still-frame comparison. [Raw images and display notes](EXAMPLES.md#dlss) ·
@@ -19,6 +21,8 @@ artistic effect of its experimental guide inputs.
 ## 3D integration on a roof
 
 ![Blender enamel ring and contact shadow composited into the rooftop plate, before and after DLSS](images/demos/dlss-roof.gif)
+
+[Watch MP4 · 1024 × 540](images/demos/dlss-roof.mp4)
 
 A Cycles render supplies the orange ring, machined base and cast shadow. The render is composited over the photographed floor in linear light. Kyven DLSS processes the finished 1024 × 540 composite at native size with Temporal off. [Source composite](images/examples/dlss-roof-source.png) · [DLSS result](images/examples/dlss-roof-result.png)
 

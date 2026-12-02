@@ -9,6 +9,8 @@ temporally consistent SAM 2 video tracking.
 
 ![Segment before and after on a single frame](images/demos/segment.gif)
 
+[Watch MP4 · 2048 × 1080](images/demos/segment.mp4)
+
 [View the full reference board](images/nodes/segment.png)
 
 *Actual SAM 2.1 Small result. [Raw images and settings](EXAMPLES.md#segment) ·

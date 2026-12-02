@@ -22,9 +22,11 @@ selection through a shot, with correction frames where needed.
 
 ![Segment before and after on a single frame](docs/images/demos/segment.gif)
 
+[Watch MP4 · 2048 × 1080](docs/images/demos/segment.mp4)
+
 [View the full reference board](docs/images/nodes/segment.png)
 
-**In this example:** five positive points select the person. The middle panel
+The 2K movie uses HQ-SAM 2.1 Large on the original plate with a subject ROI. In the separate reference board, five positive points select the person. The middle panel
 shows the actual binary alpha; the right panel uses it to cut the person out of
 Source. **Source + Alpha** keeps the original RGB visible and adds the matte in
 alpha, so inspect **Alpha** or **Cutout** to judge the selection.
@@ -44,9 +46,11 @@ with a Segment, keyer or painted alpha.
 
 ![Refine before and after on a single frame](docs/images/demos/refine.gif)
 
+[Watch MP4 · 2048 × 1080](docs/images/demos/refine.mp4)
+
 [View the full reference board](docs/images/nodes/refine.png)
 
-**In this example:** ViTMatte Small refines the Segment silhouette around the
+The 2K movie shows ViTMatte Base refining the HQ-SAM silhouette. In the separate reference board, ViTMatte Small refines the Segment silhouette around the
 person's head and sleeves. The same detail crop shows Source, the generated
 trimap and the actual soft alpha. Settings are erosion 5 px, dilation 8 px and
 512 px tiles. The result is an alpha matte for compositing.
@@ -66,6 +70,8 @@ the masked region without a text prompt. A tight crop with enough context is a
 useful starting point for clean-up work.
 
 ![Inpaint before and after on a single frame](docs/images/demos/inpaint.gif)
+
+[Watch MP4 · 1024 × 540](docs/images/demos/inpaint.mp4)
 
 [View the full reference board](docs/images/nodes/inpaint.png)
 
@@ -90,6 +96,8 @@ The prompt describes the edit; the alpha mask controls where RGB may change.
 Mage is the factory default, with FLUX alternatives available.
 
 ![Generative-Fill before and after on a single frame](docs/images/demos/generative-fill.gif)
+
+[Watch MP4 · 1024 × 540](docs/images/demos/generative-fill.mp4)
 
 [View the full reference board](docs/images/nodes/generative-fill.png)
 
@@ -120,6 +128,8 @@ vector channels that downstream nodes use to follow the shot's motion.
 
 ![Rooftop motion and forward flow](docs/images/demos/waft.gif)
 
+[Watch MP4 · 2304 × 864](docs/images/demos/waft.mp4)
+
 [View the full reference board](docs/images/nodes/waft.png)
 
 **In this example:** Nuke pans the real photograph by 8 px per frame. Native
@@ -141,11 +151,15 @@ units for that shot.
 
 ![The vent in a fixed close-up as the pedestrian covers and reveals it.](docs/images/demos/rooftop-point.gif)
 
+[Watch MP4 · 1024 × 360](docs/images/demos/rooftop-point.mp4)
+
 Watch the vent in the left zoom. The square follows a predicted position during frames 34–49 and returns to a measured position on frame 50. [Point tracking workflow](docs/TRACKING.md)
 
 ### Planar Tracker
 
 ![The inspection grid follows the rooftop floor while shoes and a shadow cross it.](docs/images/demos/rooftop-planar.gif)
+
+[Watch MP4 · 1152 × 576](docs/images/demos/rooftop-planar.mp4)
 
 Follow the violet boundary and the grid on the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](docs/TRACKING.md)
 
@@ -157,6 +171,8 @@ to focus processing and **Preserve Source Color** to retain Source RGB ratios.
 Compare representative shot details before committing to a range.
 
 ![DLSS on the burning car composite, frame 570](docs/images/demos/dlss.gif)
+
+[Watch MP4 · 3840 × 2160](docs/images/demos/dlss.mp4)
 
 [Source](docs/images/examples/dlss-car-source.png) · [DLSS result](docs/images/examples/dlss-car-result.png)
 

@@ -22,6 +22,8 @@ for raw images, settings, display transforms and scope. Quality depends on the s
 
 ![Segment before and after on a single frame](images/demos/segment.gif)
 
+[Watch MP4 · 2048 × 1080](images/demos/segment.mp4)
+
 [View the full reference board](images/nodes/segment.png)
 
 **Connect:** original Source to the single input. Put a positive Viewer point
@@ -45,6 +47,8 @@ Segment node tracks one object.
 ## Refine
 
 ![Refine before and after on a single frame](images/demos/refine.gif)
+
+[Watch MP4 · 2048 × 1080](images/demos/refine.mp4)
 
 [View the full reference board](images/nodes/refine.png)
 
@@ -70,6 +74,8 @@ the cached model matte before that integration.
 
 ![Inpaint before and after on a single frame](images/demos/inpaint.gif)
 
+[Watch MP4 · 1024 × 540](images/demos/inpaint.mp4)
+
 [View the full reference board](images/nodes/inpaint.png)
 
 **Connect:** Source to **input 1, Source** and removal alpha to **input 0, Mask**.
@@ -94,6 +100,8 @@ Big-LaMa **Refined** is slower feature optimization, not temporal stabilization.
 ## Generative Fill
 
 ![Generative-Fill before and after on a single frame](images/demos/generative-fill.gif)
+
+[Watch MP4 · 1024 × 540](images/demos/generative-fill.mp4)
 
 [View the full reference board](images/nodes/generative-fill.png)
 
@@ -123,6 +131,8 @@ Edited RGB uses an 8-bit sRGB cache; protected live Source retains Nuke precisio
 
 ![Rooftop motion and forward flow](images/demos/waft.gif)
 
+[Watch MP4 · 2304 × 864](images/demos/waft.mp4)
+
 [View the full reference board](images/nodes/waft.png)
 
 **Connect:** a sequence to its single input; adjacent frames must be available.
@@ -147,17 +157,23 @@ direction and units on a moving test frame.
 
 ![The vent in a fixed close-up as the pedestrian covers and reveals it.](images/demos/rooftop-point.gif)
 
+[Watch MP4 · 1024 × 360](images/demos/rooftop-point.mp4)
+
 Watch the vent in the left zoom. The square follows a predicted position during frames 34–49 and returns to a measured position on frame 50. [Point tracking workflow](TRACKING.md)
 
 ## Planar Tracker
 
 ![The inspection grid follows the rooftop floor while shoes and a shadow cross it.](images/demos/rooftop-planar.gif)
 
+[Watch MP4 · 1152 × 576](images/demos/rooftop-planar.mp4)
+
 Follow the violet boundary and the grid on the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](TRACKING.md)
 
 ## DLSS
 
 ![DLSS on the burning car composite, frame 570](images/demos/dlss.gif)
+
+[Watch MP4 · 3840 × 2160](images/demos/dlss.mp4)
 
 [Source](images/examples/dlss-car-source.png) · [DLSS result](images/examples/dlss-car-result.png)
 
