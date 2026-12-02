@@ -590,7 +590,7 @@ TCP 127.0.0.1:8766 0.0.0.0:0 ESTABLISHED 13"""
     def test_section_markup_adds_compact_spacing_and_title(self) -> None:
         markup = _section_markup("OUTPUT")
 
-        self.assertTrue(markup.startswith("<br>"))
+        self.assertNotIn("<br>", markup)
         self.assertIn("#9fc7e8", markup)
         self.assertIn("<b>OUTPUT</b>", markup)
 

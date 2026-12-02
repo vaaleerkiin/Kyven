@@ -24,7 +24,15 @@ def logo_markup() -> str:
     # Nuke's Qt rich-text renderer accepts a native absolute path here, but displays
     # a broken-document icon for a file:// URI on Windows.
     logo_path = LOGO_PATH.resolve().as_posix()
-    return f'<a href="{PROJECT_URL}" title="Open Kyven on GitHub"><img src="{logo_path}" width="48" height="48"></a>'
+    return f'<a href="{PROJECT_URL}" title="Open Kyven on GitHub"><img src="{logo_path}" width="28" height="28"></a>'
+
+
+def compact_header(node: Any, nuke: Any) -> None:
+    node["kyven_logo"].setValue(logo_markup())
+    if "kyven_title" in node.knobs():
+        node["kyven_logo"].clearFlag(nuke.ENDLINE)
+        node["kyven_title"].clearFlag(nuke.STARTLINE)
+        node["kyven_title"].setFlag(nuke.ENDLINE)
 
 
 @suspend_callbacks
@@ -33,8 +41,7 @@ def add_node_branding(node: Any, nuke: Any) -> None:
 
     if "kyven_logo" not in node.knobs():
         node.addKnob(nuke.Text_Knob("kyven_logo", "", logo_markup()))
-    else:
-        node["kyven_logo"].setValue(logo_markup())
+    compact_header(node, nuke)
 
     if "open_kyven_github" in node.knobs():
         node.removeKnob(node["open_kyven_github"])

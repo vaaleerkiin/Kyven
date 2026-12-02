@@ -32,7 +32,6 @@ menu.addCommand("DLSS (Optional RTX)", kyven_nuke.create_dlss_node, icon=LOGO_IC
 trackers = menu.addMenu("Tracking", icon=LOGO_ICON)
 trackers.addCommand("Point Tracker", tracking_node.create_point_tracker, icon=LOGO_ICON)
 trackers.addCommand("Planar Tracker", tracking_node.create_planar_tracker, icon=LOGO_ICON)
-trackers.addCommand("Vector Tracker", tracking_maps_node.create_vector_tracker, icon=LOGO_ICON)
 trackers.addSeparator()
 trackers.addCommand("STMap", tracking_maps_node.create_stmap_node, icon=LOGO_ICON)
 trackers.addCommand("Tracks to STMap", tracking_maps_node.create_track_to_map, icon=LOGO_ICON)

@@ -109,10 +109,25 @@ def project(matrix, points):
     return cv2.perspectiveTransform(points.astype(np.float64)[None], matrix)[0]
 
 
-def fit_plane(source, target, corners):
+def fit_plane(source, target, corners, motion):
     if len(source) < 4:
         return None
-    matrix, inliers = cv2.findHomography(source, target, cv2.USAC_MAGSAC, 2.0)
+    if motion == "Perspective":
+        matrix, inliers = cv2.findHomography(source, target, cv2.USAC_MAGSAC, 2.0)
+    elif motion == "Translation":
+        offsets = target - source
+        center = np.median(offsets, axis=0)
+        inliers = np.linalg.norm(offsets - center, axis=1) <= 2.
+        if not inliers.any():
+            return None
+        matrix = np.eye(3)
+        matrix[:2, 2] = np.median(offsets[inliers], axis=0)
+    elif motion in ("Similarity", "Affine"):
+        estimate = cv2.estimateAffinePartial2D if motion == "Similarity" else cv2.estimateAffine2D
+        affine, inliers = estimate(source, target, method=cv2.RANSAC, ransacReprojThreshold=2.)
+        matrix = None if affine is None else np.vstack((affine, [0., 0., 1.]))
+    else:
+        raise ValueError(f"Unknown planar motion model: {motion}")
     if matrix is None or inliers is None:
         return None
     good = inliers.ravel().astype(bool)
@@ -130,7 +145,7 @@ def fit_plane(source, target, corners):
     return matrix
 
 
-def refine_plane(reference, current, seeds, corners, matrix, holdout, window):
+def refine_plane(reference, current, seeds, corners, matrix, holdout, window, motion):
     """Measure residual subpixel motion after removing the candidate perspective."""
     height, width = reference.shape
     normalized = cv2.warpPerspective(current, matrix, (width, height),
@@ -139,7 +154,7 @@ def refine_plane(reference, current, seeds, corners, matrix, holdout, window):
     target = project(matrix, refined)
     good &= allowed(target, current.shape, holdout)
     good &= np.linalg.norm(refined - seeds, axis=1) < 3.
-    return fit_plane(seeds[good], target[good], corners)
+    return fit_plane(seeds[good], target[good], corners, motion)
 
 
 class ReferenceMatcher:
@@ -155,7 +170,7 @@ class ReferenceMatcher:
             descriptors = np.sqrt(descriptors / np.maximum(descriptors.sum(1, keepdims=True), 1))
         return points, descriptors
 
-    def find(self, current, holdout, corners):
+    def find(self, current, holdout, corners, motion):
         target, descriptors = self.describe(
             current, None if holdout is None else np.uint8(holdout < 128) * 255)
         if self.descriptors is None or descriptors is None or len(descriptors) < 2:
@@ -168,7 +183,7 @@ class ReferenceMatcher:
         if len(unique) < 8:
             return None
         query = [match.queryIdx for match in unique.values()]
-        return fit_plane(self.points[query], target[list(unique)], corners)
+        return fit_plane(self.points[query], target[list(unique)], corners, motion)
 
 
 def repair(samples, measured, coast, support=None):
@@ -249,6 +264,34 @@ def context_position(reference, current, landmarks, seed, guess, holdout):
     if cv2.pointPolygonTest(hull, tuple(map(float, seed)), True) < -6:
         return None
     return (matrix[:, :2] @ seed + matrix[:, 2]).astype(np.float32)
+
+
+def mask_surface_corners(matte):
+    """Four silhouette vertices in Nuke coordinates, winding from the lower left."""
+    height = matte.shape[0]
+    contours, _ = cv2.findContours(np.uint8(matte >= 128), cv2.RETR_EXTERNAL,
+                                   cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        raise ValueError("The reference mask is empty.")
+    hull = cv2.convexHull(max(contours, key=cv2.contourArea)).reshape(-1, 2).astype(float)
+    if len(hull) < 3:
+        raise ValueError("Draw a closed mask with a visible area on the reference frame.")
+    if len(hull) == 3:
+        # Trim one tip so a triangular matte also yields a non-degenerate CornerPin.
+        a, b, c = hull
+        hull = np.array([a + .2 * (c - a), a + .2 * (b - a), b, c])
+    # Drop the vertex losing the least hull area until four actual boundary points remain.
+    while len(hull) > 4:
+        before = hull - np.roll(hull, 1, axis=0)
+        after = np.roll(hull, -1, axis=0) - hull
+        cost = np.abs(before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0])
+        hull = np.delete(hull, cost.argmin(), axis=0)
+    hull[:, 0] += .5
+    hull[:, 1] = height - .5 - hull[:, 1]
+    if cv2.contourArea(hull.astype(np.float32), oriented=True) < 0:
+        hull = hull[::-1]
+    start = np.argmin(hull.sum(axis=1))
+    return np.roll(hull, -start, axis=0).tolist()
 
 
 def feature_points(image, mask, limit, spacing, holdout=None):
@@ -345,6 +388,7 @@ def _track(request, ai, read_frame):
     reference = read_frame(request["source"][anchor])
     shape = reference.shape
     seeds = np.asarray(request["points"], dtype=np.float32)
+    motion = request.get("planar_motion", "Perspective")
     planar = request["planar"]
     roi = request.get("roi")
     corners = seeds.copy()
@@ -426,24 +470,24 @@ def _track(request, ai, read_frame):
                 proposed, confidence = ai.predict(request["source"][index])
                 use = ~local & (confidence >= .5) & allowed(proposed, shape, holdout)
             if planar:
-                matrix = fit_plane(seeds[local], found[local], corners)
+                matrix = fit_plane(seeds[local], found[local], corners, motion)
                 if matrix is None and use.any():
                     ai_points = guesses.copy()
                     ai_points[use] = proposed[use]
                     aligned, reliable = lk(reference, current, seeds, ai_points, levels=0,
                                            window=patterns[0])
                     reliable &= (local | use) & allowed(aligned, shape, holdout)
-                    matrix = fit_plane(seeds[reliable], aligned[reliable], corners)
+                    matrix = fit_plane(seeds[reliable], aligned[reliable], corners, motion)
                 if matrix is None:
-                    matrix = matcher.find(current, holdout, corners)
+                    matrix = matcher.find(current, holdout, corners, motion)
                 if matrix is None:
                     refined, good = lk(reference, current, seeds, guesses, levels=0,
                                        window=patterns[0])
                     good &= allowed(refined, shape, holdout)
-                    matrix = fit_plane(seeds[good], refined[good], corners)
+                    matrix = fit_plane(seeds[good], refined[good], corners, motion)
                 if matrix is not None:
                     fitted = refine_plane(reference, current, seeds, corners, matrix, holdout,
-                                          patterns[0])
+                                          patterns[0], motion)
                     if fitted is not None:
                         matrix = fitted
                 if matrix is not None:

@@ -8,14 +8,14 @@ from pathlib import Path
 import nuke
 
 from kyven_nuke import frame_range
-from . import config
 from . import tracking_node as tracking
 from .branding import add_node_branding
 from .color_management import set_data_io
 
 
 def _group(name, title):
-    node = nuke.nodes.Group(name=name)
+    node = nuke.nodes.Group()
+    node.setName(name, uncollide=True)
     node["tile_color"].setValue(0x26374BFF)
     node.addKnob(nuke.Tab_Knob("kyven", title))
     add_node_branding(node, nuke)
@@ -57,8 +57,7 @@ def _range_controls(node, source, cache=False):
     _button(node, "set_reference", "Set Reference to Current")
     if cache:
         tracking._section(node, "cache_section", "CACHE")
-        folder = config.cache_dir() / "tracking"
-        tracking._knob(node, nuke.File_Knob("map_cache", "Cache Folder"), folder.as_posix())
+        tracking._knob(node, nuke.File_Knob("map_cache", "Cache Folder"), "")
         tracking._knob(node, nuke.String_Knob("track_name", "Name"), node.name())
         tracking._knob(node, nuke.String_Knob("cache_version", "Version"), "v001")
     node.addKnob(nuke.Text_Knob("status", "Status", "Ready"))

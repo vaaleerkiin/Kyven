@@ -57,7 +57,11 @@ def main():
         ctypes.windll.kernel32.SetDllDirectoryW(None)
     request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     try:
-        if request.get("seed"):
+        if request.get("fit_mask"):
+            from .solve import mask_surface_corners, read_frame
+
+            result = {"corners": mask_surface_corners(read_frame(request["fit_mask"]))}
+        elif request.get("seed"):
             from .solve import feature_points, read_frame, reference_mask
 
             source = read_frame(request["source"][0])

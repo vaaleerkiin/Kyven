@@ -2427,7 +2427,7 @@ def _place_knob_after(node: Any, knob_name: str, anchor_name: str) -> None:
 
 
 def _section_markup(title: str) -> str:
-    return f'<br><font color="#9fc7e8"><b>{title}</b></font>'
+    return f'<font color="#9fc7e8"><b>{title}</b></font>'
 
 
 def _restyle_node_ui(node: Any) -> None:

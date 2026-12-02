@@ -14,6 +14,9 @@ class PointEditor:
         self.node = nuke.thisNode()
         self.widget = None
         self.snapshot = None
+        self.solution_token = None
+        self.refine_states = {}
+        self.viewer_rows_compacted = False
 
     def makeUI(self):
         try:
@@ -22,11 +25,12 @@ class PointEditor:
             from PySide2 import QtCore, QtWidgets
 
         self.widget = QtWidgets.QWidget()
+        self.viewer_rows_compacted = False
         layout = QtWidgets.QVBoxLayout(self.widget)
-        layout.setContentsMargins(0, 3, 0, 3)
-        layout.setSpacing(5)
-        self.table = table = QtWidgets.QTableWidget(0, 7)
-        table.setHorizontalHeaderLabels(["Name", "Ref X", "Ref Y", "Pattern", "Search", "Status", "Current X, Y"])
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        self.table = table = QtWidgets.QTableWidget(0, 8)
+        table.setHorizontalHeaderLabels(["Name", "Ref X", "Ref Y", "Pattern", "Search", "Status", "Current X, Y", "Refine"])
         table.verticalHeader().show()
         table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
@@ -37,6 +41,12 @@ class PointEditor:
         header.setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
         header.setStretchLastSection(True)
+        tips = ("Reference point name", "Horizontal position on the reference frame",
+                "Vertical position on the reference frame", "Size of the image patch around the point",
+                "Search window for classical tracking", "Whether this point has a solved track",
+                "Position on the current frame", "Whether refinement is applied to this point")
+        for column, tip in enumerate(tips):
+            table.horizontalHeaderItem(column).setToolTip(tip)
         self.numeric_alignment = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter
         layout.addWidget(table)
         bar = QtWidgets.QHBoxLayout()
@@ -57,8 +67,33 @@ class PointEditor:
         timer = QtCore.QTimer(self.widget)
         timer.timeout.connect(self.updateValue)
         timer.start(400)
+        QtCore.QTimer.singleShot(0, self._find_viewer_rows)
         self.updateValue()
         return self.widget
+
+    def _find_viewer_rows(self):
+        # Keep the BBox knobs active in Nuke. Only their Properties widgets are redundant.
+        panel = self.widget.parentWidget()
+        while panel is not None and panel.objectName() != "KnobPanel":
+            panel = panel.parentWidget()
+        if panel is None:
+            return
+        labels = {}
+        for child in panel.children():
+            if child.metaObject().className() == "NodePanelLabelWidget":
+                for label in child.children():
+                    if hasattr(label, "text"):
+                        labels[label.text()] = child
+        for field in panel.children():
+            match = re.fullmatch(r"point_box(\d+)", field.objectName())
+            if not match:
+                continue
+            # Hiding this widget would also hide its interactive Viewer handle.
+            field.setFixedHeight(0)
+            label_text = f"Point {int(match[1]) + 1}"
+            if label_text in labels:
+                labels[label_text].setFixedHeight(0)
+            self.viewer_rows_compacted = True
 
     def _checked(self, callback):
         try:
@@ -121,6 +156,8 @@ class PointEditor:
     def updateValue(self):
         if self.widget is None:
             return
+        if not self.viewer_rows_compacted:
+            self._find_viewer_rows()
         try:
             points = tracking.point_definitions(self.node)
             tracked = [self.node[f"track{i}"].isAnimated() for i in range(len(points))]
@@ -130,14 +167,21 @@ class PointEditor:
         frame = nuke.frame()
         positions = [tracking._xy_at(self.node[f"track{i}"], frame) if solved else None
                      for i, solved in enumerate(tracked)]
-        signature = (points, tracked, active, positions)
+        token = self.node["solution"].value()
+        if token != self.solution_token:
+            result = tracking._read_state(self.node, "solution", None) or {}
+            disabled = tracking._disabled_refinements(self.node, result)
+            self.refine_states = {int(row): int(row) not in disabled
+                                  for row, layer in result.get("refinements", {}).items() if layer}
+            self.solution_token = token
+        signature = (points, tracked, active, self.refine_states, positions)
         if signature == self.snapshot:
             return
-        if self.snapshot and signature[:3] == self.snapshot[:3]:
+        if self.snapshot and signature[:4] == self.snapshot[:4]:
             blocked = self.table.blockSignals(True)
             try:
                 for row, position in enumerate(positions):
-                    if position != self.snapshot[3][row]:
+                    if position != self.snapshot[4][row]:
                         self.table.item(row, 6).setText(", ".join(f"{v:.2f}" for v in position))
             finally:
                 self.table.blockSignals(blocked)
@@ -156,20 +200,28 @@ class PointEditor:
         blocked = self.table.blockSignals(True)
         try:
             self.table.setRowCount(len(points))
-            visible_rows = max(6, min(len(points), 12))
+            visible_rows = max(2, min(len(points), 12))
             self.table.setFixedHeight(self.table.horizontalHeader().sizeHint().height()
                                       + visible_rows * self.table.verticalHeader().defaultSectionSize()
                                       + self.table.horizontalScrollBar().sizeHint().height()
                                       + 2 * self.table.frameWidth())
             for row, (position, pattern, search) in enumerate(points):
+                applied = self.refine_states.get(row)
                 state = "Tracked" if tracked[row] else "Ready"
                 values = (f"Point {row + 1}", *(f"{value:.2f}" for value in position),
                           *(f"{a:g} × {b:g}" for a, b in (pattern, search)), state,
-                          ", ".join(f"{v:.2f}" for v in positions[row]) if tracked[row] else "-")
+                          ", ".join(f"{v:.2f}" for v in positions[row]) if tracked[row] else "-",
+                          "Yes" if applied else "No")
                 for column, value in enumerate(values):
                     item = self.item_class(value)
-                    if column in (0, 5, 6):
+                    if column in (0, 5, 6, 7):
                         item.setFlags(item.flags() & ~self.editable)
+                    if column == 7:
+                        item.setToolTip("Refinement applied." if applied else
+                                        "Saved refinement is switched off." if applied is False else
+                                        "Run Refine Track on this point to create a refinement.")
+                    else:
+                        item.setToolTip(self.table.horizontalHeaderItem(column).toolTip())
                     if column in (1, 2):
                         item.setTextAlignment(self.numeric_alignment)
                     self.table.setItem(row, column, item)

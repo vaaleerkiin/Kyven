@@ -21,7 +21,7 @@ from kyven import input_index
 from kyven.atomic_io import replace_with_retry
 
 from . import config, input_cache
-from .branding import add_node_branding
+from .branding import add_node_branding, compact_header
 from .color_management import set_data_io, set_interchange_color_io
 from .knob_tools import suspend_callbacks
 from .node import _add_section, _ensure_artist_cache_fields
@@ -48,6 +48,46 @@ def _button(node, name, label, action, *, new_row=False, tooltip=None):
 
 def _section(node, name, title):
     _add_section(nuke, node, name, title)
+
+
+def _tracker_help_rows(planar):
+    return (
+        ("process_resolution", "resolution_help",
+         "Auto uses the model default. Higher resolutions take longer." if planar else
+         "Resolution sets the AI working size and the crop size for Refine."),
+        ("area_shapes" if planar else "point_editor", "placement_help",
+         "Draw a closed shape on the reference frame. Connect Occlusion to exclude a moving object." if planar else
+         "Drag a point in the Viewer to place it. Drag a box edge to resize its pattern."),
+        ("next_correction" if planar else "apply_refine", "correction_help",
+         "Edit Surface places corners on the reference frame. On other frames it keys drift corrections." if planar else
+         "Select a tracked point, then click Refine Track. Apply Refine switches its correction on or off."),
+    )
+
+
+@suspend_callbacks
+def _tracker_help(node):
+    from .node import _place_knob_after
+    changed = False
+    for anchor, name, help_text in _tracker_help_rows(node["planar"].value()):
+        if anchor in node.knobs() and not node.knob(name):
+            hint = nuke.Text_Knob(name, "", help_text)
+            hint.setFlag(nuke.STARTLINE | nuke.ENDLINE)
+            node.addKnob(hint)
+            _place_knob_after(node, name, anchor)
+            changed = True
+    tips = {
+        "reference": "Frame where you draw the shape or place the reference points.",
+        "range_mode": "Global uses the project range. Input uses Source. Custom enables First and Last.",
+        "tracking_model": "Choose the point tracking model used by AI Hybrid.",
+        "roi_mode": "Limit the reference area used to find features. Manual enables a Viewer box.",
+        "cache_frames": "Prepare missing input frames in the current cache version.",
+        "load_result": "Restore the saved tracks and corrections from this cache version.",
+        "export_result": "Create a native Nuke node from the current tracking result.",
+    }
+    for name, tip in tips.items():
+        if node.knob(name):
+            node[name].setTooltip(tip)
+    return changed
 
 
 def _frame_defaults(source):
@@ -133,16 +173,29 @@ def _ensure_refine_button(node):
         _place_knob_after(node, "refine_track", "analyze_forward")
     if "apply_refine" not in node.knobs():
         knob = _knob(node, nuke.Boolean_Knob("apply_refine", "Apply Refine"), True)
-        knob.setTooltip("Switch all points between the original solve and the refined result.")
         _place_knob_after(node, "apply_refine", "refine_track")
+    node["apply_refine"].setTooltip("Apply the saved refinement for the selected point.")
+    anchor = "apply_refine"
+    for name, title in (("prev_correction", "Previous Edit"), ("next_correction", "Next Edit")):
+        if name not in node.knobs():
+            _button(node, name, title, name, new_row=name == "prev_correction",
+                    tooltip="Jump to a manual correction on the selected point.")
+            _place_knob_after(node, name, anchor)
+        anchor = name
+
+
+def _tracker_title(planar):
+    title = "PLANAR TRACKER" if planar else "POINT TRACKER"
+    detail = "Planar motion | Editable Roto" if planar else "Point tracks | Subpixel refinement"
+    return (f'<font size="5" color="#dce9f2"><b>KYVEN / {title}</b></font><br>'
+            f'<font color="#91a3b0">{detail}</font>')
 
 
 def ensure_tracker_header(node, planar):
     if "kyven_title" in node.knobs():
         return
-    title = "PLANAR TRACKER" if planar else "POINT TRACKER"
     node.addKnob(nuke.Text_Knob("kyven_title", "",
-        f'<font size="5" color="#dce9f2"><b>KYVEN / {title}</b></font>'))
+        _tracker_title(planar)))
     add_node_branding(node, nuke)
     if "observed" in node.knobs():
         node["observed"].setRange(0, 100)
@@ -162,27 +215,49 @@ EXPORT_ACTIONS = {
 def _create(planar, *, existing=None):
     source = existing.input(0) if existing else next(iter(nuke.selectedNodes()), None)
     label = "Planar Tracker" if planar else "Point Tracker"
-    node = existing or nuke.nodes.Group(name="KyvenPlanarTracker" if planar else "KyvenPointTracker")
+    node = existing or nuke.nodes.Group()
+    if existing is None:
+        node.setName("KyvenPlanarTracker" if planar else "KyvenPointTracker", uncollide=True)
     node["tile_color"].setValue(0x26374BFF)
-    node.addKnob(nuke.Tab_Knob("kyven", label))
+    node.addKnob(nuke.Tab_Knob("kyven", "Kyven " + label))
     ensure_tracker_header(node, planar)
     _knob(node, nuke.Boolean_Knob("planar", ""), planar, hidden=True)
     _knob(node, nuke.String_Knob("kyven_kind", ""), "tracking", hidden=True)
     _knob(node, nuke.String_Knob("solution", ""), "", hidden=True)
     _knob(node, nuke.String_Knob("corrections", ""), "", hidden=True)
     _knob(node, nuke.Int_Knob("point_count", ""), 4 if planar else 1, hidden=True)
+    _section(node, "model_section", "MODEL AND PERFORMANCE")
+    node.addKnob(nuke.Enumeration_Knob("method", "Method", ["Classical", "AI Hybrid"]))
+    if planar:
+        _knob(node, nuke.Enumeration_Knob("planar_motion", "Motion Model",
+              ["Perspective", "Affine", "Similarity", "Translation"]), "Perspective").setTooltip(
+                  "Translation tracks position. Similarity adds rotation and uniform scale. "
+                  "Affine adds shear and independent scale. Perspective allows a full corner pin.")
+    ensure_tracking_models(node, existing=False)
+    node["method"].setTooltip("AI Hybrid uses local image tracking and BootsTAPIR on CUDA "
+                             "to help recover difficult points. Classical runs on CPU and "
+                             "is faster for a quick pass on clear, textured features.")
+
     _section(node, "guide_section", "REFERENCE SURFACE" if planar else "REFERENCE POINTS")
     first, last, ref = _frame_defaults(source)
     _knob(node, nuke.Int_Knob("reference", "Reference Frame"), ref)
     _button(node, "set_reference", "Set to Current", "reference")
     _button(node, "go_reference", "Go to Reference", "go_reference")
     if planar:
-        _button(node, "edit_guide", "Edit Surface in Viewer", "edit_guide", new_row=True,
+        _knob(node, nuke.Boolean_Knob("auto_fit_mask", "Auto-fit Surface"), True).setFlag(nuke.STARTLINE)
+        node["auto_fit_mask"].setTooltip(
+            "Place the four surface corners around the reference matte at each solve. Edit Corners switches to manual placement.")
+        _button(node, "edit_guide", "Edit Corners", "edit_guide", new_row=True,
                 tooltip="Drag the four CornerPin handles on the reference frame.")
-        _button(node, "fit_surface", "Fit Surface", "fit_surface",
-                tooltip="Reset the four corners to a rectangle inside the Source or Manual ROI.")
-    _button(node, "create_area", "Track Area Roto", "area_roto", new_row=not planar)
-    _button(node, "create_occlusion", "Occlusion Roto", "occlusion_roto")
+        _button(node, "fit_surface", "Fit to Mask", "fit_surface",
+                tooltip="Fit the four reference corners to the drawn mask, or to the ROI when no mask is present.")
+    if planar:
+        link = nuke.Link_Knob("area_shapes", "Track Area")
+        node.addKnob(link)
+        link.setFlag(HANDLES_ANYWAY)
+    else:
+        _button(node, "create_area", "Track Area Roto", "area_roto", new_row=True)
+        _button(node, "create_occlusion", "Occlusion Roto", "occlusion_roto")
     if not planar:
         _button(node, "seed_area", "Find Points in ROI / Matte", "seed", new_row=True)
         node.addKnob(nuke.Link_Knob("guide_table", "Reference Points"))
@@ -206,9 +281,9 @@ def _create(planar, *, existing=None):
                  ["Source", "Point Overlay"]), "Source").setTooltip(
                      "Point Overlay shows every point. Source is the clean render output.")
         _button(node, "show_point_preview", "Show in Viewer", "point_preview")
-    node.addKnob(nuke.Text_Knob("guide_help", "",
-        "Place the four corners on the reference frame." if planar
-        else "Drag the center to place the point, or an edge to resize its window. Q toggles Viewer overlays."))
+    editor = node.knobs()["area_shapes" if planar else "point_editor"]
+    editor.setTooltip("Draw a closed shape in the Viewer on the reference frame, then track in either direction."
+                      if planar else "Drag the center to place a point or its edge to resize. Q toggles Viewer overlays.")
     _knob(node, nuke.Enumeration_Knob("roi_mode", "ROI", ["Full Frame", "Manual"]),
           "Full Frame")
     roi = nuke.BBox_Knob("processing_roi", "Reference ROI")
@@ -224,31 +299,25 @@ def _create(planar, *, existing=None):
         if name == "last":
             knob.clearFlag(nuke.STARTLINE)
     frame_range.update(node)
-    node.addKnob(nuke.Enumeration_Knob("method", "Method", ["Classical", "AI Hybrid"]))
-    ensure_tracking_models(node, existing=False)
-    node["method"].setTooltip("AI Hybrid uses local image tracking and BootsTAPIR on CUDA "
-                             "to help recover difficult points. Classical runs on CPU and "
-                             "is faster for a quick pass on clear, textured features.")
-    _button(node, "analyze_back", "◀ Backward", "backward", new_row=True)
-    _button(node, "analyze", "Track Range", "analyze")
-    _button(node, "analyze_forward", "Forward ▶", "forward")
+    _button(node, "analyze_back", "← Backward", "backward", new_row=True)
+    _button(node, "analyze", "↔ Both Directions", "analyze")
+    _button(node, "analyze_forward", "Forward →", "forward")
     if not planar:
         _ensure_refine_button(node)
-    node.addKnob(nuke.Text_Knob("status", "Status", "Connect Source and set the reference points."))
-    observed = _knob(node, nuke.Double_Knob("observed", "Measured (%)"), 0.)
-    observed.setRange(0, 100)
-    observed.setEnabled(False)
-    observed.setTooltip("Percentage of solved positions supported by the image on this frame.")
 
-    _section(node, "cache_section", "CACHE")
-    _ensure_artist_cache_fields(node, name_field="track_name", name_label="Track Name",
-                                name_default=node.name())
-    node["cache_root"].setValue((config.cache_dir() / "tracking").as_posix())
-    _button(node, "cache_frames", "Cache Frames", "cache", new_row=True)
-    _button(node, "refresh_frames", "Refresh Frames", "refresh",
-            tooltip="Regenerate cached inputs after changing the upstream comp or tracking mattes.")
-    _button(node, "load_result", "Load Tracked Result", "load")
-    _button(node, "new_cache_version", "New Cache Version", "new_version", new_row=True)
+    if planar:
+        _section(node, "shape_editor_section", "SURFACE CORRECTIONS")
+        _knob(node, nuke.Boolean_Knob("apply_surface_adjust", "Apply Corrections"), True).setFlag(nuke.STARTLINE)
+        _button(node, "adjust_surface", "Edit Surface", "adjust_surface", new_row=True,
+                tooltip="Drag a corner in the Viewer. On the reference frame this places the surface for the whole shot. On other frames it keys a drift correction.")
+        _button(node, "commit_surface", "Key Correction", "key")
+        _button(node, "unkey_surface", "Remove Correction", "unkey")
+        _button(node, "prev_correction", "Previous Edit", "prev_correction", new_row=True)
+        _button(node, "next_correction", "Next Edit", "next_correction")
+        for index in range(4):
+            _xy(node, f"seed{index}", f"Corner {index + 1}", (0., 0.), visible=False)
+        for index in range(4):
+            _xy(node, f"track{index}", f"Adjust {index + 1}", (0., 0.), visible=False)
 
     _section(node, "native_section", "EXPORT")
     formats = ["Tracker", "Match-move Transform", "Stabilize Transform"]
@@ -258,11 +327,32 @@ def _create(planar, *, existing=None):
     else:
         formats.append("CameraTracker")
     node.addKnob(nuke.Enumeration_Knob("export_type", "Create", formats))
+    if planar:
+        node["export_type"].setValue("Tracked Roto")
+        node["export_type"].setTooltip("Tracked Roto copies your editable reference shapes and applies the solved plane.")
     _button(node, "export_result", "Create Node", "export")
     _button(node, "review_result", "Review Track in Viewer", "review", new_row=True,
             tooltip=("Create a native Tracker with measured and predicted trajectories." if planar
                      else "Show this point tracker and its live tracking handles in the Viewer."))
 
+    _section(node, "cache_section", "CACHE")
+    _ensure_artist_cache_fields(node, name_field="track_name", name_label="Track Name",
+                                name_default=node.name())
+    _button(node, "new_cache_version", "New Cache Version", "new_version")
+    _button(node, "cache_frames", "Cache Frames", "cache", new_row=True)
+    _button(node, "refresh_frames", "Refresh Frames", "refresh",
+            tooltip="Regenerate cached inputs after changing the upstream comp or tracking mattes.")
+    _button(node, "load_result", "Load Tracked Result", "load")
+
+    _section(node, "status_section", "STATUS")
+    _knob(node, nuke.String_Knob("status", "Status"), "Ready").setFlag(nuke.READ_ONLY)
+    observed = _knob(node, nuke.Double_Knob("observed", "Measured (%)"), 0.)
+    observed.setRange(0, 100)
+    observed.setEnabled(False)
+    observed.setTooltip("Percentage of solved positions supported by the image on this frame.")
+
+    if not planar:
+        _add_point_boxes(node)
     node.addKnob(nuke.Tab_Knob("advanced", "Advanced"))
     _section(node, "feature_section", "FEATURE SETTINGS")
     if planar:
@@ -283,17 +373,14 @@ def _create(planar, *, existing=None):
     node["method"].setValue("AI Hybrid" if installed.is_file() else "Classical")
     if planar:
         _knob(node, nuke.File_Knob("map_cache", "STMap Folder Override"), "")
-    if planar:
-        _section(node, "manual_section", "REFERENCE CORNERS")
-        _button(node, "center_surface", "Reset Reference Positions", "center", new_row=True)
-    for index in range(4 if planar else POINT_LIMIT):
-        _xy(node, f"seed{index}", f"Corner {index + 1}" if planar else f"Point {index + 1}",
-            (0., 0.), visible=planar)
-    _section(node, "adjust_section", "ADJUST SOLVED TRACK")
-    _button(node, "key_correction", "Key Correction", "key", new_row=True)
-    _button(node, "clear_correction", "Remove Key", "unkey")
-    for index in range(4 if planar else POINT_LIMIT):
-        _xy(node, f"track{index}", f"Track {index + 1}", (0., 0.), visible=False)
+    if not planar:
+        for index in range(POINT_LIMIT):
+            _xy(node, f"seed{index}", f"Point {index + 1}", (0., 0.), visible=False)
+        _section(node, "adjust_section", "ADJUST SOLVED TRACK")
+        _button(node, "key_correction", "Key Correction", "key", new_row=True)
+        _button(node, "clear_correction", "Remove Key", "unkey")
+        for index in range(POINT_LIMIT):
+            _xy(node, f"track{index}", f"Track {index + 1}", (0., 0.), visible=False)
     for action in formats:
         key = EXPORT_ACTIONS[action]
         if key in {"tracker", "camera_tracks", "roto", "cornerpin", "stabilize", "stmap", "unwarp"}:
@@ -303,13 +390,29 @@ def _create(planar, *, existing=None):
     if existing is None:
         with node:
             plate = nuke.nodes.Input(name="Source", number=0)
-            for index, name in enumerate(("Occlusion", "TrackArea"), 1):
+            for index, name in enumerate(("Occlusion",) if planar else ("Occlusion", "TrackArea"), 1):
                 nuke.nodes.Input(name=name, number=index)
             nuke.nodes.Output(inputs=[plate])
     _ensure_cache_writers(node)
+    if planar:
+        _ensure_planar_area(node)
+        node.knobs()["area_shapes"].makeLink("PlanarAreaRoto", "curves")
+        # Foundry defines flag 2 on Tab_Knob as TOOLBAR_GROUP (left by default).
+        toolbar = nuke.Tab_Knob("surface_toolbar", "Planar Tracker", nuke.TABBEGINGROUP)
+        toolbar.setFlag(2)
+        node.addKnob(toolbar)
+        tools = nuke.Link_Knob("surface_draw_tools", "")
+        node.addKnob(tools)
+        tools.makeLink("PlanarAreaRoto", "toolbox")
+        node.addKnob(nuke.Tab_Knob("surface_toolbar_end", "", nuke.TABENDGROUP))
+        # Nuke omits this Tab_Knob type-specific flag when serializing user knobs.
+        restore_toolbar = "nuke.thisNode().knobs()['surface_toolbar'].setFlag(2)"
+        if restore_toolbar not in node["onCreate"].value():
+            node["onCreate"].setValue((node["onCreate"].value() + "\n" + restore_toolbar).strip())
     if not planar:
         _ensure_point_overlay(node)
         _use_pattern_handle(node)
+    _tracker_help(node)
     node["knobChanged"].setValue(
         "from kyven_nuke import tracking_node; "
         "tracking_node.update_controls(nuke.thisNode(), nuke.thisKnob())")
@@ -335,19 +438,108 @@ def _user_controls(node):
     return knobs[start:]
 
 
+@suspend_callbacks
+def _compact_tracking_panel(node):
+    """Update saved panel layouts using the existing knobs, including animated controls."""
+    knobs = _user_controls(node)
+    compact_header(node, nuke)
+    changed = False
+    for knob in knobs:
+        if knob.name().endswith("_section") and knob.Class() == "Text_Knob":
+            value = knob.value()
+            if value.startswith("<br>"):
+                knob.setValue(value[4:])
+                changed = True
+    help_row = node.knob("guide_help")
+    if help_row is not None and help_row.visible():
+        editor = node.knobs().get("area_shapes" if node["planar"].value() else "point_editor")
+        if editor is not None:
+            editor.setTooltip(help_row.value())
+            help_row.setVisible(False)
+            changed = True
+    names = [knob.name() for knob in knobs]
+    if "shape_editor_section" in names and "cache_section" in names:
+        cache, corrections = names.index("cache_section"), names.index("shape_editor_section")
+        if cache < corrections:
+            advanced = names.index("advanced")
+            for knob in reversed(knobs[cache:]):
+                node.removeKnob(knob)
+            for knob in knobs[corrections:advanced] + knobs[cache:corrections] + knobs[advanced:]:
+                node.addKnob(knob)
+            changed = True
+    return changed
+
+
+@suspend_callbacks
+def _upgrade_tracker_sections(node):
+    """Reorder saved controls without recreating the track handles or Roto links."""
+    if node.knob("status_section") or not node.knob("new_cache_version"):
+        return False
+    from .node import _section_markup
+
+    knobs = _user_controls(node)
+    names = [knob.name() for knob in knobs]
+    if not {"guide_section", "advanced", "cache_section", "native_section", "status", "observed"} <= set(names):
+        return False
+    planar = node["planar"].value()
+    node["kyven"].setLabel("Kyven Planar Tracker" if planar else "Kyven Point Tracker")
+    node["kyven_title"].setValue(_tracker_title(planar))
+    if node.knob("auto_fit_mask"):
+        node["auto_fit_mask"].setLabel("Auto-fit Surface")
+        node["auto_fit_mask"].setFlag(nuke.STARTLINE)
+    for name, label in (("analyze_back", "← Backward"), ("analyze", "↔ Both Directions"),
+                        ("analyze_forward", "Forward →")):
+        node[name].setLabel(label)
+    node["new_cache_version"].clearFlag(nuke.STARTLINE)
+    by_name = {knob.name(): knob for knob in knobs}
+    status = nuke.String_Knob("status", "Status")
+    status.setValue(node["status"].value())
+    status.setFlag(nuke.READ_ONLY | nuke.STARTLINE)
+    by_name.update(status=status, model_section=nuke.Text_Knob("model_section", "", _section_markup("MODEL AND PERFORMANCE")),
+                   status_section=nuke.Text_Knob("status_section", "", _section_markup("STATUS")))
+    models = [k for k in ("method", "process_resolution", "planar_motion", "tracking_model", "tracking_manager") if k in by_name]
+    cache = [k for k in ("cache_section", "cache_root", "track_name", "cache_version", "new_cache_version",
+                         "cache_frames", "refresh_frames", "load_result") if k in by_name]
+    moved = set(models + cache + ["status", "observed"])
+    start = min(names.index(k) for k in moved | {"guide_section"})
+    for knob in reversed(knobs[start:]):
+        node.removeKnob(knob)
+    for name in names[start:]:
+        if name == "guide_section":
+            for k in ["model_section", *models]:
+                node.addKnob(by_name[k])
+        if name == "advanced":
+            for k in [*cache, "status_section", "status", "observed"]:
+                node.addKnob(by_name[k])
+        if name not in moved:
+            node.addKnob(by_name[name])
+    return True
+
+
 def upgrade_tracking_ui(node):
     if "planar" not in node.knobs():
         return False
     header_missing = "kyven_title" not in node.knobs() or "tracking_model" not in node.knobs()
     ensure_tracker_header(node, node["planar"].value())
+    compacted = _compact_tracking_panel(node)
     ensure_tracking_models(node)
+    compacted = _upgrade_tracker_sections(node) or compacted
+    compacted = _tracker_help(node) or compacted
     upgraded_range = "range_mode" not in node.knobs()
     frame_range.upgrade(nuke, node)
     if all(node.knob(k) is not None for k in ("viewer_search", "viewer_pattern", "viewer_handle")):
-        return upgrade_point_handle(node) or upgraded_range or header_missing
+        return upgrade_point_handle(node) or upgraded_range or header_missing or compacted
     if node["planar"].value() and ("fit_surface" in node.knobs()
-                                   and node.node("KyvenTrackSourceWrite") is not None):
-        return upgraded_range or header_missing
+                                   and "surface_toolbar" in node.knobs() and "auto_fit_mask" in node.knobs() and "planar_motion" in node.knobs() and node.node("KyvenTrackSourceWrite") is not None):
+        if "next_correction" not in node.knobs():
+            from .node import _place_knob_after
+            for name, label, after in (("prev_correction", "Previous Edit", "unkey_surface"),
+                                       ("next_correction", "Next Edit", "prev_correction")):
+                _button(node, name, label, name, new_row=name == "prev_correction")
+                _place_knob_after(node, name, after)
+            node["adjust_surface"].setLabel("Finish Editing" if node["track0"].visible() else "Edit Surface")
+            return True
+        return upgraded_range or header_missing or compacted
     with parent_graph(node):
         controls = _user_controls(node)
         settings = {knob.name(): knob.toScript() for knob in controls
@@ -410,6 +602,21 @@ def fit_surface(node):
     margin_x, margin_y = (r - x) * .16, (t - y) * .16
     corners = [[x + margin_x, y + margin_y], [r - margin_x, y + margin_y],
                [r - margin_x, t - margin_y], [x + margin_x, t - margin_y]]
+    if _track_input(node, 2) is not None and node.node("AreaMatte") is not None:
+        with tempfile.TemporaryDirectory(prefix="kyven-surface-") as tmp:
+            folder = Path(tmp)
+            path = folder / "mask.png"
+            with node:
+                writer = nuke.nodes.Write(inputs=[node.node("AreaMatte")], file=path.as_posix(),
+                                          file_type="png", channels="rgb", raw=True)
+                try:
+                    nuke.execute(writer, ref, ref)
+                finally:
+                    nuke.delete(writer)
+            result = _worker({"fit_mask": str(path), "frames": [ref]}, folder,
+                             nuke.ProgressTask("Fit Surface to Mask"), 0)
+            corners = result["corners"]
+        _validate_surface(corners)
     guide = _guide(node)
     for index, point in enumerate(corners):
         knob = guide[f"to{index + 1}"] if guide is not None and guide.Class() == "CornerPin2D" else (
@@ -536,24 +743,156 @@ def _ensure_cache_writers(node):
             writer.setXYpos(170 + index * 160, 180)
 
 
+def _hide_roto_transform_handles(area):
+    # These Roto transforms each supply a separate origin widget in the Viewer.
+    for name in ("transform", "toolbar_source_transform_", "source_transform_"):
+        area[name].setFlag(NEVER_DRAW_HANDLES)
+
+
+def _ensure_planar_area(node):
+    with node:
+        plate = node.node("Source")
+        area = node.node("PlanarAreaRoto") or nuke.nodes.Roto(name="PlanarAreaRoto")
+        area.setInput(0, plate)
+        area["output"].setValue("alpha")
+        area["replace"].setValue(True)
+        area["premultiply"].setValue("none")
+        area["cliptype"].setValue("bbox")
+        area["toolbar_hide_transform_type"].setValue(True)
+        _hide_roto_transform_handles(area)
+        restore_handles = ("from kyven_nuke.tracking_node import _hide_roto_transform_handles\n"
+                           "_hide_roto_transform_handles(nuke.thisNode())")
+        if restore_handles not in area["onCreate"].value():
+            area["onCreate"].setValue((area["onCreate"].value() + "\n" + restore_handles).strip())
+        if not area.knob("baked_shape_hash"):
+            for name in ("baked_shape_hash", "source_shape_hash"):
+                _knob(area, nuke.String_Knob(name), "", hidden=True)
+        matte = node.node("AreaMatte") or nuke.nodes.Expression(
+            name="AreaMatte", inputs=[area], expr0="a", expr1="a", expr2="a", expr3="a")
+        if not node.node("KyvenTrackAreaWrite"):
+            nuke.nodes.Write(name="KyvenTrackAreaWrite", inputs=[matte], file_type="png", channels="rgb")
+        source = node.node("SourceWithRotoHandles") or nuke.nodes.Copy(
+            name="SourceWithRotoHandles", inputs=[plate, area])
+        source["channels"].setValue("rgb")
+        source["bbox"].setValue("B")
+        next(child for child in node.nodes() if child.Class() == "Output").setInput(0, source)
+        # Keep a connected legacy matte or guide working when upgrading an existing shot.
+        old_input = node.node("TrackArea")
+        if old_input and node.input(2) is None and _guide(node) is None:
+            nuke.delete(old_input)
+        if node.node("AreaView"):
+            node.node("AreaView")["which"].clearAnimated()
+            node.node("AreaView")["which"].setValue(0)
+        _set_spline_color(area)
+
+
+def _purple_splines(area):
+    import nuke.rotopaint as rp
+
+    curves = area["curves"]
+    pending = list(curves.rootLayer)
+    changed = False
+    while pending:
+        item = pending.pop()
+        if isinstance(item, rp.Layer):
+            pending.extend(item)
+            continue
+        attrs = item.getAttributes()
+        for key, value in zip(("ro", "go", "bo", "ao"), (.65, .34, .95, 1.)):
+            if abs(attrs.getValue(nuke.frame(), key) - value) > .001:
+                attrs.set(key, value)
+                changed = True
+    if changed:
+        curves.changed()
+
+
+def _set_spline_color(area):
+    area["colorOverlay"].setValue([.65, .34, .95, 1.])
+    _purple_splines(area)
+    area["knobChanged"].setValue(
+        "if nuke.thisKnob().name() == 'curves':\n"
+        "    from kyven_nuke.tracking_node import _purple_splines\n"
+        "    _purple_splines(nuke.thisNode())")
+
+
+def _shape_hash(area):
+    digest = hashlib.sha256(area["curves"].toScript().encode()).hexdigest()
+    if area.knob("baked_shape_hash") and digest == area["baked_shape_hash"].value():
+        return area["source_shape_hash"].value()
+    return digest
+
+
+def _bake_live_area_motion(node, result):
+    area = node.node("PlanarAreaRoto")
+    if area is None or area.knob("baked_shape_hash") is None:
+        return
+    original = _shape_hash(area)
+    curves = area["curves"]
+    transform = curves.rootLayer.getTransform()
+    inverse = _surface_matrix(node, result["reference"]).inverse()
+    for row in range(4):
+        for col in range(4):
+            transform.getExtraMatrixAnimCurve(row, col).removeAllKeys()
+    for frame in result["frames"]:
+        matrix = _surface_matrix(node, frame) * inverse
+        if frame == result["reference"]:
+            matrix.makeIdentity()
+        for row in range(4):
+            for col in range(4):
+                transform.getExtraMatrixAnimCurve(row, col).addKey(frame, matrix[4 * col + row])
+    curves.changed()
+    area["source_shape_hash"].setValue(original)
+    area["baked_shape_hash"].setValue(hashlib.sha256(curves.toScript().encode()).hexdigest())
+
+
+def _track_input(node, index):
+    external = node.input(index)
+    if index in (1, 2) and external is None:
+        roto = node.node("PlanarAreaRoto" if index == 2 else "PlanarOcclusionRoto")
+        if roto is not None and len(roto["curves"].rootLayer):
+            return roto
+    return external
+
+
+def _add_point_boxes(node):
+    for row in range(POINT_LIMIT):
+        box = nuke.BBox_Knob(f"point_box{row}", f"Point {row + 1}")
+        node.addKnob(box)
+        box.setFlag(HANDLES_ANYWAY | nuke.KNOB_CHANGED_ALWAYS)
+        box.setVisible(False)
+
+
 def _use_pattern_handle(node):
     for name in ("viewer_handle", "viewer_search"):
         node[name].setVisible(False)
         node[name].setFlag(NEVER_DRAW_HANDLES)
     for index in range(POINT_LIMIT):
-        node[f"seed{index}"].setFlag(HANDLES_ANYWAY)
-        track = node[f"track{index}"]
-        track.clearFlag(NEVER_DRAW_HANDLES)
-        track.setFlag(HANDLES_ANYWAY)
-    node["viewer_pattern"].setFlag(nuke.KNOB_CHANGED_ALWAYS)
+        for prefix in ("seed", "track"):
+            node[f"{prefix}{index}"].setFlag(NEVER_DRAW_HANDLES)
+    node["viewer_pattern"].setFlag(NEVER_DRAW_HANDLES | nuke.KNOB_CHANGED_ALWAYS)
 
 
+@suspend_callbacks
 def upgrade_point_handle(node):
-    if node.knob("viewer_pattern") is None or (node.knob("point_box0") is not None
-                                              and node["viewer_handle"].getFlag(NEVER_DRAW_HANDLES)
-                                              and node["track0"].getFlag(HANDLES_ANYWAY)
-                                              and node["seed0"].getFlag(HANDLES_ANYWAY)):
+    from .viewer_captions import plugin_directory
+    if node.knob("viewer_pattern") is None or (
+            node.knob(f"point_box{POINT_LIMIT - 1}") is not None
+            and node.knob("Point1") is None
+            and ("point_caption_link" in node.knobs() or not plugin_directory(nuke))
+            and node["viewer_pattern"].getFlag(NEVER_DRAW_HANDLES)):
         return False
+    for row in range(POINT_LIMIT):
+        for name in (f"Point{row + 1}", f"point_box{row}"):
+            knob = node.knob(name)
+            if knob is not None:
+                node.removeKnob(knob)
+    knobs = node.allKnobs()
+    tail = knobs[next(i for i, knob in enumerate(knobs) if knob.name() == "advanced"):]
+    for knob in reversed(tail):
+        node.removeKnob(knob)
+    _add_point_boxes(node)
+    for knob in tail:
+        node.addKnob(knob)
     _use_pattern_handle(node)
     _ensure_point_overlay(node)
     set_preview_point(node, node["active_point"].value())
@@ -577,15 +916,58 @@ def _ensure_point_overlay(node):
         for channel, original in enumerate("rgb"):
             overlay[f"expr{channel}"].setValue(
                 f"patternBox ? ({original}*0.24+0.86*0.76) : {original}")
-        if node.node("KyvenPointPreview") is not None:
-            return
-        switch = nuke.nodes.Switch(name="KyvenPointPreview", inputs=[plate, overlay])
-        switch["which"].setExpression("parent.viewer_output && parent.overlay_ready")
-        node.node("Output1").setInput(0, switch)
+        switch = node.node("KyvenPointPreview")
+        if switch is None:
+            switch = nuke.nodes.Switch(name="KyvenPointPreview", inputs=[plate, overlay])
+            switch["which"].setExpression("parent.viewer_output && parent.overlay_ready")
+            node.node("Output1").setInput(0, switch)
+        from .viewer_captions import plugin_directory
+        directory = plugin_directory(nuke)
+        if directory and node.node("KyvenCaptions") is None:
+            nuke.pluginAddPath(directory.as_posix())
+            captions = nuke.nodes.KyvenPointCaptions(name="KyvenCaptions", inputs=[])
+            captions.setInput(0, None)
+            for row in range(POINT_LIMIT):
+                anchor = captions[f"anchor{row}"]
+                for axis, side in enumerate(("r", "t")):
+                    anchor.setExpression(f"parent.point_box{row}.{side}", axis)
+        if directory and "point_caption_link" not in node.knobs():
+            link = nuke.Link_Knob("point_caption_link", "")
+            node.addKnob(link)
+            link.makeLink("KyvenCaptions", "captions")
+            link.setFlag(HANDLES_ANYWAY)
+
+
+
+def _update_point_labels(node, count):
+    captions = node.node("KyvenCaptions")
+    if captions is not None:
+        captions["count"].setValue(count)
+        node.knobs()["point_caption_link"].setVisible(node["viewer_output"].value() == "Source")
+    preview = node.node("KyvenPointPreview")
+    if preview is None:
+        return
+    with node:
+        previous = node.node("KyvenPointOverlay")
+        for row in range(count):
+            name = f"KyvenPointLabel{row + 1}"
+            label = node.node(name)
+            if label is None:
+                label = nuke.nodes.Text2(name=name, inputs=[previous])
+                label["message"].setValue(f"Point {row + 1}")
+                label["global_font_scale"].setValue(.12)
+                label["opacity"].setValue(.85)
+                label["yjustify"].setValue("center")
+                box = f"parent.point_box{row}"
+                for axis, expr in enumerate((f"{box}.r+4", f"{box}.t-9", f"{box}.r+80", f"{box}.t+9")):
+                    label["box"].setExpression(expr, axis)
+            previous = label
+        if preview.input(1) != previous:
+            preview.setInput(1, previous)
 
 
 @suspend_callbacks
-def set_preview_point(node, index):
+def set_preview_point(node, index, *, refresh_tracks=False):
     index = int(index)
     ref = int(node["reference"].value())
     points, patterns, searches = _reference_points(node, ref)
@@ -606,39 +988,45 @@ def set_preview_point(node, index):
     for row in range(POINT_LIMIT):
         track = node[f"track{row}"]
         solved = row < len(points) and track.isAnimated()
-        track.setVisible(solved)
+        track.setVisible(False)
         seed = node[f"seed{row}"]
-        show_seed = row < len(points) and row != index and not solved
-        if show_seed and _guide(node) is not None and _xy_at(seed, ref) != points[row]:
+        if row < len(points) and _guide(node) is not None and _xy_at(seed, ref) != points[row]:
             for axis, value in enumerate(points[row]):
                 if seed.isAnimated(axis):
                     seed.setValueAt(value, ref, axis)
                 else:
                     seed.setValue(value, axis)
-        seed.setVisible(show_seed)
-        name = f"point_box{row}"
-        other = node.knob(name)
-        if other is None and row < len(points):
-            other = nuke.BBox_Knob(name, f"Point {row + 1} Window")
-            node.addKnob(other)
-            other.setFlag(HANDLES_ANYWAY)
-        if other is not None:
-            visible = row < len(points) and row != index
-            other.setVisible(visible)
-            if visible:
-                w, h = patterns[row] if patterns else [node["pattern_size"].value()] * 2
-                source = f"track{row}" if solved else f"seed{row}"
-                for channel, (axis, offset) in enumerate(zip("xyxy", (-w/2, -h/2, w/2, h/2))):
-                    other.setExpression(f"{source}.{axis} + ({offset})", channel)
-                cx, cy = f"parent.{source}.x", f"parent.{source}.y"
-                dx, dy = f"abs(x-{cx})", f"abs(y-{cy})"
-                preview_boxes.append(f"((abs({dx}-{w/2})<0.6 && {dy}<={h/2}) || "
-                                     f"(abs({dy}-{h/2})<0.6 && {dx}<={w/2}))")
+        seed.setVisible(False)
+        other = node[f"point_box{row}"]
+        other.setVisible(row < len(points))
+        if row >= len(points):
+            continue
+        w, h = patterns[row] if patterns else [node["pattern_size"].value()] * 2
+        if solved and (refresh_tracks or not other.isAnimated()):
+            other.clearAnimated()
+            other.setAnimated()
+            for key in track.animation(0).keys():
+                frame = key.x
+                x, y = _xy_at(track, frame)
+                for axis, value in enumerate((x-w/2, y-h/2, x+w/2, y+h/2)):
+                    other.setValueAt(value, frame, axis)
+        elif not solved:
+            if other.isAnimated():
+                other.clearAnimated()
+            x, y = points[row]
+            other.setValue([x-w/2, y-h/2, x+w/2, y+h/2])
+        if row != index:
+            source = f"track{row}" if solved else f"seed{row}"
+            cx, cy = f"parent.{source}.x", f"parent.{source}.y"
+            dx, dy = f"abs(x-{cx})", f"abs(y-{cy})"
+            preview_boxes.append(f"((abs({dx}-{w/2})<0.6 && {dy}<={h/2}) || "
+                                 f"(abs({dy}-{h/2})<0.6 && {dx}<={w/2}))")
     overlay = node.node("KyvenPointOverlay")
     if overlay is not None:
         active_box = ("((abs(dx-parent.overlay_pattern.x/2)<0.6 && dy<=parent.overlay_pattern.y/2) || "
                       "(abs(dy-parent.overlay_pattern.y/2)<0.6 && dx<=parent.overlay_pattern.x/2))")
         overlay["temp_expr2"].setValue(" || ".join([active_box, *preview_boxes]))
+        _update_point_labels(node, len(points))
     if not 0 <= index < len(points):
         return
     node["overlay_pattern"].setValue(patterns[index] if patterns else
@@ -649,6 +1037,14 @@ def set_preview_point(node, index):
     center = node["overlay_center"]
     center.clearAnimated()
     result = _read_state(node, "solution", None)
+    if node.knob("apply_refine") is not None:
+        layers = (result or {}).get("refinements", {})
+        if layers and "refine_disabled" not in result:
+            result["refine_disabled"] = _disabled_refinements(node, result)
+            _write_state(node, "solution", result)
+        enabled = index not in _disabled_refinements(node, result or {})
+        node["apply_refine"].setEnabled(bool(layers.get(str(index))))
+        node["apply_refine"].setValue(enabled)
     solved_count = len(result["points"][0]) if result else 0
     cleared = result.get("cleared", []) if result else []
     if index < solved_count and index not in cleared:
@@ -678,15 +1074,17 @@ def _sync_viewer_boxes(node, position):
 
 
 @suspend_callbacks
-def resize_viewer_box(node, kind):
-    index = int(node["active_point"].value())
+def resize_viewer_box(node, kind, row=None):
+    index = int(node["active_point"].value()) if row is None else row
     definitions = point_definitions(node)
     if not 0 <= index < len(definitions):
         return
     position, pattern, search = definitions[index]
-    box = node[f"viewer_{kind}"]
-    frame = int(nuke.frame())
+    box = node[f"viewer_{kind}" if row is None else f"point_box{row}"]
+    frame = int(nuke.root()["frame"].value())
     left, bottom, right, top = (box.getValueAt(frame, axis) for axis in range(4))
+    if row is not None and row != int(node["active_point"].value()):
+        set_preview_point(node, row)
     sizes = [max(5, min(255 if kind == "pattern" else 4095, size))
              for size in (right - left, top - bottom)]
     if kind == "pattern":
@@ -735,11 +1133,13 @@ def resize_viewer_box(node, kind):
     if kind == "pattern" and not node["overlay_center"].isAnimated():
         node["overlay_center"].setValue(position)
     _sync_viewer_boxes(node, position)
+    if row is None or not node[f"track{index}"].isAnimated():
+        node[f"point_box{index}"].setValue(node["viewer_pattern"].value())
 
 
 def _cache_sequence(node, index, writer, folder, frames, progress, *, refresh=False,
                     start=0, end=26):
-    if node.input(index) is None:
+    if _track_input(node, index) is None:
         return []
     folder.mkdir(parents=True, exist_ok=True)
     original = writer["file"].value()
@@ -816,6 +1216,27 @@ def _guide(node):
 
 
 def update_controls(node, knob=None):
+    if (knob is not None and re.fullmatch(r"track[0-3]", knob.name())
+            and node.knob("apply_surface_adjust") and node["apply_surface_adjust"].value()
+            and knob.visible() and _read_state(node, "solution", None)):
+        _set_correction(node, corner=int(knob.name()[-1]))
+        return
+    if knob is not None and knob.name() == "apply_surface_adjust":
+        enabled = knob.value()
+        node["commit_surface"].setEnabled(enabled)
+        node["unkey_surface"].setEnabled(enabled)
+        node["adjust_surface"].setEnabled(enabled)
+        if not enabled:
+            node["adjust_surface"].setLabel("Edit Surface")
+            for index in range(4):
+                node[f"track{index}"].setVisible(False)
+        result = _read_state(node, "solution", None)
+        if result:
+            _publish_curves(node, result)
+        return
+    if knob is not None and knob.name() == "viewer_output" and "point_caption_link" in node.knobs():
+        node.knobs()["point_caption_link"].setVisible(knob.value() == "Source")
+        return
     if "tracking_model" in node.knobs() and (knob is None or knob.name() in {"method", "tracking_model"}):
         hybrid = node["method"].value() == "AI Hybrid"
         node["tracking_model"].setEnabled(hybrid)
@@ -823,11 +1244,24 @@ def update_controls(node, knob=None):
             node["checkpoint"].setVisible(hybrid and node["tracking_model"].value() == "BootsTAPIR")
     if knob is not None and knob.name() == "apply_refine":
         result = _read_state(node, "solution", None)
-        if result:
+        row = int(node["active_point"].value())
+        if result and result.get("refinements", {}).get(str(row)):
+            legacy_disabled = map(int, result["refinements"]) if knob.value() else ()
+            disabled = set(result.get("refine_disabled", legacy_disabled))
+            if knob.value():
+                disabled.discard(row)
+            else:
+                disabled.add(row)
+            result["refine_disabled"] = sorted(disabled)
+            _save_result(node, result)
+            _write_state(node, "solution", result)
             _publish_curves(node, result)
         return
     if knob is not None and knob.name() == "range_mode":
         frame_range.update(node)
+        return
+    if knob is not None and (match := re.fullmatch(r"point_box(\d+)", knob.name())):
+        resize_viewer_box(node, "pattern", int(match[1]))
         return
     if knob is not None and knob.name() in {"viewer_search", "viewer_pattern"}:
         resize_viewer_box(node, knob.name().removeprefix("viewer_"))
@@ -839,8 +1273,27 @@ def update_controls(node, knob=None):
             and node.knob("point_editor") is not None and _guide(node) is not None):
         _move_guide_seed(node, int(knob.name()[4:]))
         return
+    if node.knob("area_view") and (knob is None or knob.name() == "area_view"):
+        if node["area_view"].value() != "Source":
+            for i in range(4):
+                if node.knob(f"seed{i}"):
+                    node[f"seed{i}"].setVisible(False)
+        if node["area_view"].value() != "Tracked Area":
+            for i in range(4):
+                if node.knob(f"track{i}"):
+                    node[f"track{i}"].setVisible(False)
+        for name, mode in (("area_shapes", "Draw Area"), ("occlusion_shapes", "Draw Occlusion")):
+            if name in node.knobs():
+                visible = (node["area_view"].value() != "Draw Occlusion" if name == "area_shapes"
+                           else node["area_view"].value() == mode)
+                node.knobs()[name].setVisible(name == "area_shapes" or visible)
+                node.knobs()[name + "_tools"].setVisible(visible)
     if knob is not None and knob.name() not in {"inputChange", "roi_mode"}:
         return
+    if node.node("OcclusionSource") is not None:
+        node.node("OcclusionSource")["which"].setValue(int(node.input(1) is not None))
+    if node.node("AreaSource") is not None:
+        node.node("AreaSource")["which"].setValue(int(node.input(2) is not None))
     if "roi_mode" not in node.knobs():
         return
     if (knob is not None and knob.name() == "inputChange" and node.input(0) is not None
@@ -873,34 +1326,43 @@ def _show_in_viewer(node):
         nuke.show(node)
 
 
-def edit_guide(node):
+def edit_guide(node, *, fitted=False):
     source = node.input(0)
     if source is None:
         raise ValueError("Connect Source before editing in the Viewer.")
     ref = int(node["reference"].value())
     guide = _guide(node)
+    if node["planar"].value():
+        if guide is not None:
+            points, _, _ = _reference_points(node, ref)
+            for index, point in enumerate(points):
+                node[f"seed{index}"].setValue(point)
+            node.setInput(3, None)
+        if not any(value for i in range(4) for value in _xy_at(node[f"seed{i}"], ref)):
+            _center(node)
+        nuke.frame(ref)
+        if node.knob("auto_fit_mask"):
+            if not fitted and guide is None and node["auto_fit_mask"].value() and _track_input(node, 2):
+                fit_surface(node)
+            node["auto_fit_mask"].setValue(False)
+        for i in range(4):
+            node[f"seed{i}"].setVisible(True)
+            node[f"track{i}"].setVisible(False)
+        _show_in_viewer(node)
+        return node
     if guide is None:
         count = int(node["point_count"].value())
         points = [_xy_at(node[f"seed{i}"], ref) for i in range(count)]
         if not any(value for point in points for value in point):
             _center(node)
             points = [_xy_at(node[f"seed{i}"], ref) for i in range(count)]
-        if node["planar"].value():
-            guide = nuke.nodes.CornerPin2D(name="KyvenSurfaceGuide", inputs=[source])
-            guide["label"].setValue("Reference corners")
-            for index, point in enumerate(points, 1):
-                guide[f"to{index}"].setValue(point)
-                guide[f"from{index}"].setExpression(f"to{index}.x", 0)
-                guide[f"from{index}"].setExpression(f"to{index}.y", 1)
-            _place_export(guide, node, -160, 45)
-        else:
-            definitions = point_definitions(node)
-            guide = native_tracker(node, source, [ref], ref, [points], [[True] * count],
-                                   pattern_size=node["pattern_size"].value(),
-                                   search_size=node["search_size"].value(),
-                                   windows=[(pattern, search) for _, pattern, search in definitions])
-            guide.setName("KyvenPointGuide")
-            guide["label"].setValue("Reference points and pattern/search boxes")
+        definitions = point_definitions(node)
+        guide = native_tracker(node, source, [ref], ref, [points], [[True] * count],
+                               pattern_size=node["pattern_size"].value(),
+                               search_size=node["search_size"].value(),
+                               windows=[(pattern, search) for _, pattern, search in definitions])
+        guide.setName("KyvenPointGuide")
+        guide["label"].setValue("Reference points and pattern/search boxes")
         if node.maxInputs() < 4:
             with node:
                 nuke.nodes.Input(name="Guide", number=3)
@@ -1041,6 +1503,8 @@ def change_list_points(node, rows, *, delete_points=False):
         if delete_points:
             keep = [i for i in range(count) if i not in selected]
             if keep:
+                disabled = _disabled_refinements(node, result)
+                result["refine_disabled"] = [i for i, old in enumerate(keep) if old in disabled]
                 if "refinements" in result:
                     layers = result["refinements"]
                     result["refinements"] = {str(i): layers[str(old)] for i, old in enumerate(keep)
@@ -1060,6 +1524,12 @@ def change_list_points(node, rows, *, delete_points=False):
             else:
                 result, corrections = None, {}
         else:
+            result["refine_disabled"] = sorted(set(_disabled_refinements(node, result)) - selected)
+            for offsets in corrections.values():
+                for i in selected:
+                    if 0 <= i < len(offsets):
+                        offsets[i] = None
+            corrections = {f: offsets for f, offsets in corrections.items() if any(v is not None for v in offsets)}
             for i in selected:
                 result.get("refinements", {}).pop(str(i), None)
             result["cleared"] = sorted(set(result.get("cleared", [])) | (selected & set(range(count))))
@@ -1094,7 +1564,7 @@ def _cache_path(node):
 
 
 def cache_namespace(path, name, version):
-    if not path:
+    if not path or not str(path).strip():
         raise ValueError("Choose a Cache Folder.")
     fields = [name.strip(), version.strip()]
     if any(not field or field in {".", ".."} or
@@ -1104,30 +1574,40 @@ def cache_namespace(path, name, version):
 
 
 def _inputs(node):
-    return [[current.fullName(), current["file"].value() if "file" in current.knobs() else ""]
+    inputs = [[current.fullName(), current["file"].value() if "file" in current.knobs() else ""]
             if (current := node.input(index)) is not None else None
             for index in range(3)]
+    for index, role in ((1, "internal_occlusion"), (2, "internal_area")):
+        if node.input(index) is None and (shape := _track_input(node, index)) is not None:
+            inputs[index] = [role, _shape_hash(shape)]
+    return inputs
 
 
 def _tracking_inputs(node, frames, ref, overwrite, progress, temporary, *, end=28):
+    inputs = _inputs(node)
+    external_inputs = [entry if node.input(i) is not None else None for i, entry in enumerate(inputs)]
     root = _cache_path(node)
     if root is None:
         folder = temporary
     else:
-        identity = hashlib.sha256(json.dumps(_inputs(node)).encode()).hexdigest()[:20]
+        # Editing the internal shape invalidates only the reference matte.
+        identity = hashlib.sha256(json.dumps(external_inputs).encode()).hexdigest()[:20]
         folder = root / "_kyven_work" / "inputs" / identity
     _ensure_cache_writers(node)
     result = {}
     offset = 0
     total = sum(1 if index == 2 else len(frames) for index, _, _ in CACHE_WRITERS
-                if node.input(index) is not None)
+                if inputs[index] is not None)
     for (index, role, name), key in zip(CACHE_WRITERS, ("source", "holdout", "region")):
         writer = node.node(name)
         if writer is not None:
             (set_data_io if index else set_interchange_color_io)(writer)
         batch = [ref] if index == 2 else frames
-        following = offset + (len(batch) if node.input(index) is not None else 0)
-        paths = _cache_sequence(node, index, writer, folder / role, batch, progress,
+        following = offset + (len(batch) if inputs[index] is not None else 0)
+        role_folder = folder / role
+        if inputs[index] and external_inputs[index] is None:
+            role_folder = role_folder / inputs[index][1]
+        paths = _cache_sequence(node, index, writer, role_folder, batch, progress,
                                 refresh=overwrite, start=end * offset / total,
                                 end=end * following / total)
         offset = following
@@ -1266,13 +1746,15 @@ def refine_track(node):
             request.update(_tracking_inputs(node, frames, ref, False, progress, folder))
             refined = _worker(request, folder, progress, 28)
         keys = _read_state(node, "corrections", {})
+        baseline.setdefault("refine_disabled", _disabled_refinements(node, baseline))
         layer = baseline.setdefault("refinements", {}).setdefault(str(row), {})
         moved = 0
         verified = 0
         peak_shift = 0.
         peak_frame = ref
         for i, frame in enumerate(frames):
-            if not refined["accepted"][i] or str(frame) in keys:
+            offsets = keys.get(str(frame), [])
+            if not refined["accepted"][i] or (row < len(offsets) and offsets[row] is not None):
                 continue
             # Store only the residual so existing interpolated manual offsets apply once.
             point = result["points"][i][row]
@@ -1305,6 +1787,9 @@ def analyze(node, action="analyze"):
         raise ValueError("Reference must be inside First and Last.")
     fmt = node.input(0).format()
     height = fmt.height()
+    if (node.knob("auto_fit_mask") and node["auto_fit_mask"].value()
+            and _guide(node) is None and _track_input(node, 2) is not None):
+        fit_surface(node)
     coordinates, patterns, searches = _reference_points(node, ref)
     count = len(coordinates)
     if not count:
@@ -1317,6 +1802,8 @@ def analyze(node, action="analyze"):
         coordinates, _, _ = _reference_points(node, ref)
     if planar:
         _validate_surface(coordinates)
+        if node.knob("surface_toolbar") and _track_input(node, 2) is None:
+            raise ValueError("Draw a closed track area on the reference frame before tracking.")
     request = {"frames": frames, "reference": ref, "planar": planar,
                    "coast": max(0, int(node["coast"].value())),
                    "points": [_to_raster(point, height) for point in coordinates],
@@ -1327,8 +1814,10 @@ def analyze(node, action="analyze"):
             request["search_size"] = [node["search_size"].value()] * 2
         request["pattern_windows"] = patterns
         request["search_windows"] = searches
+    if planar and "planar_motion" in node.knobs():
+        request["planar_motion"] = node["planar_motion"].value()
     if "feature_count" in node.knobs():
-        request["feature_count"] = max(4, min(256, node["feature_count"].value()))
+        request["feature_count"] = max(4, min(256, int(node["feature_count"].value())))
     previous = _read_state(node, "solution", None)
     request.update(_ai_settings(node))
     progress = nuke.ProgressTask("Kyven Track")
@@ -1346,6 +1835,8 @@ def analyze(node, action="analyze"):
                                  "search_windows", "feature_count")}
         if "process_resolution" in request:
             signature["process_resolution"] = request["process_resolution"]
+        if planar and request.get("planar_motion", "Perspective") != "Perspective":
+            signature["planar_motion"] = request["planar_motion"]
         signature["inputs"] = _inputs(node)
         if request.get("tracking_model") == "TAPNext++":
             signature["tracking_model"] = request["tracking_model"]
@@ -1367,6 +1858,8 @@ def analyze(node, action="analyze"):
             result["refinements"] = {
                 row: {f: pos for f, pos in layer.items() if int(f) in retained}
                 for row, layer in previous.get("refinements", {}).items() if int(row) not in cleared}
+            result["refine_disabled"] = [i for i in _disabled_refinements(node, previous)
+                                         if result["refinements"].get(str(i))]
             records.update(zip(frames, zip(result["points"], result["measured"])))
             result["frames"] = sorted(records)
             result["points"], result["measured"] = map(list, zip(
@@ -1383,6 +1876,9 @@ def analyze(node, action="analyze"):
         _write_state(node, "solution", result)
         _publish_curves(node, result)
         _save_result(node, result)
+        if planar:
+            for i in range(4):
+                node[f"seed{i}"].setVisible(False)
         measured = sum(sum(frame) for frame in result["measured"])
         total = count * len(result["frames"])
         label = "frames with a measured plane" if planar else "measured point samples"
@@ -1396,18 +1892,57 @@ def analyze(node, action="analyze"):
         del progress
 
 
+def _disabled_refinements(node, result):
+    if "refine_disabled" in result:
+        return result["refine_disabled"]
+    layers = result.get("refinements", {})
+    return [int(row) for row in layers] if layers and not node["apply_refine"].value() else []
+
+
 def _visible_result(node, result):
     layers = result.get("refinements")
-    if not layers or not node["apply_refine"].value():
+    if not layers:
         return result
     points = [list(frame) for frame in result["points"]]
     measured = [list(frame) for frame in result["measured"]]
     indices = {str(f): i for i, f in enumerate(result["frames"])}
+    disabled = _disabled_refinements(node, result)
     for row, layer in layers.items():
+        if int(row) in disabled:
+            continue
         for f, position in layer.items():
             points[indices[f]][int(row)] = position
             measured[indices[f]][int(row)] = True
     return dict(result, points=points, measured=measured)
+
+
+def _surface_positions(result):
+    """Project the artist's reference corners through the original solved plane."""
+    frames = {f: [_from_raster(p, result["shape"][0]) for p in points]
+              for f, points in zip(result["frames"], result["points"])}
+    offsets = result.get("surface_reference_offsets")
+    if not offsets or not any(offsets):
+        return frames
+    reference = frames[result["reference"]]
+
+    def quad(points):
+        matrix = nuke.math.Matrix4()
+        matrix.mapUnitSquareToQuad(*(value for xy in points for value in xy))
+        return matrix
+
+    inverse = quad(reference).inverse()
+    for frame, points in frames.items():
+        matrix = quad(points) * inverse
+        placed = list(points)
+        for i, offset in enumerate(offsets):
+            if offset is None:
+                continue
+            x, y = (v + d for v, d in zip(reference[i], offset))
+            p = matrix * nuke.math.Vector4(x, y, 0, 1)
+            if abs(p.w) > 1e-8:
+                placed[i] = (p.x / p.w, p.y / p.w)
+        frames[frame] = placed
+    return frames
 
 
 @suspend_callbacks
@@ -1422,50 +1957,114 @@ def _publish_curves(node, result):
                         if i not in result.get("cleared", []))
         observed.setValueAt(100 * supported / count, frame)
     corrections = _read_state(node, "corrections", {})
-    offsets = {int(frame): values for frame, values in corrections.items()}
-    zero = [[0., 0.] for _ in range(count)]
-    if offsets:
-        for frame in (result["frames"][0], result["reference"], result["frames"][-1]):
-            offsets.setdefault(frame, zero)
-    keys = sorted(offsets)
+    if node.knob("apply_surface_adjust") and not node["apply_surface_adjust"].value():
+        corrections = {}
+        result = dict(result, surface_reference_offsets=None)
+    surface = _surface_positions(result) if node["planar"].value() else None
     for index in range(4 if node["planar"].value() else POINT_LIMIT):
         knob = node[f"track{index}"]
         knob.clearAnimated()
         has_track = index < count and index not in result.get("cleared", [])
-        knob.setVisible(has_track and (node["planar"].value() or "point_editor" not in node.knobs()))
+        if node["planar"].value():
+            knob.setVisible(has_track and knob.visible())
+        else:
+            knob.setVisible(has_track and "point_editor" not in node.knobs())
         if has_track:
             knob.setAnimated()
             delta = nuke.XY_Knob("offset", "")
-            if keys:
+            offsets = {int(f): values[index] for f, values in corrections.items()
+                       if index < len(values) and values[index] is not None}
+            if offsets:
+                for frame in (result["frames"][0], result["reference"], result["frames"][-1]):
+                    offsets.setdefault(frame, (0., 0.))
                 delta.setAnimated()
-                for frame in keys:
-                    for channel in (0, 1):
-                        delta.setValueAt(offsets[frame][index][channel], frame, channel)
+                for frame, offset in sorted(offsets.items()):
+                    for channel, value in enumerate(offset):
+                        delta.setValueAt(value, frame, channel)
             for frame, points in zip(result["frames"], result["points"]):
-                for channel, coordinate in enumerate(_from_raster(points[index], result["shape"][0])):
+                position = surface[frame][index] if surface else _from_raster(points[index], result["shape"][0])
+                for channel, coordinate in enumerate(position):
                     knob.setValueAt(coordinate + delta.getValueAt(frame, channel), frame, channel)
+    pin = node.node("PlanarAreaMatchMove")
+    if pin is not None:
+        for index in range(4):
+            path = node[f"track{index}"]
+            pin[f"from{index + 1}"].setValue(_xy_at(path, result["reference"]))
+            for axis, component in enumerate(("x", "y")):
+                pin[f"to{index + 1}"].setExpression(f"parent.track{index}.{component}", axis)
+        pin["disable"].setValue(False)
+    if node["planar"].value():
+        _bake_live_area_motion(node, result)
     if "active_point" in node.knobs():
-        set_preview_point(node, node["active_point"].value())
+        set_preview_point(node, node["active_point"].value(), refresh_tracks=True)
 
 
-def _set_correction(node, remove=False):
+@suspend_callbacks
+def _set_correction(node, remove=False, corner=None):
     result = _solved(node)
-    frame = int(nuke.frame())
+    frame = int(nuke.root()["frame"].value())
     if frame not in result["frames"]:
         raise ValueError("Choose a frame within the analyzed range.")
     keys = _read_state(node, "corrections", {})
-    if remove:
-        keys.pop(str(frame), None)
-    else:
-        raw = result["points"][result["frames"].index(frame)]
-        keys[str(frame)] = [
-            [current - initial for current, initial in zip(
-                _xy_at(node[f"track{index}"], frame), _from_raster(position, result["shape"][0]))]
-            for index, position in enumerate(raw)]
-    _write_state(node, "corrections", keys)
+    raw = result["points"][result["frames"].index(frame)]
+    offsets = keys.get(str(frame), [None] * len(raw))
+    planar = node["planar"].value()
     baseline = _read_state(node, "solution", None)
+    indices = range(len(raw)) if planar else [int(node["active_point"].value())]
+    if corner is not None:
+        indices = [corner]
+    positions = _surface_positions(result)[frame] if planar else None
+    for index in indices:
+        if index >= len(raw) or index < 0 or index in result.get("cleared", []):
+            raise ValueError("Select a solved point to edit.")
+        initial = _from_raster(raw[index], result["shape"][0])
+        current = _xy_at(node[f"track{index}"], frame)
+        if planar and frame == result["reference"]:
+            placement = baseline.setdefault("surface_reference_offsets", [None] * len(raw))
+            placement[index] = None if remove else [a - b for a, b in zip(current, initial)]
+            offsets[index] = None
+        else:
+            origin = positions[index] if planar else initial
+            offsets[index] = None if remove else [a - b for a, b in zip(current, origin)]
+    if any(offset is not None for offset in offsets):
+        keys[str(frame)] = offsets
+    else:
+        keys.pop(str(frame), None)
+    _write_state(node, "corrections", keys)
+    if planar and frame == result["reference"]:
+        _write_state(node, "solution", baseline)
     _publish_curves(node, baseline)
     _save_result(node, baseline)
+
+
+def _go_to_correction(node, forward):
+    planar = node["planar"].value()
+    row = 0 if planar else int(node["active_point"].value())
+    result = _read_state(node, "solution", None)
+    if not result or row < 0 or row in result.get("cleared", []):
+        node["status"].setValue("Select a solved point with manual edits.")
+        return
+    frames = set(result["frames"])
+    edits = _read_state(node, "corrections", {})
+    if planar:
+        keys = {int(f) for f, offsets in edits.items() if int(f) in frames and any(p is not None for p in offsets)}
+        if any(result.get("surface_reference_offsets", [])):
+            keys.add(result["reference"])
+        keys = sorted(keys)
+    else:
+        keys = sorted(int(f) for f, offsets in edits.items()
+                      if int(f) in frames and row < len(offsets) and offsets[row] is not None
+                      and (len(offsets) == 1 or any(v is None for v in offsets) or any(offsets[row])))
+    subject = "Surface" if planar else f"Point {row + 1}"
+    current = nuke.root()["frame"].value()
+    target = (next((f for f in keys if f > current), None) if forward else
+              next((f for f in reversed(keys) if f < current), None))
+    if target is None:
+        direction = "later" if forward else "earlier"
+        node["status"].setValue(f"{subject} has no {direction} manual edit.")
+    else:
+        nuke.frame(target)
+        node["status"].setValue(f"{subject} | Manual edit at frame {target}.")
 
 
 def _solved(node):
@@ -1476,6 +2075,8 @@ def _solved(node):
 
 
 def _attach(export, node, source):
+    kind = {"Tracker4": "Tracker", "CornerPin2D": "CornerPin"}.get(export.Class(), export.Class())
+    export.setName("Kyven" + kind, uncollide=True)
     export.setInput(0, source)
     _place_export(export, node, 160, 45)
     return export
@@ -1496,6 +2097,18 @@ def create_tracking_matte(node, occlusion=False):
         if nuke.GUI:
             nuke.show(existing)
         return existing
+    child = "PlanarOcclusionRoto" if occlusion else "PlanarAreaRoto"
+    if node.node(child) is not None:
+        if node.input(0) is None:
+            raise ValueError("Connect Source before drawing the track area.")
+        if not occlusion and not node["solution"].value():
+            nuke.frame(int(node["reference"].value()))
+        node["area_view"].setValue("Draw Occlusion" if occlusion else "Draw Area")
+        for i in range(4):
+            node[f"seed{i}"].setVisible(False)
+            node[f"track{i}"].setVisible(False)
+        _show_in_viewer(node)
+        return node.node(child)
     name = "KyvenOcclusion" if occlusion else "KyvenTrackArea"
     roto = nuke.nodes.Roto(name=name, inputs=[node.input(0)])
     _place_export(roto, node, -160, -45 if occlusion else -115)
@@ -1518,7 +2131,7 @@ def create_tracker_export(node):
 
 def native_tracker(node, source, frames, reference, positions, enabled,
                    pattern_size=21, search_size=129, windows=None):
-    tracker = _attach(nuke.nodes.Tracker4(name="KyvenTracks"), node, source)
+    tracker = _attach(nuke.nodes.Tracker4(), node, source)
     try:
         _set_tracker_rows(tracker, frames, reference, positions, enabled, pattern_size, search_size,
                           windows)
@@ -1563,7 +2176,7 @@ def _tracker_curve(frames, values):
 def create_camera_tracks_export(node):
     result = _solved(node)
     tracks = _active_track_indices(result)
-    camera = _attach(nuke.nodes.CameraTracker(name="KyvenCameraTracks"), node, node.input(0))
+    camera = _attach(nuke.nodes.CameraTracker(), node, node.input(0))
     table = camera["userTracks"]
     header = table.toScript().rsplit("{", 1)[0]
     rows = []
@@ -1589,8 +2202,7 @@ def create_transform_export(node, stabilize=False):
     tracks = _active_track_indices(result)
     count = len(result["points"][0])
     reference = [complex(*_xy_at(node[f"track{i}"], result["reference"])) for i in range(count)]
-    transform = _attach(nuke.nodes.Transform(name="KyvenTrackStabilize" if stabilize
-                                             else "KyvenTrackTransform"), node, node.input(0))
+    transform = _attach(nuke.nodes.Transform(), node, node.input(0))
     transform["center"].setValue([0, 0])
     for knob in ("translate", "rotate", "scale"):
         transform[knob].setAnimated()
@@ -1621,7 +2233,7 @@ def create_transform_export(node, stabilize=False):
 
 def create_cornerpin_export(node, stabilize=False):
     result = _solved(node)
-    pin = _attach(nuke.nodes.CornerPin2D(name="KyvenStabilize" if stabilize else "KyvenMatchMove"),
+    pin = _attach(nuke.nodes.CornerPin2D(),
                   node, node.input(0))
     for index in range(4):
         fixed = pin[f"{'to' if stabilize else 'from'}{index + 1}"]
@@ -1635,12 +2247,90 @@ def create_cornerpin_export(node, stabilize=False):
     return pin
 
 
+def _freeze_roto_element(element, frame):
+    import nuke.rotopaint as rp
+
+    def freeze(curve):
+        if curve.getNumberOfKeys() or curve.useExpression:
+            value = curve.evaluate(frame)
+            curve.useExpression = False
+            curve.removeAllKeys()
+            curve.constantValue = value
+
+    attrs = element.getAttributes()
+    for i in range(len(attrs)):
+        freeze(attrs.getCurve(i))
+    transform = element.getTransform()
+    for get_curve in (transform.getTranslationAnimCurve, transform.getRotationAnimCurve,
+                      transform.getScaleAnimCurve, transform.getSkewXAnimCurve,
+                      transform.getPivotPointAnimCurve):
+        for axis in range(3):
+            freeze(get_curve(axis))
+    for row in range(4):
+        for col in range(4):
+            freeze(transform.getExtraMatrixAnimCurve(row, col))
+    if isinstance(element, rp.Layer):
+        for child in element:
+            _freeze_roto_element(child, frame)
+    elif isinstance(element, rp.Shape):
+        for point in element:
+            for handle in (point.center, point.leftTangent, point.rightTangent, point.featherCenter,
+                           point.featherLeftTangent, point.featherRightTangent):
+                for axis in range(handle.dim):
+                    freeze(handle.getPositionAnimCurve(axis))
+
+
+def _surface_matrix(node, frame):
+    matrix = nuke.math.Matrix4()
+    corners = [v for i in range(4) for v in _xy_at(node[f"track{i}"], frame)]
+    matrix.mapUnitSquareToQuad(*corners)
+    return matrix
+
+
 def create_roto_export(node):
     import nuke.rotopaint as rp
 
     result = _solved(node)
-    roto = _attach(nuke.nodes.Roto(name="KyvenSurfaceRoto"), node, node.input(0))
+    area = _track_input(node, 2)
+    if area is not None and area.Class() != "Roto":
+        raise ValueError("Tracked Roto needs editable shapes. Draw a Track Area or connect a Roto node.")
+    roto = _attach(nuke.nodes.Roto(), node, node.input(0))
     curves = roto["curves"]
+    if area is not None:
+        try:
+            curves.fromScript(area["curves"].toScript())
+            ref = result["reference"]
+            root = curves.rootLayer
+            if area.knob("baked_shape_hash"):
+                # The editor already owns portable motion keys and any subsequent artist keys.
+                roto["replace"].setValue(True)
+                curves.changed()
+                return roto
+            _freeze_roto_element(root, ref)
+            drawing = rp.Layer(curves)
+            drawing.name = "Track Area"
+            drawing.setTransform(root.getTransform())
+            children = list(root)
+            root.removeAll()
+            for child in children:
+                drawing.append(child)
+            root.append(drawing)
+            transform = root.getTransform()
+            transform.setIdentity()
+            inverse = _surface_matrix(node, ref).inverse()
+            for frame in result["frames"]:
+                matrix = _surface_matrix(node, frame) * inverse
+                if frame == ref:
+                    matrix.makeIdentity()
+                for row in range(4):
+                    for col in range(4):
+                        transform.getExtraMatrixAnimCurve(row, col).addKey(frame, matrix[4 * col + row])
+            roto["replace"].setValue(True)
+            curves.changed()
+            return roto
+        except Exception:
+            nuke.delete(roto)
+            raise
     shape = rp.Shape(curves)
     shape.name = "Tracked surface"
     for index in range(4):
@@ -1682,9 +2372,9 @@ def bake_map(node, stabilize=False):
         if output.resolve().parent == target:
             shutil.rmtree(output, ignore_errors=True)
         raise
-    read = nuke.nodes.Read(name="KyvenStabilizeUV" if stabilize else "KyvenMatchMoveUV",
-                           file=(output / "uv.%04d.exr").as_posix(), first=frames[0], last=frames[-1],
+    read = nuke.nodes.Read(file=(output / "uv.%04d.exr").as_posix(), first=frames[0], last=frames[-1],
                            origfirst=frames[0], origlast=frames[-1])
+    read.setName("KyvenRead", uncollide=True)
     _place_export(read, node, 160, 45)
     set_data_io(read)
     return read
@@ -1697,8 +2387,8 @@ def create_stmap_export(node, stabilize=False):
         source = nuke.nodes.FrameHold(inputs=[source], first_frame=_solved(node)["reference"])
         source["label"].setValue("Replace with reference paint or patch")
         _place_export(source, maps, -160, 0)
-    warp = nuke.nodes.STMap(name="KyvenStabilizeMap" if stabilize else "KyvenMatchMoveMap",
-                          inputs=[source, maps], uv="rgba")
+    warp = nuke.nodes.STMap(inputs=[source, maps], uv="rgba")
+    warp.setName("KyvenSTMap", uncollide=True)
     _place_export(warp, maps, 0, 60)
     return warp
 
@@ -1732,6 +2422,14 @@ def _invoke(node, action):
             node["reference"].setValue(int(nuke.frame()))
         elif action == "go_reference":
             nuke.frame(int(node["reference"].value()))
+        elif action == "adjust_surface":
+            _solved(node)
+            editing = not node["track0"].visible()
+            for i in range(4):
+                node[f"seed{i}"].setVisible(False)
+                node[f"track{i}"].setVisible(editing)
+            node["adjust_surface"].setLabel("Finish Editing" if editing else "Edit Surface")
+            _show_in_viewer(node)
         elif action == "edit_guide":
             edit_guide(node)
         elif action == "reset_roi":
@@ -1766,6 +2464,7 @@ def _invoke(node, action):
             _center(node)
         elif action == "fit_surface":
             fit_surface(node)
+            edit_guide(node, fitted=True)
         elif action in {"area_roto", "occlusion_roto"}:
             create_tracking_matte(node, occlusion=action == "occlusion_roto")
         elif action in {"add", "remove"}:
@@ -1776,6 +2475,8 @@ def _invoke(node, action):
             analyze(node, action)
         elif action == "refine_track":
             refine_track(node)
+        elif action in {"prev_correction", "next_correction"}:
+            _go_to_correction(node, action == "next_correction")
         elif action in {"key", "unkey"}:
             _set_correction(node, remove=action == "unkey")
         elif action == "tracker":

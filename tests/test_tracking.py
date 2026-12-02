@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 cv2 = pytest.importorskip("cv2")
-from kyven.tracking.solve import track
+from kyven.tracking.solve import fit_plane, project, track
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,11 +43,12 @@ def _translation(folder):
     return request
 
 
-@pytest.mark.parametrize("planar", [False, True])
-def test_occlusion_reacquires_and_bridges(tmp_path, planar):
+@pytest.mark.parametrize("motion", [None, "Perspective", "Affine", "Similarity", "Translation"])
+def test_occlusion_reacquires_and_bridges(tmp_path, motion):
+    planar = motion is not None
     request = _translation(tmp_path)
     seeds = [[55, 134], [244, 134], [244, 44], [55, 44]] if planar else [[110, 99]]
-    result = track({**request, "planar": planar, "points": seeds})
+    result = track({**request, "planar": planar, "points": seeds, "planar_motion": motion})
     visible = np.array(result["measured"])
     assert not visible[3:6].any() and visible[[0, 1, 2, 6, 7, 8]].all()
     expected = np.array(seeds)[None] + np.stack((1.25 * (np.arange(9) - 1),
@@ -55,6 +56,35 @@ def test_occlusion_reacquires_and_bridges(tmp_path, planar):
     error = np.linalg.norm(np.asarray(result["points"]) - expected, axis=-1)
     assert error.max() < .18
     print(f"{'planar' if planar else 'point'} occlusion max error: {error.max():.4f} px")
+
+
+@pytest.mark.parametrize(("motion", "matrix"), [
+    ("Translation", [[1, 0, 7], [0, 1, -3], [0, 0, 1]]),
+    ("Similarity", [[.9, -.3, 5], [.3, .9, 2], [0, 0, 1]]),
+    ("Affine", [[1.1, .2, 5], [-.07, .85, 2], [0, 0, 1]]),
+    ("Perspective", [[1, .2, 5], [.04, .85, 2], [.001, -.0008, 1]]),
+])
+def test_planar_motion_with_foreground_outliers(motion, matrix):
+    rng = np.random.default_rng(42)
+    corners = np.float32([[0, 0], [200, 0], [200, 120], [0, 120]])
+    source = rng.uniform([0, 0], [200, 120], (80, 2)).astype(np.float32)
+    matrix = np.asarray(matrix, dtype=np.float64)
+    target = project(matrix, source)
+    target[:20] += [35, -20]
+    fitted = fit_plane(source, target, corners, motion)
+    assert fitted is not None
+    np.testing.assert_allclose(project(fitted, corners), project(matrix, corners), atol=.02)
+
+
+def test_trapezoid_surface_corners_follow_the_outline():
+    from kyven.tracking.solve import mask_surface_corners
+
+    mask = np.zeros((230, 360), np.uint8)
+    vertices = np.int32([[33, 180], [310, 194], [134, 54], [49, 62]])
+    cv2.fillConvexPoly(mask, vertices, 255)
+    expected = vertices.astype(float) + .5
+    expected[:, 1] = mask.shape[0] - expected[:, 1]
+    np.testing.assert_allclose(mask_surface_corners(mask), expected, atol=2)
 
 
 def test_point_keeps_subpixel_motion(tmp_path):
@@ -322,10 +352,29 @@ def test_native_nuke_tracking_and_exports(tmp_path):
     if not executable:
         pytest.skip("Set KYVEN_NUKE_EXECUTABLE for licensed Nuke integration checks")
     _translation(tmp_path)
+    # Two textured surfaces move in opposite directions within a single plate.
+    texture = np.random.default_rng(411).integers(15, 235, (200, 320, 3), dtype=np.uint8)
+    for frame in range(1, 6):
+        left = np.roll(texture[:, :160], 2 * (frame - 3), axis=1)
+        right = np.roll(texture[:, 160:], -3 * (frame - 3), axis=1)
+        Image.fromarray(np.concatenate((left, right), axis=1)).save(
+            tmp_path / f"split.{frame:04d}.png")
     gpu = ["--gpu"] if os.environ.get("KYVEN_TEST_WAFT") else []
     result = subprocess.run(
         [executable, "--nukex", "-i", "-t", *gpu, str(ROOT / "tests" / "nuke" / "tracking.py")],
         env={**os.environ, "KYVEN_TRACKING_TEST": str(tmp_path)}, text=True,
         capture_output=True, timeout=180, check=False)
     assert result.returncode == 0 and "KYVEN_TRACKING_NUKE_PASSED" in result.stdout, (
+        result.stdout + result.stderr)
+
+
+def test_native_nuke_tracking_cache_scenarios(tmp_path):
+    executable = os.environ.get("KYVEN_NUKE_EXECUTABLE")
+    if not executable:
+        pytest.skip("Set KYVEN_NUKE_EXECUTABLE for licensed Nuke integration checks")
+    result = subprocess.run(
+        [executable, "--nukex", "-i", "-t", str(ROOT / "tests" / "nuke" / "tracking_cache.py")],
+        env={**os.environ, "KYVEN_TRACKING_TEST": str(tmp_path)}, text=True,
+        capture_output=True, timeout=120, check=False)
+    assert result.returncode == 0 and "KYVEN_TRACKING_CACHE_PASSED" in result.stdout, (
         result.stdout + result.stderr)
