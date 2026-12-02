@@ -75,10 +75,10 @@ The capture check verified byte-identical Source RGB outside the removal mask;
 
 ## Generative Fill
 
-The animated wipe feathers the generated patch into the source. It uses a four-pixel inward mask erosion followed by a four-pixel Gaussian blur, clipped to the removal mask. [Feathered composite](images/examples/generative-fill-feathered.png).
+The animated wipe uses a new Mage render at 768 px, seed 104 and four steps. The prompt requests an empty sidewalk and a glass entrance ending at its sill. The composite feathers the generated patch into the source. It uses a four-pixel inward mask erosion followed by a four-pixel Gaussian blur, clipped to the removal mask. [Feathered composite](images/examples/generative-fill-feathered.png).
 
 
-**Mage-Flow Edit Turbo Q6**, seed **42**, **4 steps**, Processing Resolution **512**,
+The original reference board uses **Mage-Flow Edit Turbo Q6**, seed **42**, **4 steps**, Processing Resolution **512**,
 Auto crop with **256 px** context, model grow **0**, Generation Overlap **32 px**,
 Result Mask Grow **0**, inward edge softness **4 px**, Auto Color Match. Seamless
 Blend and experimental boundary repair were off. This example was captured with

@@ -103,7 +103,7 @@ Mage is the factory default, with FLUX alternatives available.
 
 **In this example:** Mage receives the same removal mask as Inpaint and an
 instruction to remove the man and restore the storefront and pavement. The
-result uses a 512 px working side, four steps and seed 42. Source pixels outside
+animated result uses a 768 px working side, four steps and seed 104. The reference board shows the earlier seed 42. Source pixels outside
 the permission mask were verified unchanged. Compare the two removal examples
 to see how their background estimates differ.
 
@@ -161,7 +161,7 @@ Watch the vent in the left zoom. The square follows a predicted position during 
 
 [Watch MP4 · 1152 × 576](docs/images/demos/rooftop-planar.mp4)
 
-Follow the violet boundary and the grid on the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](docs/TRACKING.md)
+Follow the black outline and grid as they pass over the pedestrian and the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](docs/TRACKING.md)
 
 ### DLSS — try neural RGB reconstruction on RTX
 

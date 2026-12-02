@@ -167,7 +167,7 @@ Watch the vent in the left zoom. The square follows a predicted position during 
 
 [Watch MP4 · 1152 × 576](images/demos/rooftop-planar.mp4)
 
-Follow the violet boundary and the grid on the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](TRACKING.md)
+Follow the black outline and grid as they pass over the pedestrian and the roof. An external pedestrian matte excludes the foreground from the solve. [Planar tracking workflow](TRACKING.md)
 
 ## DLSS
 
