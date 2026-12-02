@@ -175,7 +175,8 @@ def test_checkout_bootstrap_ignores_stale_package_on_sys_path(tmp_path):
 def test_start_and_stop_commands_are_registered_in_nodes_tab_menu(monkeypatch):
     import kyven_nuke
 
-    fake = Mock(spec=['menu', 'pluginAddPath', 'addUpdateUI', 'addOnScriptLoad'])
+    fake = Mock(spec=['menu', 'pluginAddPath', 'addUpdateUI', 'addOnScriptLoad', 'allNodes'])
+    fake.allNodes.return_value = []
     monkeypatch.setitem(sys.modules, 'nuke', fake)
     monkeypatch.setattr(kyven_nuke, 'repair_segment_nodes', Mock())
     monkeypatch.setattr(kyven_nuke, 'repair_dlss_nodes', Mock())

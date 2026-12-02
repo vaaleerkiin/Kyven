@@ -19,13 +19,17 @@ native_panel = nuke.Panel
 class Panel:
     def __init__(self, title):
         self.native = native_panel(title)
+        self.tracking = title == "Kyven Tracking Models"
 
     def addEnumerationPulldown(self, name, values):
         self.native.addEnumerationPulldown(name, values)
         if name == "Action":
             assert "Install Required Components" in values
         if name == "Model":
-            assert "Kyven Base Runtime" in values and "Klein" in values
+            if self.tracking:
+                assert "BootsTAPIR" in values and "TAPNext++" in values and "Klein" not in values
+            else:
+                assert "Kyven Base Runtime" in values and "Klein" in values
         report["checks"].append(name)
 
     def addNotepad(self, *args):
@@ -45,6 +49,7 @@ try:
         os.environ["KYVEN_ROOT"] = directory
         nuke.Panel = Panel
         model_manager.show_model_manager()
+        model_manager.show_model_manager("tapnextpp-256")
         report["checks"].append("manager opens without .venv or server")
     ready_root = os.environ.get("KYVEN_MANAGER_READY_ROOT")
     if ready_root:

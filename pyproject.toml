@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dlss = ["OpenEXR==3.4.14"]
+tracking = ["opencv-python-headless>=4.10,<5", "OpenEXR==3.4.14"]
 dev = [
   "pytest>=8,<10",
   "ruff>=0.9,<1",

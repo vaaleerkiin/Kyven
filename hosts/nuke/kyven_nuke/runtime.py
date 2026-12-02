@@ -17,7 +17,7 @@ from kyven_nuke import config
 from kyven_nuke.client import NukeKyvenClient, NukeKyvenClientError
 
 PORT = 18788
-REQUIRED_API_VERSION = 53
+REQUIRED_API_VERSION = 55
 LEGACY_PORTS = (8765, 8766, 8767, 8768, 8769, 18768, 18769, 18770, 18771, 18772, 18773, 18774, 18775, 18776, 18777, 18778, 18779, 18780, 18781, 18782, 18783, 18784, 18785, 18786, 18787)
 _server_start_lock = threading.Lock()
 _runtime_install_lock = threading.RLock()
@@ -46,6 +46,11 @@ class ServerStartCancelled(RuntimeError):
 
 
 def _runtime_probe(runtime_id: str) -> str:
+    if runtime_id == "tracking":
+        return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
+                "reset_inherited_dll_directory(); import cv2, OpenEXR, torch, torchvision; "
+                "from tapnet.torch.tapir_model import TAPIR; "
+                "from tapnet.tapnextpp.votsp2026.model import TAPNextPP")
     if runtime_id == "base":
         return "import numpy, PIL, onnxruntime; import kyven.server.app"
     if runtime_id == "mage-fill":
@@ -83,6 +88,8 @@ def _runtime_probe(runtime_id: str) -> str:
 
 
 def _runtime_install_command(runtime_id: str, executable: Path) -> list[str]:
+    if runtime_id == "tracking":
+        return [str(executable), str(config.root() / "scripts/setup_tracking.py")]
     if runtime_id == "mage-fill":
         return [str(executable), str(config.root() / "scripts/setup_mage_fill.py")]
     if runtime_id == "moss-fill":
@@ -239,7 +246,7 @@ def ensure_model_runtime(runtime_id: str, progress_callback=None, cancel_request
         changed = False
         if runtime_id == "mage-fill":
             changed = ensure_model_runtime("base", progress_callback, cancel_requested)
-        elif runtime_id in {"generative-fill", "hq-sam2", "moss-fill"}:
+        elif runtime_id in {"generative-fill", "hq-sam2", "moss-fill", "tracking"}:
             changed = ensure_core_runtime(progress_callback, cancel_requested)
         executable = config.python_executable()
         ready = _probe_runtime(executable, runtime_id)

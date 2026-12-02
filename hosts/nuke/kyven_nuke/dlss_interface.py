@@ -144,7 +144,7 @@ def restyle_dlss_node(node: Any, *, upgrade: bool = False) -> None:
             "reconstruction_section", "hdr_rolloff", "preserve_source_color", "intensity", "local_tone", "local_structure", "style", "preset",
             "mask_section", "mask_source", "mask_channel", "protect_outside", "mask_help",
             "temporal_section", "temporal", "history_frames", "temporal_strength", "history_status",
-            "processing_section", "live_mode", "process_frame", "cancel", "first_frame", "last_frame",
+            "processing_section", "live_mode", "process_frame", "cancel", "range_mode", "first_frame", "last_frame",
             "process_range", "reset_history", "output_section", "output_mode", "output_help",
             "cache_section", "cache_root", "dlss_name", "cache_version", "load_cache",
             "create_result_read", "new_cache_version", "cache_help",

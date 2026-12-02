@@ -223,6 +223,7 @@ def run():
     segment["live_mode"].setValue(False)
     segment["cache_root"].setValue(str(Path(os.environ["KYVEN_NUKE_SMOKE_REPORT"]).parent))
     segment["roto_name"].setValue("range_animation")
+    segment["range_mode"].setValue("Custom")
     segment["range_first"].setValue(1)
     segment["range_last"].setValue(2)
     segment["positive_enabled"].setValue(True)

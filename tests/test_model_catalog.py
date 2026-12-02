@@ -13,6 +13,12 @@ from kyven.models.catalog import ModelCatalog
 
 
 class ModelCatalogTests(unittest.TestCase):
+    def test_tracking_checkpoints_have_separate_verified_files(self):
+        models = ModelCatalog.builtin().list("tracking")
+        self.assertEqual([m.model_id for m in models], ["causal-bootstapir", "tapnextpp-256"])
+        self.assertEqual(len({m.filename for m in models}), 2)
+        self.assertTrue(all(m.runtime == "tracking" and len(m.sha256) == 64 for m in models))
+
     def test_checkpoint_hash_cache_invalidates_when_file_changes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / "model.bin"

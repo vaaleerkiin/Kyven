@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from kyven_nuke import frame_range
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.client import NukeKyvenClientError
 from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
@@ -782,8 +783,8 @@ def process_frame_range_for_node(
 ) -> None:
     nuke = _nuke(); _ensure_input_order(node); source, mask = node.input(SOURCE_INPUT), node.input(MASK_INPUT)
     node_name = str(node.fullName())
-    first = int(node["range_first"].value()); last = int(node["range_last"].value())
     if source is None or mask is None: nuke.message("Connect Source and Mask first."); return
+    first, last = frame_range.resolve(nuke, node)
     if last < first: nuke.message("Range Last must be equal to or greater than Range First."); return
     _prepare_input_export_graph(node)
     root = _cache_work_root(node) if _uses_artist_cache(node) else _cache_root(node)
@@ -1378,6 +1379,7 @@ def create_inpaint_node() -> Any:
     _ensure_live_controls(node, "inpaint")
     _add_knob(nuke, node, nuke.PyScript_Knob("process_frame", "Process Current Frame", "kyven_nuke.inpaint_node.process_current_frame()"))
     _add_knob(nuke, node, nuke.PyScript_Knob("cancel", "Cancel", "kyven_nuke.inpaint_node.cancel_current_job()"), start_line=False)
+    frame_range.add(nuke, node)
     first = nuke.Int_Knob("range_first", "Range First"); first.setValue(int(nuke.root().firstFrame())); _add_knob(nuke, node, first)
     last = nuke.Int_Knob("range_last", "Range Last"); last.setValue(int(nuke.root().lastFrame())); _add_knob(nuke, node, last, start_line=False)
     _add_knob(nuke, node, nuke.PyScript_Knob("process_range", "Process Frame Range", "kyven_nuke.inpaint_node.process_frame_range()"))

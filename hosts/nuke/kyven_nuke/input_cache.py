@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from kyven_nuke import frame_range
 from kyven import input_index
 from kyven.hashing import cached_file_sha256
 from kyven_nuke.knob_tools import suspend_callbacks
@@ -139,7 +140,7 @@ def current_input(nuke: Any, node: Any, writer: Any, frame: int) -> None:
 
 
 def scope_changed(node: Any, knob_name: str) -> bool:
-    if knob_name != "input_cache_scope":
+    if knob_name not in {"input_cache_scope", "range_mode"}:
         return False
     update_scope_controls(node)
     return True
@@ -155,6 +156,7 @@ def update_scope_controls(node: Any) -> None:
                  "range_processing_label"):
         if name in node.knobs():
             node[name].setVisible(ranged)
+    frame_range.update(node)
     for name in ("process_frame", "current_processing_label"):
         if name in node.knobs():
             node[name].setVisible(not ranged)
@@ -167,6 +169,7 @@ def update_scope_controls(node: Any) -> None:
 def ensure_controls(node: Any) -> None:
     from kyven_nuke.node import _nuke, _place_knob_after
     nuke = _nuke()
+    frame_range.upgrade(nuke, node)
     definitions = [
         ("Enumeration_Knob", "input_cache_scope", "Frame Scope", ["Current Frame", "Frame Range"]),
         ("PyScript_Knob", "cache_frames", "Cache Frames", None),
@@ -294,9 +297,7 @@ def cache_frames(refresh: bool = False) -> None:
         if str(node["input_cache_scope"].value()) == "Current Frame":
             first = last = int(nuke.frame())
         else:
-            first_name, last_name = (("range_first", "range_last") if "range_first" in node.knobs()
-                                     else ("first_frame", "last_frame"))
-            first, last = int(node[first_name].value()), int(node[last_name].value())
+            first, last = frame_range.resolve(nuke, node)
         if prepare_range(nuke, node, first, last, refresh):
             _set_status(name, f"Input cache ready {first}-{last}. Process is ready.")
     except Exception as exc:  # noqa: BLE001 - Nuke callback boundary

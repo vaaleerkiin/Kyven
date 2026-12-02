@@ -10,6 +10,7 @@ from pathlib import Path
 from kyven_nuke import config
 
 _FALLBACKS = {
+    "tracking": "causal-bootstapir",
     "segment": "sam2.1-small",
     "refine": "vitmatte-small-composition-1k",
     "inpaint": "big-lama-native",

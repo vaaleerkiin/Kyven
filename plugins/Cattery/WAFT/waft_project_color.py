@@ -35,7 +35,9 @@ def project_rgb(nuke: Any) -> ProjectRGB | None:
         if root["colorManagement"].value() != "OCIO" or not project_io_available(nuke):
             return None
         import PyOpenColorIO as ocio
-    except (ImportError, AttributeError, NameError, KeyError):
+    except (ImportError, AttributeError, NameError, KeyError, ValueError):
+        # A nested gizmo can be created before Root is attached during script load.
+        # The registered onScriptLoad callback refreshes its working-space bridge.
         return None
     try:
         path = Path(root["OCIOConfigPath"].evaluate())

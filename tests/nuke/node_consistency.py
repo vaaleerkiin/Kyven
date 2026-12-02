@@ -10,6 +10,7 @@ import kyven_nuke  # noqa: F401
 import nuke
 from kyven_nuke import dlss_node, generative_fill_node, inpaint_node, refine_node
 from kyven_nuke import node as segment
+from kyven_nuke import frame_range
 
 destination = Path(os.environ["KYVEN_NODE_CONSISTENCY_REPORT"])
 fmt = nuke.addFormat("48 32 0 0 48 32 1 NodeConsistency")
@@ -49,6 +50,22 @@ for kind, create in factories:
     assert current["process_frame"].visible() and not current["process_range"].visible(), kind
     current["input_cache_scope"].setValue("Frame Range")
     assert current["process_range"].visible() and not current["process_frame"].visible(), kind
+    assert current["range_mode"].visible() and current["range_mode"].value() == "Global", kind
+    first, last = frame_range.bounds_names(current)
+    assert not current[first].visible(), kind
+    current["range_mode"].setValue("Custom")
+    assert current[first].visible() and current[last].visible(), kind
+    current[first].setValue(-4)
+    current[last].setValue(12)
+    current["range_mode"].setValue("Input")
+    limited = nuke.nodes.FrameRange(inputs=[source], first_frame=3, last_frame=7)
+    current.setInput(source_input, limited)
+    assert frame_range.resolve(nuke, current) == (3, 7), kind
+    limited["last_frame"].setValue(8)
+    assert frame_range.resolve(nuke, current) == (3, 8), kind
+    current.setInput(source_input, source)
+    current["range_mode"].setValue("Custom")
+    assert frame_range.resolve(nuke, current) == (-4, 12), kind
     from kyven_nuke.input_cache import ensure_controls
     ensure_controls(current)
     assert current["input_cache_scope"].value() == "Frame Range", kind
@@ -68,6 +85,7 @@ nuke.scriptClear()
 nuke.scriptOpen(graph.as_posix())
 for item in records:
     current = nuke.toNode(item["name"])
+    assert frame_range.resolve(nuke, current) == (-4, 12)
     assert current["kyven_uuid"].value() == item["uuid"]
     assert current["output_mode"].value() == item["bypass"]
     assert not current["kyven_busy"].value()

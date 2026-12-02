@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from kyven_nuke import config
+from kyven_nuke import config, frame_range
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.client import NukeKyvenClientError
 from kyven_nuke.color_management import set_data_io
@@ -1675,8 +1675,7 @@ def process_frame_range() -> None:
     if source is None:
         nuke.message("Kyven Segment requires a Source input.")
         return
-    first = int(node["range_first"].value())
-    last = int(node["range_last"].value())
+    first, last = frame_range.resolve(nuke, node)
     if last < first:
         nuke.message("Kyven frame range requires Last to be greater than or equal to First.")
         return
@@ -2035,8 +2034,7 @@ def propagate_video(direction: str) -> None:
     if direction not in {"forward", "backward", "both"}:
         nuke.message(f"Unsupported SAM 2 propagation direction: {direction}")
         return
-    first = int(node["range_first"].value())
-    last = int(node["range_last"].value())
+    first, last = frame_range.resolve(nuke, node)
     key_frame = int(node["key_frame"].value())
     if last < first:
         nuke.message("Kyven frame range requires Last to be greater than or equal to First.")
@@ -2562,6 +2560,7 @@ def _ensure_processing_layout(node: Any) -> None:
         "current_processing_label",
         "process_frame",
         "range_processing_label",
+        "range_mode",
         "range_first",
         "range_last",
         "input_cache_scope",
@@ -3303,6 +3302,7 @@ def create_segment_node() -> Any:
         nuke.PyScript_Knob("cancel", "Cancel", "kyven_nuke.node.cancel_current_job()"),
         start_line=False,
     )
+    frame_range.add(nuke, node)
     first = nuke.Int_Knob("range_first", "Range First")
     first.setValue(int(nuke.root().firstFrame()))
     _add_knob(nuke, node, first)

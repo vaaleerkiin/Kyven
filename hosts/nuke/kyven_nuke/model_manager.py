@@ -94,6 +94,13 @@ def _choice_label(model):
     )
 
 
+def _manager_help(panel, server_ready):
+    setup = "" if server_ready else "Installing a model also prepares the Kyven runtime.\n\n"
+    panel.addNotepad("Safety", setup + "Model downloads use the trusted catalog. Kyven checks "
+                     "file size and SHA-256 or uses a pinned repository revision. Required "
+                     "components install into Kyven's private environment.")
+
+
 def show_model_manager(model_id=None):
     """Show one safe catalog action at a time in a native modal panel."""
 
@@ -104,31 +111,36 @@ def show_model_manager(model_id=None):
         nuke.message(f"Could not open Kyven Model Manager:\n{exc}")
         return
     if model_id:
+        if not any(model["model_id"] == model_id for model in models):
+            nuke.message("The running server has an older model catalog. Use Kyven > Stop Kyven Server, "
+                         "then reopen Model Manager to load the updated catalog.")
+            return
         models.sort(key=lambda model: model["model_id"] != model_id)
     labels = [_choice_label(model) for model in models]
     if not labels:
         nuke.message("The Kyven trusted model catalog is empty.")
         return
-    panel = nuke.Panel("Kyven Model Manager")
+    tracking_panel = bool(model_id and models[0].get("task") == "tracking")
+    if tracking_panel:
+        models = [model for model in models if model.get("task") == "tracking"]
+        labels = [_choice_label(model) for model in models]
+    panel = nuke.Panel("Kyven Tracking Models" if tracking_panel else "Kyven Model Manager")
     panel.addEnumerationPulldown(
         "Action",
+        "{Install Selected} {Install Required Components} {Remove Selected} {Set as Default} {Open Models Folder}"
+        if tracking_panel else
         "{Install Selected} {Install Required Components} {Import NVIDIA Component} {Remove Selected} {Set as Default} {Open Models Folder}",
     )
     panel.addEnumerationPulldown(
         "Model",
         " ".join("{" + label.replace("}", "") + "}" for label in labels),
     )
-    panel.addNotepad(
-        "Safety",
-        ("Server setup is not complete. Installing a model also installs its required components. "
-         "A private Python is downloaded automatically if needed. DLSS appears after base setup.\n\n" if not server_ready else "") +
-        "Downloads come only from the trusted Kyven catalog. Single-file models are verified "
-        "by exact size and SHA-256; repository models are pinned to an audited revision. "
-        "Required model runtimes are installed automatically into Kyven's private environment. "
-        "DLSS installs Kyven's portable worker and its bundled NVIDIA component locally, with "
-        "size/SHA-256 verification. OpenEXR is installed into Kyven's private environment when needed. "
-        "A distribution without the bundled component can use the pinned community download.",
-    )
+    if tracking_panel:
+        panel.addNotepad("Tracking", "Install Selected downloads the verified weights and prepares "
+                         "the PyTorch runtime. Choose AI Hybrid and the AI Model on your tracker. "
+                         "Set as Default applies to newly created trackers.")
+    else:
+        _manager_help(panel, server_ready)
     if not panel.show():
         return
     action = str(panel.value("Action"))

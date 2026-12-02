@@ -16,6 +16,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
+from kyven_nuke import frame_range
 from kyven.cache_layout import publish_cached_output
 from kyven.dlss.runtime import WORKER_NAME, resolve_worker
 from kyven_nuke import config
@@ -632,8 +633,13 @@ def process_current_frame(node: Any | None = None, live: bool = False) -> None:
 
 
 def process_frame_range() -> None:
-    node = _nuke().thisNode()
-    first, last = int(node["first_frame"].value()), int(node["last_frame"].value())
+    nuke = _nuke()
+    node = nuke.thisNode()
+    try:
+        first, last = frame_range.resolve(nuke, node)
+    except ValueError as exc:
+        _set_status(str(node.fullName()), str(exc))
+        return
     if last < first:
         _set_status(str(node.fullName()), "Last frame must be at least First frame.")
         return
@@ -840,6 +846,7 @@ def create_dlss_node() -> Any:
     add("Int_Knob", "max_dimension", "Processing Limit (px)", 1024, limits=(64, 8192),
         tooltip="Default 1024 limits GPU use. Neural residual is restored at Source resolution. "
                 "4 GB VRAM compatibility depends on your runtime and must be tested.")
+    frame_range.add(nuke, node)
     add("Int_Knob", "first_frame", "First Frame", int(nuke.root()["first_frame"].value()))
     add("Int_Knob", "last_frame", "Last Frame", int(nuke.root()["last_frame"].value()))
     for name, label, function in (

@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from kyven_nuke import frame_range
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import set_data_io
 from kyven_nuke.input_cache import current_input, prepare_range, use_input
@@ -788,8 +789,7 @@ def process_frame_range() -> None:
     if source is None or node.input(MASK_INPUT) is None:
         nuke.message("Kyven Refine requires Source and Mask/Trimap inputs.")
         return
-    first = int(node["range_first"].value())
-    last = int(node["range_last"].value())
+    first, last = frame_range.resolve(nuke, node)
     if last < first:
         nuke.message("Range Last must be greater than or equal to Range First.")
         return
@@ -1512,6 +1512,7 @@ def create_refine_node() -> Any:
         nuke.PyScript_Knob("cancel", "Cancel", "kyven_nuke.refine_node.cancel_current_job()"),
         start_line=False,
     )
+    frame_range.add(nuke, node)
     first = nuke.Int_Knob("range_first", "Range First")
     first.setValue(int(nuke.root().firstFrame()))
     _add_knob(nuke, node, first)
