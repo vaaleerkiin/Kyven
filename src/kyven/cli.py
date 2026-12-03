@@ -16,6 +16,7 @@ from kyven.inpaint.models import InpaintRequest
 from kyven.inpaint.service import InpaintService
 from kyven.ltx_alpha.service import AlphaService
 from kyven.ltx_clean_plate.service import CleanPlateService
+from kyven.ltx_inpaint.service import LtxInpaintService
 from kyven.models.catalog import ModelCatalog
 from kyven.refine.models import RefineRequest
 from kyven.refine.service import RefineService
@@ -62,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kyven", description="Local AI tools for compositing")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    for command, label in (("ltx-alpha", "Alpha Gen"), ("ltx-clean-plate", "Clean Plate")):
+    for command, label in (("ltx-alpha", "Alpha Gen"), ("ltx-clean-plate", "Clean Plate"), ("ltx-inpaint", "Inpaint")):
         ltx = subparsers.add_parser(command, help=f"Link local LTX assets or process a {label} shot")
         action = ltx.add_mutually_exclusive_group(required=True)
         action.add_argument("--link-models", type=Path, help=f"Local model library with the {label} weights")
@@ -227,15 +228,25 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     catalog = ModelCatalog.builtin()
     try:
-        if args.command in ("ltx-alpha", "ltx-clean-plate"):
+        if args.command in ("ltx-alpha", "ltx-clean-plate", "ltx-inpaint"):
             from kyven.cancellation import CancellationToken
             from kyven.ltx_alpha import assets
             from kyven.ltx_alpha.request import AlphaRequest
-            from kyven.ltx_alpha.runtime import CLEAN_ID, PROVIDER_ID, configuration, link
+            from kyven.ltx_alpha.runtime import (
+                CLEAN_ID,
+                INPAINT_ID,
+                PROVIDER_ID,
+                configuration,
+                link,
+            )
             from kyven.ltx_clean_plate.request import CleanPlateRequest
+            from kyven.ltx_inpaint.request import LtxInpaintRequest
 
-            clean = args.command == "ltx-clean-plate"
-            model_id = CLEAN_ID if clean else PROVIDER_ID
+            model_id, request_type, service = {
+                "ltx-alpha": (PROVIDER_ID, AlphaRequest, AlphaService),
+                "ltx-clean-plate": (CLEAN_ID, CleanPlateRequest, CleanPlateService),
+                "ltx-inpaint": (INPAINT_ID, LtxInpaintRequest, LtxInpaintService),
+            }[args.command]
             if args.install:
                 result = assets.install_bundle(args.models_dir, model_id, download_missing=True)
             elif args.link_models:
@@ -246,14 +257,12 @@ def main(argv: list[str] | None = None) -> int:
             elif args.status:
                 result = configuration(args.models_dir, model_id=model_id)
             else:
-                request_type = CleanPlateRequest if clean else AlphaRequest
                 try:
                     request = request_type.from_payload(json.loads(args.request.read_text(encoding="utf-8")))
                 except (OSError, ValueError) as exc:
                     raise KyvenError(ErrorCode.INVALID_REQUEST, f"Cannot read {request_type.task_name} request.", str(exc)) from exc
                 registry = catalog.registry(args.models_dir.resolve(), args.device)
                 try:
-                    service = CleanPlateService if clean else AlphaService
                     result = service(registry, args.models_dir).run(request, CancellationToken())
                 finally:
                     registry.unload_all()
@@ -355,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
                     DlssService(registry),
                     AlphaService(registry, models_dir),
                     CleanPlateService(registry, models_dir),
+                    LtxInpaintService(registry, models_dir),
                 ),
                 registry,
                 catalog,

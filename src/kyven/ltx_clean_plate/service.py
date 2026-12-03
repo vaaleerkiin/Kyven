@@ -33,7 +33,7 @@ def _frame(request, number):
         mask = images.mask_frame(str(request.mask_pattern) % number if request.mask_pattern else None, header, channels)
         return header, channels, mask
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
-        raise KyvenError(ErrorCode.INVALID_REQUEST, f"Could not use Clean Plate frame {number}.",
+        raise KyvenError(ErrorCode.INVALID_REQUEST, f"Could not use {request.task_name} frame {number}.",
                          str(exc), True, "Check the linear Source EXR and the mask in Source coordinates.") from exc
 
 
@@ -61,15 +61,20 @@ def _geometry(request, token):
             "content_size": list(content), "canvas": list(canvas), "empty_mask": bounds is None}
 
 
-def _output_hashes(folder, request, token):
+def _output_hashes(folder, request, token, output_pattern):
     hashes = []
     for frame in range(request.first_frame, request.last_frame+1):
         token.raise_if_cancelled()
-        hashes.extend(cached_file_sha256(folder / (pattern % frame)) for pattern in (RESULT, SUPPORT))
+        hashes.extend(cached_file_sha256(folder / (pattern % frame)) for pattern in (output_pattern, SUPPORT))
     return hashes
 
 
 class CleanPlateService:
+    model_id = runtime.CLEAN_ID
+    result_pattern = RESULT
+    recipe_files = (CleanPlateProvider.worker, ALPHA_WORKER)
+    color_match = None
+
     def __init__(self, registry, models_dir):
         self.registry = registry
         self.models_dir = models_dir
@@ -80,14 +85,16 @@ class CleanPlateService:
         geom = _geometry(request, token)
         overlap, windows = request.temporal_plan(request.overlap_percent)
         config = None
-        recipe = [1, input_hashes, request.first_frame, request.last_frame,
+        recipe = [1, self.model_id, input_hashes, request.first_frame, request.last_frame,
                   cached_file_sha256(Path(images.__file__)), request.mask_pattern is not None]
         if not geom["empty_mask"]:
-            config = runtime.configuration(self.models_dir, model_id=runtime.CLEAN_ID)
+            config = runtime.configuration(self.models_dir, model_id=self.model_id)
             recipe.extend([config["library_key"], {k: v["sha256"] for k, v in config["assets"].items()},
-                           config["conditioning_key"], cached_file_sha256(CleanPlateProvider.worker),
-                           cached_file_sha256(ALPHA_WORKER), request.prompt, request.seed, request.fps,
-                           request.window, windows, geom["processing_roi"], geom["content_size"], geom["canvas"]])
+                           config["conditioning_key"], [cached_file_sha256(p) for p in self.recipe_files],
+                           request.prompt, request.guide_options(), request.seed, request.fps, request.window, windows,
+                           overlap if windows > 1 else None, geom["processing_roi"], geom["content_size"], geom["canvas"]])
+            if self.color_match is not None:
+                recipe.append(request.edge_color_match)
         key = _digest(recipe)
         root = request.output_dir / key
         current = root / "current.json"
@@ -96,9 +103,10 @@ class CleanPlateService:
         try:
             saved = json.loads(current.read_text(encoding="utf-8"))
             version = saved["version"]
-            if re.fullmatch("[0-9a-f]{32}", version) and _output_hashes(root / version, request, token) == saved["hashes"]:
-                token.report_progress(1, "Reused the complete clean plate")
-                return {**result, "cached": True, "output_pattern": str(root/version/RESULT),
+            if (re.fullmatch("[0-9a-f]{32}", version)
+                    and _output_hashes(root / version, request, token, self.result_pattern) == saved["hashes"]):
+                token.report_progress(1, f"Reused the complete {request.task_name} result")
+                return {**result, "cached": True, "output_pattern": str(root/version/self.result_pattern),
                         "support_pattern": str(root/version/SUPPORT)}
         except (ValueError, KeyError, TypeError, OSError):
             pass
@@ -111,35 +119,44 @@ class CleanPlateService:
             stage.mkdir()
             if config:
                 cache = runtime.directory(self.models_dir)
-                text_key = _digest([1, config["conditioning_key"], request.prompt])
-                job = {**geom, "core": config["core"], "models": {k: str(v) for k, v in runtime.weight_paths(config).items()},
-                       "conditioning_cache": str(cache/f"scene-{text_key}.safetensors"),
+                if request.prompt:
+                    text_key = _digest([1, config["conditioning_key"], request.prompt])
+                    prompt_path = cache / f"scene-{text_key}.safetensors"
+                else:
+                    prompt_path = cache / f"empty-{config['conditioning_key']}.safetensors"
+                job = {**geom, **request.guide_options(), "core": config["core"],
+                       "models": {k: str(v) for k, v in runtime.weight_paths(config).items()},
                        "bytecode": str(runtime.bytecode_directory(cache, config)), "scratch": work, "stage": work,
                        "first_frame": request.first_frame, "last_frame": request.last_frame, "fps": request.fps,
                        "source_pattern": str(request.source_pattern), "prompt": request.prompt, "seed": request.seed,
+                       "mask_pattern": str(request.mask_pattern) if request.mask_pattern else None,
                        "window": request.window, "temporal_overlap": overlap}
-                token.report_progress(.05, "Preparing the Clean Plate reference video")
-                metrics = self.registry.activate(runtime.CLEAN_ID).generate(config["python"], job, token)
+                token.report_progress(.05, f"Preparing the {request.task_name} reference video")
+                expected = None if request.prompt else config.get("conditioning_sha256")
+                with runtime.conditioning_target(prompt_path, expected) as target:
+                    job["conditioning_cache"] = str(target)
+                    metrics = self.registry.activate(self.model_id).generate(config["python"], job, token)
             token.report_progress(.90, "Compositing RGB inside the original alpha")
             for frame in range(request.first_frame, request.last_frame+1):
                 token.raise_if_cancelled()
                 header, channels, mask = _frame(request, frame)
                 if mask.any():
                     prediction = np.load(scratch / f"rgb.{frame:04d}.npy", allow_pickle=False)
-                    images.composite(channels, mask, prediction, geom["processing_roi"], geom["content_size"])
-                    images.write_result(stage / (RESULT % frame), header, channels)
+                    images.composite(channels, mask, prediction, geom["processing_roi"], geom["content_size"],
+                                     color_match=self.color_match, strength=request.edge_color_match)
+                    images.write_result(stage / (self.result_pattern % frame), header, channels)
                 else:
-                    shutil.copyfile(str(request.source_pattern) % frame, stage / (RESULT % frame))
+                    shutil.copyfile(str(request.source_pattern) % frame, stage / (self.result_pattern % frame))
                 images.write_result(stage / (SUPPORT % frame), header, {"A": (mask > 0).astype(np.float16)})
-            hashes = _output_hashes(stage, request, token)
+            hashes = _output_hashes(stage, request, token, self.result_pattern)
             if _input_hashes(request, token) != input_hashes or (config and config != runtime.configuration(
-                    self.models_dir, model_id=runtime.CLEAN_ID)):
-                raise KyvenError(ErrorCode.INVALID_REQUEST, "Clean Plate inputs or weights changed during processing.")
+                    self.models_dir, model_id=self.model_id)):
+                raise KyvenError(ErrorCode.INVALID_REQUEST, f"{request.task_name} inputs or weights changed during processing.")
             temporary = scratch / "current.json"
             temporary.write_text(json.dumps({"version": version, "hashes": hashes}), encoding="utf-8")
             token.raise_if_cancelled()
             stage.rename(root/version)
             replace_with_retry(temporary, current)
-        token.report_progress(1, "Clean plate ready")
-        return {**result, **metrics, "cached": False, "output_pattern": str(root/version/RESULT),
+        token.report_progress(1, f"{request.task_name} ready")
+        return {**result, **metrics, "cached": False, "output_pattern": str(root/version/self.result_pattern),
                 "support_pattern": str(root/version/SUPPORT)}

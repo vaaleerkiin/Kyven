@@ -109,14 +109,15 @@ into or embedded in Kyven releases. Preserve all applicable notices and terms
 when redistributing a prepared environment. The Mage worker and boundary solver
 are separate from the GPL LanPaint worker and do not import it.
 
-## Optional LTX Alpha Gen and Clean Plate
+## Optional LTX Alpha Gen, Clean Plate and Inpaint
 
 Kyven links the workstation's LTX-2.5 INT8 ConvRot weights, Gemma 4 LTX encoder and
 the adapter selected for each node. Model Manager can download missing weights from
 the publishers at the user's request. The model cards identify the applicable terms
 and access requirements. [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) ·
 [Alpha Gen](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen) ·
-[Clean Plate](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Clean-Plate)
+[Clean Plate](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Clean-Plate) ·
+[In/Outpainting](https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting)
 
 Model Manager downloads selected compute modules from pinned upstream source archives
 and retains both licenses alongside the installed code. The private Python interpreter,

@@ -63,7 +63,7 @@ def guide_rgb(channels, roi, content, canvas):
     return np.pad(srgb, ((0, canvas[1]-content[1]), (0, canvas[0]-content[0]), (0, 0)), mode="edge")
 
 
-def composite(channels, coverage, prediction, roi, content):
+def composite(channels, coverage, prediction, roi, content, *, color_match=None, strength=0.0):
     """Only assign covered RGB samples. Coverage is evaluated on the original pixel grid."""
     x, y, r, t = roi
     weight = coverage[y:t, x:r]
@@ -74,6 +74,8 @@ def composite(channels, coverage, prediction, roi, content):
         raise ValueError("Worker returned an invalid clean plate patch")
     srgb = prediction.astype(np.float32).clip(0, 1)
     linear = np.where(srgb <= .04045, srgb / 12.92, ((srgb + .055) / 1.055) ** 2.4)
+    if color_match is not None and strength > 0:
+        linear = color_match(linear, channels, weight, roi, strength)
     feather = (weight > 0) & (weight < 1)
     opaque = weight == 1
     for channel, new in zip(color(channels), linear.transpose(2, 0, 1)):

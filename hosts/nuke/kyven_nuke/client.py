@@ -61,6 +61,9 @@ class NukeKyvenClient:
     def submit_ltx_clean_plate(self, payload):
         return str(self._request("POST", "/v1/jobs/ltx-clean-plate", payload)["job_id"])
 
+    def submit_ltx_inpaint(self, payload):
+        return str(self._request("POST", "/v1/jobs/ltx-inpaint", payload)["job_id"])
+
     def health(self):
         return self._request("GET", "/v1/health")
 

@@ -59,7 +59,7 @@ def refresh_project_color(nuke: Any) -> None:
                 configure_source_exports(nuke, group, ("KyvenSourceWrite", "KyvenVideoWrite"))
             elif kind.value() == "ltx_alpha":
                 configure_source_exports(nuke, group, ("KyvenSourceWrite",))
-            elif kind.value() == "ltx_clean_plate":
+            elif kind.value() in {"ltx_clean_plate", "ltx_inpaint"}:
                 from kyven_nuke.ltx_clean_plate_node import configure_color
                 configure_color(nuke, group)
             elif kind.value() == "refine":

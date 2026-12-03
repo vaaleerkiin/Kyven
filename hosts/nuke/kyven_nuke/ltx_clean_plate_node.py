@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from typing import Any
 
 from kyven.ltx_clean_plate.request import DEFAULT_PROMPT
+from kyven.ltx_inpaint.request import LtxInpaintRequest
 from kyven_nuke import config, frame_range
 from kyven_nuke import node as host
 from kyven_nuke.branding import add_node_branding
@@ -76,15 +78,33 @@ def _graph(nuke, node):
     configure_color(nuke, node)
 
 
-def create_ltx_clean_plate_node():
+def create_ltx_clean_plate_node() -> Any:
+    return _create_rgb_node(inpaint=False)
+
+
+def create_ltx_inpaint_node() -> Any:
+    return _create_rgb_node(inpaint=True)
+
+
+def ensure_edge_color_control(node: Any) -> None:
+    if "edge_color_match" in node.knobs():
+        return
+    knob = host._ensure_double_slider(node, "edge_color_match", "Edge Color Match", 0, 1, LtxInpaintRequest.edge_color_match)
+    knob.setTooltip("Match the patch to clean colors around the alpha. Set to 0 for the original model colors.")
+    host._place_knob_after(node, "edge_color_match", "guide_padding")
+
+
+def _create_rgb_node(*, inpaint: bool) -> Any:
     nuke = host._nuke()
     source = next(iter(nuke.selectedNodes()), None)
+    title = "Inpaint" if inpaint else "Clean Plate"
+    kind = "ltx_inpaint" if inpaint else "ltx_clean_plate"
     node = nuke.nodes.Group()
-    node.setName("KyvenLTXCleanPlate", uncollide=True)
+    node.setName("KyvenLTX" + title.replace(" ", ""), uncollide=True)
     node["tile_color"].setValue(0x26374BFF)
-    node.addKnob(nuke.Tab_Knob("kyven", "LTX Clean Plate"))
+    node.addKnob(nuke.Tab_Knob("kyven", "LTX " + title))
     add_node_branding(node, nuke)
-    manager_control(node, "ltx-2.5-clean-plate")
+    manager_control(node, "ltx-2.5-inpaint" if inpaint else "ltx-2.5-clean-plate")
 
     def add(knob, value, hidden=False):
         node.addKnob(knob)
@@ -93,21 +113,29 @@ def create_ltx_clean_plate_node():
             knob.setVisible(False)
         return knob
 
-    for key, value in (("kyven_kind", "ltx_clean_plate"), ("kyven_uuid", uuid.uuid4().hex), ("kyven_job_id", "")):
+    for key, value in (("kyven_kind", kind), ("kyven_uuid", uuid.uuid4().hex), ("kyven_job_id", "")):
         add(nuke.String_Knob(key), value, True)
     for key in ("kyven_busy", "clean_ready"):
         add(nuke.Boolean_Knob(key), False, True)
     for key in ("clean_first", "clean_last"):
         add(nuke.Int_Knob(key), 0, True)
     add(nuke.Enumeration_Knob("input_cache_scope", "", ["Frame Range"]), "Frame Range", True)
-    add(nuke.Enumeration_Knob("output_mode", "Output", ["Clean Plate", "Source"]), "Clean Plate")
-    add(nuke.Multiline_Eval_String_Knob("prompt", "Empty Scene"), DEFAULT_PROMPT).setTooltip(
-        "Describe the background that should be visible inside the mask.")
-    add(nuke.Boolean_Knob("crop_to_alpha", "Crop to Input Alpha"), False).setTooltip(
+    add(nuke.Enumeration_Knob("output_mode", "Output", [title, "Source"]), title)
+    if inpaint:
+        add(nuke.Multiline_Eval_String_Knob("prompt", "Prompt"), "").setTooltip(
+            "Describe what should appear inside the alpha. Leave empty to infer from the surrounding shot.")
+        host._ensure_double_slider(node, "guide_padding", "Guide Expansion (px)", 0, 128, LtxInpaintRequest.guide_padding).setTooltip(
+            "Hide extra source pixels around the object from the model. Output coverage follows the original alpha.")
+        ensure_edge_color_control(node)
+    else:
+        add(nuke.Multiline_Eval_String_Knob("prompt", "Empty Scene"), DEFAULT_PROMPT).setTooltip(
+            "Describe the background that should be visible inside the mask.")
+    add(nuke.Boolean_Knob("crop_to_alpha", "Crop to Input Alpha"), inpaint).setTooltip(
         "Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha.")
-    host._ensure_double_slider(node, "context_padding", "Context Padding (px)", 0, 1024, 128).setEnabled(False)
+    host._ensure_double_slider(node, "context_padding", "Context Padding (px)", 0, 1024, 128).setEnabled(inpaint)
     add(nuke.Enumeration_Knob("working_size", "Working Long Edge", ["384", "640", "960", "1280", "1920"]), "1920")
-    add(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ["9", "17", "25", "33", "41", "49", "57"]), "49")
+    add(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ["9", "17", "25", "33", "41", "49", "57"]),
+        "57" if inpaint else "49")
     add(nuke.Enumeration_Knob("temporal_overlap", "Temporal Overlap", ["50%", "25%"]), "50%")
     add(nuke.Int_Knob("seed", "Seed"), 42)
     frame_range.add(nuke, node)
@@ -118,7 +146,7 @@ def create_ltx_clean_plate_node():
     cb = node["knobChanged"]
     cb.setValue(cb.value() + "\nif nuke.thisKnob().name() == 'crop_to_alpha':\n"
                 "    nuke.thisNode()['context_padding'].setEnabled(bool(nuke.thisKnob().value()))")
-    add(nuke.File_Knob("cache_root", "Cache Folder"), (config.cache_dir() / "ltx-clean-plate").as_posix())
+    add(nuke.File_Knob("cache_root", "Cache Folder"), (config.cache_dir() / kind.replace("_", "-")).as_posix())
     add(nuke.String_Knob("alpha_name", "Plate Name"), node.name())
     add(nuke.String_Knob("cache_version", "Version"), "v001")
     for key, label, module, action in (

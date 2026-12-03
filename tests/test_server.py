@@ -170,13 +170,13 @@ class ServerTests(unittest.TestCase):
                 client = KyvenClient(f"http://127.0.0.1:{server.port}", token)
                 health = client.health()
                 self.assertEqual(health["status"], "ok")
-                self.assertEqual(health["api_version"], 60)
+                self.assertEqual(health["api_version"], 62)
                 self.assertEqual(health["loaded_providers"], [])
                 self.assertIn("counts", health["jobs"])
                 models = client.models()
-                self.assertEqual(len(models), 19)
+                self.assertEqual(len(models), 20)
                 self.assertEqual({m["model_id"] for m in models if m.get("download_type") == "ltx_library"},
-                                 {"ltx-2.5-alpha-gen", "ltx-2.5-clean-plate"})
+                                 {"ltx-2.5-alpha-gen", "ltx-2.5-clean-plate", "ltx-2.5-inpaint"})
                 self.assertEqual({m["model_id"] for m in models if m["task"] == "tracking"},
                                  {"causal-bootstapir", "tapnextpp-256"})
                 self.assertNotIn("flux2-klein-base-4b-q4-lanpaint",

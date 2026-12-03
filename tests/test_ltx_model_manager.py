@@ -24,13 +24,14 @@ def tiny(data, filename):
 
 
 @pytest.mark.parametrize("download_adapter", [False, True])
-def test_link_official_encoder_and_download_only_missing_weights(tmp_path, monkeypatch, download_adapter):
+@pytest.mark.parametrize("model_id", [runtime.CLEAN_ID, runtime.INPAINT_ID])
+def test_link_official_encoder_and_download_only_missing_weights(tmp_path, monkeypatch, download_adapter, model_id):
     source = tmp_path / "my existing weights"
     models = tmp_path / "kyven-models"
     monkeypatch.setenv("KYVEN_RUNTIME_DIR", str(tmp_path / "runtime"))
     common = {}
     download_urls = []
-    for role, name in runtime.files_for(runtime.CLEAN_ID).items():
+    for role, name in runtime.files_for(model_id).items():
         name = name.replace("-v2.", ".") if role == "encoder" else name
         path = source/name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -38,7 +39,7 @@ def test_link_official_encoder_and_download_only_missing_weights(tmp_path, monke
             path.write_bytes(role.encode())
         weight = tiny(role.encode(), name)
         if role == "adapter":
-            monkeypatch.setitem(assets.ADAPTERS, runtime.CLEAN_ID, weight)
+            monkeypatch.setitem(assets.ADAPTERS, model_id, weight)
         else:
             common[role] = weight
     monkeypatch.setattr(assets, "COMMON", common)
@@ -53,20 +54,20 @@ def test_link_official_encoder_and_download_only_missing_weights(tmp_path, monke
         return io.BytesIO(b"adapter")
 
     monkeypatch.setattr(urllib.request, "build_opener", lambda *args: SimpleNamespace(open=open_weight))
-    config = assets.install_bundle(models, runtime.CLEAN_ID, source, download_missing=download_adapter, token="hf_fixture")
-    adapter = assets.ADAPTERS[runtime.CLEAN_ID]
+    config = assets.install_bundle(models, model_id, source, download_missing=download_adapter, token="hf_fixture")
+    adapter = assets.ADAPTERS[model_id]
     assert download_urls == ([f"https://huggingface.co/api/models/{adapter.repo}/auth-check",
                               adapter.url("resolve")] if download_adapter else [])
     assert runtime.weight_paths(config)["encoder"].name.endswith("convrot.safetensors")
-    assert all(r["state"] == "present" for r in assets.file_rows(source, runtime.CLEAN_ID, models))
+    assert all(r["state"] == "present" for r in assets.file_rows(source, model_id, models))
     path = runtime.weight_paths(config)["adapter"]
     assert path.is_relative_to(assets.managed_models(models) if download_adapter else source)
     if download_adapter:
-        assert not (source / runtime.CLEAN_ADAPTER).exists()
+        assert not (source / runtime.files_for(model_id)["adapter"]).exists()
     assert not runtime.manifest(models, runtime.PROVIDER_ID).exists()
-    spec = ModelCatalog.builtin().get(runtime.CLEAN_ID)
+    spec = ModelCatalog.builtin().get(model_id)
     assert spec.snapshot(models)["installed"] and spec.snapshot(models)["library_folder"] == str(source)
-    assert ModelCatalog.builtin().remove(runtime.CLEAN_ID, models)
+    assert ModelCatalog.builtin().remove(model_id, models)
     assert not spec.snapshot(models)["installed"]
     assert all(p.is_file() for p in runtime.weight_paths(config).values())
 

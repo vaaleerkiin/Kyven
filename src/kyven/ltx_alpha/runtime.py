@@ -19,6 +19,10 @@ from kyven.ltx_alpha.downloads import check_cancelled
 PROVIDER_ID = "ltx-2.5-alpha-gen"
 CLEAN_ID = "ltx-2.5-clean-plate"
 CLEAN_ADAPTER = "loras/ltx-2.5-22b-ic-lora-clean-plate-1.0.safetensors"
+INPAINT_ID = "ltx-2.5-inpaint"
+INPAINT_ADAPTER = "loras/ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors"
+MANIFEST_NAMES = {PROVIDER_ID: "local.json", CLEAN_ID: "clean-plate.json", INPAINT_ID: "inpaint.json"}
+TASK_NAMES = {PROVIDER_ID: "Alpha Gen", CLEAN_ID: "Clean Plate", INPAINT_ID: "Inpaint"}
 LICENSE_NAME = "LTX-2.x Community License"
 LICENSE_URL = "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen"
 PREPARE_WORKER = Path(__file__).with_name("prepare_worker.py")
@@ -42,11 +46,13 @@ def files_for(model_id: str) -> dict[str, str]:
         return FILES
     if model_id == CLEAN_ID:
         return {**FILES, "adapter": CLEAN_ADAPTER}
+    if model_id == INPAINT_ID:
+        return {**FILES, "adapter": INPAINT_ADAPTER}
     raise ValueError(f"Unknown LTX model {model_id}")
 
 
 def manifest(models_dir: Path, model_id: str) -> Path:
-    return directory(models_dir) / {PROVIDER_ID: "local.json", CLEAN_ID: "clean-plate.json"}[model_id]
+    return directory(models_dir) / MANIFEST_NAMES[model_id]
 
 
 def local_paths(source: Path, model_id: str) -> dict[str, Path]:
@@ -176,7 +182,7 @@ def _prepare_caches(folder: Path, config: dict, cancelled=None) -> None:
     key = _conditioning_key(config)
     prompt = folder / f"empty-{key}.safetensors"
     try:
-        name = "clean-plate.json" if config.get("provider_id") == CLEAN_ID else "local.json"
+        name = MANIFEST_NAMES[config.get("provider_id", PROVIDER_ID)]
         previous = json.loads((folder / name).read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         previous = {}
@@ -188,7 +194,7 @@ def _prepare_caches(folder: Path, config: dict, cancelled=None) -> None:
     with (tempfile.TemporaryDirectory(dir=folder, prefix=".prepare-") as work,
           conditioning_target(prompt, expected) as target):
         command.extend([str(PREPARE_WORKER), config["core"], str(encoder), str(target)])
-        name = "Clean Plate" if config.get("provider_id") == CLEAN_ID else "Alpha Gen"
+        name = TASK_NAMES[config.get("provider_id", PROVIDER_ID)]
         run_setup(command, work, cancelled, env=worker_environment(folder),
                   error=f"Could not prepare the local {name} caches.")
     config["conditioning_key"] = key
@@ -292,7 +298,7 @@ def configuration(models_dir: Path, *, check_conditioning: bool = True, model_id
         _validate_link(config, check_conditioning=check_conditioning)
         return config
     except (OSError, KeyError, TypeError, ValueError) as exc:
-        name = "Alpha Gen" if model_id == PROVIDER_ID else "Clean Plate"
+        name = TASK_NAMES.get(model_id, model_id)
         raise KyvenError(ErrorCode.DEPENDENCY_MISSING, f"Install or repair LTX {name} in Kyven Model Manager.",
                          str(exc), True, "Open Kyven Model Manager and click Install for this LTX model.") from exc
 

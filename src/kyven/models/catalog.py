@@ -230,10 +230,13 @@ class ModelCatalog:
 
         registry.register(ALPHA_ID, lambda: AlphaProvider(device),
                           available=lambda: (alpha_directory(models_dir) / "local.json").is_file())
-        from kyven.ltx_alpha.runtime import CLEAN_ID, manifest
+        from kyven.ltx_alpha.runtime import CLEAN_ID, INPAINT_ID, manifest
         from kyven.ltx_clean_plate.provider import CleanPlateProvider
+        from kyven.ltx_inpaint.provider import LtxInpaintProvider
         registry.register(CLEAN_ID, lambda: CleanPlateProvider(device),
                           available=lambda: manifest(models_dir, CLEAN_ID).is_file())
+        registry.register(INPAINT_ID, lambda: LtxInpaintProvider(device),
+                          available=lambda: manifest(models_dir, INPAINT_ID).is_file())
         return registry
 
     def download(

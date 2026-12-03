@@ -84,7 +84,7 @@ Cache metadata reports `history_capacity`, `history_frames_buffered`, `history_c
 `temporal_samples_used`, `temporal_reused_fraction` and `temporal_mean_weight`. Low reuse suggests
 checking vector direction, units, channel names, disocclusions, masks and rejection settings before
 increasing stability strength. API 36 / cache algorithm 5 introduced this behavior
-as distinct from the earlier EMA. The current Nuke/server contract is API 60.
+as distinct from the earlier EMA. The current Nuke/server contract is API 62.
 The node's History readout displays previous frames actually used, capacity, reused pixel fraction
 and mean temporal blend for the last processed result. It does not claim to inspect the opaque native
 DLSS history. These diagnostic updates never trigger Live processing.

@@ -14,13 +14,17 @@ class CleanPlateRequest(AlphaRequest):
     source_suffixes: ClassVar = {".exr"}
     mask_suffixes: ClassVar = {".exr", ".png"}
     task_name: ClassVar = "Clean Plate"
+    prompt_required: ClassVar = True
+    edge_color_match: ClassVar[float] = 0.0
     window: int = 49
     prompt: str = DEFAULT_PROMPT
 
     @classmethod
     def from_payload(cls, payload):
         request = super().from_payload(payload)
-        if not isinstance(request.prompt, str) or not 1 <= len(request.prompt.strip()) <= 4000:
+        if not isinstance(request.prompt, str) or len(request.prompt) > 4000:
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "The prompt must be text of up to 4000 characters.")
+        if cls.prompt_required and not request.prompt.strip():
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Describe the empty scene in 1 to 4000 characters.")
         return request
 
@@ -28,3 +32,6 @@ class CleanPlateRequest(AlphaRequest):
         yield from self.sources()
         if self.mask_pattern:
             yield from self.sources(self.mask_pattern)
+
+    def guide_options(self) -> dict[str, int]:
+        return {}

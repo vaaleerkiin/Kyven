@@ -22,15 +22,16 @@ if __name__ == "__main__":
     action.add_argument("--install", action="store_true", help="Install into Kyven storage, using HF_TOKEN for missing weights")
     action.add_argument("--if-installed", action="store_true", help="Refresh caches for linked LTX nodes")
     parser.add_argument("--models-dir", type=Path, default=ROOT / "models", help="Kyven model root")
-    parser.add_argument("--variant", choices=("alpha", "clean-plate"), default="alpha")
+    variants = {"alpha": runtime.PROVIDER_ID, "clean-plate": runtime.CLEAN_ID, "inpaint": runtime.INPAINT_ID}
+    parser.add_argument("--variant", choices=variants, default="alpha")
     args = parser.parse_args()
     try:
         if args.if_installed:
-            for model_id in (runtime.PROVIDER_ID, runtime.CLEAN_ID):
+            for model_id in variants.values():
                 if runtime.prepare_if_installed(args.models_dir, model_id):
                     print(f"{model_id} is ready.")
         else:
-            model_id = runtime.CLEAN_ID if args.variant == "clean-plate" else runtime.PROVIDER_ID
+            model_id = variants[args.variant]
             source = args.models.resolve() if args.models else None
             install_bundle(args.models_dir.resolve(), model_id, source, download_missing=args.install)
             print(f"{model_id} is ready.")

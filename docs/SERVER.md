@@ -44,6 +44,7 @@ it must not be committed or logged.
 | `POST` | `/v1/jobs/dlss` | Queue optional local DLSS reconstruction with external motion/control guides |
 | `POST` | `/v1/jobs/ltx-alpha` | Queue [temporal Alpha Gen](LTX_ALPHA.md) using the offline LTX worker |
 | `POST` | `/v1/jobs/ltx-clean-plate` | Queue [Clean Plate](LTX_CLEAN_PLATE.md) and composite the generated RGB inside per-frame alpha |
+| `POST` | `/v1/jobs/ltx-inpaint` | Queue [LTX Inpaint](LTX_INPAINT.md) with a per-frame edit alpha and optional prompt |
 | `POST` | `/v1/preview/trimap` | Build trimap on CPU without ViTMatte |
 | `POST` | `/v1/preview/refine-tiles` | Draw exact Refine RUN/SKIP tile plan on CPU; no model loading |
 | `POST` | `/v1/preview/mask-postprocess` | Rebuild matte from raw SAM output on CPU |
@@ -177,7 +178,7 @@ It contains the deterministic cache key and result metadata. A repeated request 
 manifest and every required image/NPZ before returning a cache hit; missing or corrupt media forces
 a safe recalculation.
 
-The Nuke adapter and server use API version 60. `GET /v1/jobs/{id}` returns `progress`
+The Nuke adapter and server use API version 62. `GET /v1/jobs/{id}` returns `progress`
 (0.0-1.0) and `progress_message`. Segment video requests may include `rois`, with exactly one
 `{frame, x0, y0, x1, y1}` entry per range frame. The server crops inference inputs and restores
 returned masks to the original dimensions. Restart Nuke after updating Kyven so the adapter does not

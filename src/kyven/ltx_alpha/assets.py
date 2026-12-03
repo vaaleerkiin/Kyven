@@ -16,7 +16,7 @@ from kyven.ltx_alpha.downloads import check_cancelled, store_verified
 
 BASE = "Lightricks/LTX-2.5"
 BASE_REV = "69ecadd4932572caf956135d41cbcdbd697aa442"
-IDS = (runtime.PROVIDER_ID, runtime.CLEAN_ID)
+IDS = (runtime.PROVIDER_ID, runtime.CLEAN_ID, runtime.INPAINT_ID)
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,10 @@ ADAPTERS = {
                              "87056fa96550168c92f69a4df911a83d8b2e003a",
                              Path(runtime.CLEAN_ADAPTER).name, 327318439,
                              "27f4f7ba552d3bf7273dd817291123a5934f17e7698ca9cd8945b079a5358393"),
+    runtime.INPAINT_ID: Weight("Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting",
+                               "2518b28f758b5fd9d21089400ea983187156e490",
+                               Path(runtime.INPAINT_ADAPTER).name, 1308778338,
+                               "73dd0841c0d4f0eb26fb1f017781b841b2752021944ac5ecefe57917f6dae6b5"),
 }
 
 

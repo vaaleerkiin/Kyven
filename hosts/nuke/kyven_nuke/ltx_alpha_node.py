@@ -12,6 +12,12 @@ from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import configure_source_exports, set_data_io
 from kyven_nuke.runtime import ensure_server
 
+LTX_TASKS = {
+    "ltx_alpha": ("Alpha Gen", "ltx-2.5-alpha-gen"),
+    "ltx_clean_plate": ("Clean Plate", "ltx-2.5-clean-plate"),
+    "ltx_inpaint": ("Inpaint", "ltx-2.5-inpaint"),
+}
+
 
 def _cache(node: Any) -> Path:
     folder = str(node["cache_root"].value()).strip()
@@ -23,7 +29,7 @@ def _cache(node: Any) -> Path:
 
 
 def source_pattern(node: Any) -> Path:
-    suffix = "exr" if node["kyven_kind"].value() == "ltx_clean_plate" else "png"
+    suffix = "png" if node["kyven_kind"].value() == "ltx_alpha" else "exr"
     return _cache(node) / "_kyven_work" / node["kyven_uuid"].value() / f"source.%04d.{suffix}"
 
 
@@ -110,9 +116,9 @@ def _attach(node: Any, result: dict) -> None:
     host._refresh_node_output(node, clear_cache=False)
 
 
-def _submit(name: str, payload: dict, clean=False) -> None:
+def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
     nuke = host._nuke()
-    label = "Clean Plate" if clean else "Alpha Gen"
+    label, model_id = LTX_TASKS[kind]
 
     def main_thread(function, *args):
         if nuke.GUI:
@@ -133,7 +139,7 @@ def _submit(name: str, payload: dict, clean=False) -> None:
             return
         if job["status"] == "succeeded":
             result = job["result"]
-            if clean:
+            if kind != "ltx_alpha":
                 from kyven_nuke.ltx_clean_plate_node import attach
                 attach(node, result)
             else:
@@ -155,13 +161,13 @@ def _submit(name: str, payload: dict, clean=False) -> None:
             host._set_status(name, " ".join(filter(None, (host._job_error_text(job), error.get("suggested_action")))))
             if nuke.GUI and error.get("code") in ("dependency_missing", "model_not_found"):
                 from kyven_nuke.model_manager import show_model_manager
-                show_model_manager("ltx-2.5-clean-plate" if clean else "ltx-2.5-alpha-gen")
+                show_model_manager(model_id)
 
     try:
         client = ensure_server(progress_callback=lambda msg: main_thread(host._set_status, name, msg))
         if main_thread(cancelled):
             return
-        job_id = client.submit_ltx_clean_plate(payload) if clean else client.submit_ltx_alpha(payload)
+        job_id = getattr(client, "submit_" + kind)(payload)
         main_thread(host._set_job_id, name, job_id, f"{label} queued")
         job = client.wait(job_id, timeout_seconds=None, poll_seconds=0.5,
                           cancel_requested=lambda: main_thread(cancelled),
@@ -177,8 +183,9 @@ def _submit(name: str, payload: dict, clean=False) -> None:
 def process(current: bool = False) -> None:
     nuke = host._nuke()
     node = nuke.thisNode()
-    clean = node["kyven_kind"].value() == "ltx_clean_plate"
-    label = "Clean Plate" if clean else "Alpha Gen"
+    kind = node["kyven_kind"].value()
+    rgb_output = kind != "ltx_alpha"
+    label, _ = LTX_TASKS[kind]
     name = node.fullName()
     if not host._begin_node_operation(node):
         return
@@ -188,26 +195,32 @@ def process(current: bool = False) -> None:
     try:
         if node.input(0) is None:
             raise ValueError("Connect an RGB plate to Source.")
-        if not clean:
+        if not rgb_output:
             ensure_controls(node)
         first, last = (int(nuke.frame()),) * 2 if current else frame_range.resolve(nuke, node)
         if not input_cache.prepare_range(nuke, node, first, last, cancelled=lambda: host._range_cancelled(name)):
             return
-        payload = {"source_pattern": str(source_pattern(node)), "output_dir": str(_cache(node) / ("plates" if clean else "mattes")),
+        payload = {"source_pattern": str(source_pattern(node)), "output_dir": str(_cache(node) / ("plates" if rgb_output else "mattes")),
                    "first_frame": first, "last_frame": last, "fps": float(nuke.root()["fps"].value()),
+                   "crop_mode": "auto" if node["crop_to_alpha"].value() else "full",
                    "window": int(node["temporal_window"].value()), "seed": int(node["seed"].value()),
                    "overlap_percent": int(node["temporal_overlap"].value().rstrip("%")),
                    "long_edge": int(node["working_size"].value())}
         if node["crop_to_alpha"].value():
-            payload.update(crop_mode="auto", mask_pattern=str(mask_pattern(node)),
+            payload.update(mask_pattern=str(mask_pattern(node)),
                            context_padding=round(node["context_padding"].value()))
-        if clean:
+        if rgb_output:
             payload.update(mask_pattern=str(mask_pattern(node)), prompt=node["prompt"].value())
+        if kind == "ltx_inpaint":
+            from kyven_nuke.ltx_clean_plate_node import ensure_edge_color_control
+            ensure_edge_color_control(node)
+            payload["guide_padding"] = round(node["guide_padding"].value())
+            payload["edge_color_match"] = float(node["edge_color_match"].value())
         host._start_progress(name, f"LTX {label}", "Starting Kyven Server")
         if nuke.GUI:
-            threading.Thread(target=_submit, args=(name, payload, clean), name="kyven-ltx", daemon=True).start()
+            threading.Thread(target=_submit, args=(name, payload, kind), name="kyven-ltx", daemon=True).start()
         else:
-            _submit(name, payload, clean)
+            _submit(name, payload, kind)
         submitted = True
     except Exception as exc:  # noqa: BLE001 - Nuke input preparation boundary
         host._set_status(name, f"{label}: {exc}")

@@ -8,7 +8,7 @@ from kyven_nuke.generative_fill_node import (
 from kyven_nuke.inpaint_node import create_inpaint_node, upgrade_selected_inpaint_node
 from kyven_nuke.live import update_live_nodes
 from kyven_nuke.ltx_alpha_node import create_ltx_alpha_node
-from kyven_nuke.ltx_clean_plate_node import create_ltx_clean_plate_node
+from kyven_nuke.ltx_clean_plate_node import create_ltx_clean_plate_node, create_ltx_inpaint_node
 from kyven_nuke.model_manager import show_model_manager
 from kyven_nuke.node import (
     create_segment_node,
@@ -25,6 +25,7 @@ __all__ = [
     "create_inpaint_node",
     "create_ltx_alpha_node",
     "create_ltx_clean_plate_node",
+    "create_ltx_inpaint_node",
     "create_refine_node",
     "create_segment_node",
     "repair_dlss_nodes",

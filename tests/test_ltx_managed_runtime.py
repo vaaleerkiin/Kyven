@@ -1,4 +1,4 @@
-"""First install, second adapter and recovery, with tiny local upstream distributions."""
+"""Install and share LTX adapters, and exercise recovery with tiny local distributions."""
 import hashlib
 import io
 import json
@@ -81,7 +81,7 @@ def distributions(tmp_path, monkeypatch):
     return SimpleNamespace(models=models, data=data, public=public, steps=steps)
 
 
-def test_token_only_model_operations_install_both_adapters_and_share_the_worker(distributions, monkeypatch):
+def test_token_only_model_operations_install_all_adapters_and_share_the_worker(distributions, monkeypatch):
     setup = distributions
     downloads, content = [], {}
     for model_id in assets.IDS:
@@ -103,7 +103,7 @@ def test_token_only_model_operations_install_both_adapters_and_share_the_worker(
     monkeypatch.setattr(urllib.request, "build_opener", lambda *args: SimpleNamespace(open=open_model))
     manager = ModelOperationManager(ModelCatalog.builtin(), setup.models, ProviderRegistry())
     try:
-        for mid in (runtime.CLEAN_ID, runtime.PROVIDER_ID):
+        for mid in (runtime.CLEAN_ID, runtime.PROVIDER_ID, runtime.INPAINT_ID):
             operation = manager.submit("download", mid, license_accepted=True, download_missing=True, hf_token="hf_fixture")
             deadline = time.monotonic() + 15
             while manager.get(operation)["status"] in {"queued", "running"} and time.monotonic() < deadline:
@@ -112,9 +112,9 @@ def test_token_only_model_operations_install_both_adapters_and_share_the_worker(
     finally:
         manager.shutdown()
     configs = [runtime.configuration(setup.models, model_id=mid) for mid in assets.IDS]
-    assert configs[0]["python"] == configs[1]["python"] and configs[0]["core"] == configs[1]["core"]
+    assert len({(cfg["python"], cfg["core"], cfg["conditioning_key"]) for cfg in configs}) == 1
     assert all(path.is_relative_to(setup.models / "ltx") for conf in configs for path in runtime.weight_paths(conf).values())
-    assert set(downloads) == set(content) and len(downloads) == 5
+    assert set(downloads) == set(content) and len(downloads) == len(assets.COMMON) + len(assets.ADAPTERS)
     assert set(setup.public) == set(setup.data) and len(setup.public) == 4
     assert setup.steps == ["install wheels", "check imports", "warm caches"]
     worker = Path(configs[0]["core"])

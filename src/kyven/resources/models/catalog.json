@@ -371,6 +371,28 @@
       "revision": "87056fa96550168c92f69a4df911a83d8b2e003a",
       "runtime": "ltx",
       "license_acceptance_required": true
+    },
+    {
+      "model_id": "ltx-2.5-inpaint",
+      "task": "ltx_inpaint",
+      "display_name": "LTX 2.5 Inpaint",
+      "provider": "ltx",
+      "config": "",
+      "filename": "loras/ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors",
+      "source": "https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting/resolve/2518b28f758b5fd9d21089400ea983187156e490/ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors",
+      "sha256": "73dd0841c0d4f0eb26fb1f017781b841b2752021944ac5ecefe57917f6dae6b5",
+      "size_bytes": 39638051858,
+      "parameters_millions": 22000,
+      "recommended_vram_mb": 8000,
+      "supports_cpu": false,
+      "license": "LTX-2.x Community License",
+      "license_url": "https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting",
+      "commercial_use": false,
+      "redistribution": false,
+      "download_type": "ltx_library",
+      "revision": "2518b28f758b5fd9d21089400ea983187156e490",
+      "runtime": "ltx",
+      "license_acceptance_required": true
     }
   ]
 }

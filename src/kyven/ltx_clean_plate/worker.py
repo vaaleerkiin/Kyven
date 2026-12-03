@@ -32,7 +32,7 @@ def conditioning(encoder, prompt, path):
             return [[data.pop("cond"), data]]
     except (OSError, ValueError, KeyError, TypeError, SafetensorError):
         pass
-    progress(.11, "Encoding the empty-scene description")
+    progress(.11, "Encoding the prompt")
     clip = comfy.sd.load_clip([encoder], clip_type=comfy.sd.CLIPType.LTXV)
     encoded = clip.encode_from_tokens(clip.tokenize(prompt), return_dict=True)
     tensors = {k: v.detach().cpu().contiguous() for k, v in encoded.items() if torch.is_tensor(v)}
@@ -50,7 +50,11 @@ def conditioning(encoder, prompt, path):
     return [[tensors.pop("cond"), {**values, **tensors}]]
 
 
-def run(job):
+def _plate_reference(job, frame, header, source, content, canvas):
+    return guide_rgb(source, job["processing_roi"], content, canvas)
+
+
+def run(job, *, reference=_plate_reference, task="Clean Plate"):
     initialize(Path(job["core"]))
     import comfy.model_management as mm
     import comfy.samplers
@@ -80,8 +84,9 @@ def run(job):
         with tempfile.TemporaryFile(dir=job["scratch"]) as backing:
             video = np.memmap(backing, dtype=np.float32, mode="w+", shape=(padded, height, width, 3))
             for i in range(count):
-                _, source = read_exr(job["source_pattern"] % (first+i))
-                video[i] = guide_rgb(source, job["processing_roi"], (cw, ch), (width, height))
+                frame = first + i
+                header, source = read_exr(job["source_pattern"] % frame)
+                video[i] = reference(job, frame, header, source, (cw, ch), (width, height))
             del source
             video[count:] = video[count-1]
             progress(.25, "Encoding the reference video")
@@ -90,14 +95,14 @@ def run(job):
                 latent_downscale_factor=1, crop="disabled", use_tiled_encode=False, tile_size=256,
                 tile_overlap=64, use_streaming=True, tile_frames=job["window"]).result
             del video
-        progress(.34, "Loading the Clean Plate adapter and transformer")
+        progress(.34, f"Loading the {task} adapter and transformer")
         model = comfy.sd.load_diffusion_model(files["transformer"])
         lora = comfy.utils.load_torch_file(files["adapter"], safe_load=True)
         model, _ = comfy.sd.load_lora_for_models(model, None, lora, 1.0, 0)
         del lora
 
         def step(value, total, preview, **kwargs):
-            progress(.4 + .42 * value / max(1, total), f"Clean Plate step {value}/{total}")
+            progress(.4 + .42 * value / max(1, total), f"{task} step {value}/{total}")
 
         comfy.utils.set_progress_bar_global_hook(step)
         try:

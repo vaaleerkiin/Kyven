@@ -15,6 +15,7 @@ Segment, Refine, Inpaint, Generative Fill and DLSS prepare inputs in Nuke and pr
 | Roto one frame or track through a shot | **Kyven Segment** | [Segment](SEGMENT.md) |
 | Turn a coarse mask/trimap into soft alpha | **Kyven Refine** | [Refine](REFINE.md) |
 | Remove an object and rebuild background | **Kyven Inpaint** | [Inpaint](INPAINT.md) |
+| Repaint part of a shot with an edit alpha and optional prompt | **Kyven → LTX → Inpaint** | [LTX Inpaint](LTX_INPAINT.md) |
 | Edit masked content using a text instruction | **Kyven Generative Fill** | [Generative Fill](GENERATIVE_FILL.md) |
 | Apply optional RTX neural reconstruction | **Kyven DLSS** | [DLSS](DLSS.md) |
 | Generate motion or smart vectors from a sequence | **WAFT SmartVector** | [WAFT](WAFT.md) |
@@ -176,7 +177,7 @@ semantics.
 Downloads activate only after exact size and SHA-256 verification. **Refresh Models** updates the
 node list and hardware advice. See [Models and safety](MODELS.md).
 
-The adapter starts a hidden external Python process on `127.0.0.1:18788` and requires API 60. A
+The adapter starts a hidden external Python process on `127.0.0.1:18788` and requires API 62. A
 random bearer token in `.runtime/server.token` protects every request. Nuke never imports PyTorch,
 CUDA, or model implementations.
 

@@ -33,7 +33,7 @@ administrator access, registry changes, or a system-wide Python environment.
 | [Planar Tracker](TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
 | [WAFT SmartVector](WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |
 | [DLSS](DLSS.md) | RTX reconstruction worker, shim and runtime metadata | On Windows with NVIDIA RTX, install **Kyven DLSS Runtime** in Model Manager. |
-| [LTX Alpha Gen](LTX_ALPHA.md) and [Clean Plate](LTX_CLEAN_PLATE.md) | Private CUDA worker for temporal mattes and masked background reconstruction | Open the node’s **Model Manager…**, paste a Hugging Face read token and click **Install**. |
+| [LTX Alpha Gen](LTX_ALPHA.md), [Clean Plate](LTX_CLEAN_PLATE.md) and [LTX Inpaint](LTX_INPAINT.md) | Shared private CUDA worker for temporal mattes and masked RGB edits | Open the node’s **Model Manager…**, paste a Hugging Face read token and click **Install**. |
 
 For WAFT alone, skip the server environment installer and connect the Nuke plugin
 path described below. DLSS uses Windows/RTX and the server environment; its NVIDIA
