@@ -1028,11 +1028,11 @@ def _range_cancelled(node_name: str) -> bool:
         return node_name in _range_cancellations
 
 
-def _set_job_id(node_name: str, job_id: str) -> None:
+def _set_job_id(node_name: str, job_id: str, status: str = "Segmenting...") -> None:
     node = _operation_node(node_name)
     if node is not None:
         node["kyven_job_id"].setValue(job_id)
-        node["kyven_status"].setValue("Segmenting...")
+        node["kyven_status"].setValue(status)
 
 
 def _cache_root(node: Any) -> Path:
@@ -1280,9 +1280,12 @@ def create_read_from_current_matte() -> None:
     node = nuke.thisNode()
     node.begin()
     try:
-        matte = nuke.toNode("KyvenMatteRead")
-        switch = nuke.toNode("KyvenMatteSwitch")
-        if matte is None or switch is None or int(switch["which"].value()) != 1:
+        if "ltx_matte_ready" in node.knobs():
+            matte = nuke.toNode("LTXAlphaRead") if node["ltx_matte_ready"].value() else None
+        else:
+            switch = nuke.toNode("KyvenMatteSwitch")
+            matte = nuke.toNode("KyvenMatteRead") if switch is not None and int(switch["which"].value()) == 1 else None
+        if matte is None:
             nuke.message("Process a frame or range first; this node has no current matte yet.")
             return
         file_path = str(matte["file"].value())
@@ -1389,6 +1392,10 @@ def create_new_cache_version() -> None:
 
 def _disconnect_cached_matte(node: Any) -> None:
     """Disconnect every cached Read type used by any Kyven Group."""
+    if "ltx_matte_ready" in node.knobs():
+        node["ltx_matte_ready"].setValue(False)
+        node.node("LTXAlphaRead")["file"].setValue("")
+        return
     nuke = _nuke()
     node.begin()
     try:

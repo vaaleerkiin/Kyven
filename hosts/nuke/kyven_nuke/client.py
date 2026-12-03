@@ -55,6 +55,9 @@ class NukeKyvenClient:
     def submit_dlss(self, payload):
         return str(self._request("POST", "/v1/jobs/dlss", payload)["job_id"])
 
+    def submit_ltx_alpha(self, payload):
+        return str(self._request("POST", "/v1/jobs/ltx-alpha", payload)["job_id"])
+
     def health(self):
         return self._request("GET", "/v1/health")
 
@@ -145,6 +148,7 @@ class NukeKyvenClient:
         poll_seconds=0.2,
         timeout_seconds=600.0,
         cancel_requested=None,
+        progress_callback=None,
     ):
         # When the backend owns the execution timeout, waiting in its queue
         # must not consume that budget. Still bound a continuous loss of contact.
@@ -166,6 +170,8 @@ class NukeKyvenClient:
                     break
                 time.sleep(poll_seconds)
                 continue
+            if progress_callback is not None:
+                progress_callback(job)
             if job["status"] in ("succeeded", "failed", "cancelled"):
                 return job
             time.sleep(poll_seconds)

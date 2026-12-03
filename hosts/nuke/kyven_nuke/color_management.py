@@ -57,6 +57,8 @@ def refresh_project_color(nuke: Any) -> None:
         try:
             if kind.value() == "segment":
                 configure_source_exports(nuke, group, ("KyvenSourceWrite", "KyvenVideoWrite"))
+            elif kind.value() == "ltx_alpha":
+                configure_source_exports(nuke, group, ("KyvenSourceWrite",))
             elif kind.value() == "refine":
                 configure_source_exports(nuke, group, ("KyvenRefineSourceWrite",))
             elif kind.value() == "inpaint":

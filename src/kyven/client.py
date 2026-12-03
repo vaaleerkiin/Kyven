@@ -70,6 +70,9 @@ class KyvenClient:
     def submit_dlss(self, payload: dict[str, Any]) -> str:
         return str(self._request("POST", "/v1/jobs/dlss", payload)["job_id"])
 
+    def submit_ltx_alpha(self, payload: dict[str, Any]) -> str:
+        return str(self._request("POST", "/v1/jobs/ltx-alpha", payload)["job_id"])
+
     def submit_generative_fill(self, payload: dict[str, Any]) -> str:
         return str(self._request("POST", "/v1/jobs/generative-fill", payload)["job_id"])
 

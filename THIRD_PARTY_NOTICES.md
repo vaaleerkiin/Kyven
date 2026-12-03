@@ -108,3 +108,16 @@ These executables, DLLs and weights are optional verified downloads, not checked
 into or embedded in Kyven releases. Preserve all applicable notices and terms
 when redistributing a prepared environment. The Mage worker and boundary solver
 are separate from the GPL LanPaint worker and do not import it.
+
+## Optional LTX Alpha Gen
+
+The LTX-2.5 models and Alpha Gen 0.9 adapter are supplied by the workstation owner.
+The [Alpha Gen model card](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen)
+links the LTX-2.x Community License. The worker uses the locally installed Gemma 4 LTX
+text encoder and the existing INT8 ConvRot conversions. Their upstream terms apply.
+
+Offline setup retains the ComfyUI core license (GPL-3.0) and the Lightricks
+ComfyUI-LTXVideo license alongside their local compute sources. Installed Python
+distributions retain their own licenses. The public Kyven package ships the worker
+adapter and setup code. Models, compute sources and the prepared interpreter live
+on the workstation.

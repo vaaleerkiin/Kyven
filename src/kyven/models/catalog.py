@@ -212,6 +212,12 @@ class ModelCatalog:
 
         registry.register(MAGE_PROVIDER_ID, mage_provider,
                           available=lambda: mage_provider().is_installed())
+        from kyven.ltx_alpha.provider import AlphaProvider
+        from kyven.ltx_alpha.runtime import PROVIDER_ID as ALPHA_ID
+        from kyven.ltx_alpha.runtime import directory as alpha_directory
+
+        registry.register(ALPHA_ID, lambda: AlphaProvider(device),
+                          available=lambda: (alpha_directory(models_dir) / "local.json").is_file())
         return registry
 
     def download(

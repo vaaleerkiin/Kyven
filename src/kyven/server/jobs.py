@@ -26,6 +26,8 @@ from kyven.generative_fill.models import (
 )
 from kyven.inpaint.models import InpaintRequest
 from kyven.inpaint.service import InpaintService
+from kyven.ltx_alpha.request import AlphaRequest
+from kyven.ltx_alpha.service import AlphaService
 from kyven.refine.models import RefineRequest
 from kyven.refine.service import RefineService
 from kyven.segment.models import (
@@ -56,7 +58,7 @@ class JobStatus(str, Enum):
 @dataclass(slots=True)
 class JobRecord:
     job_id: str
-    request: SegmentRequest | VideoSegmentRequest | RefineRequest | InpaintRequest | DlssRequest | EnhancePromptRequest
+    request: SegmentRequest | VideoSegmentRequest | RefineRequest | InpaintRequest | DlssRequest | EnhancePromptRequest | AlphaRequest
     cancellation: CancellationToken = field(default_factory=CancellationToken)
     status: JobStatus = JobStatus.QUEUED
     created_at: float = field(default_factory=time.time)
@@ -100,12 +102,14 @@ class JobManager:
         refine_service: RefineService | None = None,
         inpaint_service: InpaintService | None = None,
         dlss_service: DlssService | None = None,
+        alpha_service: AlphaService | None = None,
     ) -> None:
         self._service = service
         self._video_service = video_service
         self._refine_service = refine_service
         self._inpaint_service = inpaint_service
         self._dlss_service = dlss_service
+        self._alpha_service = alpha_service
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyven-gpu")
         self._jobs: dict[str, JobRecord] = {}
         self._active_fingerprints: dict[str, str] = {}
@@ -558,9 +562,26 @@ class JobManager:
         if self._dlss_service is None:
             raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "DLSS service is unavailable.")
         request = DlssRequest.from_payload(payload)
-        return self._enqueue("dlss", payload, request, self._run_dlss)
+        return self._enqueue("dlss", payload, request, self._run_external)
 
-    def _run_dlss(self, record: JobRecord) -> None:
+    def submit_ltx_alpha(self, payload: dict[str, Any]) -> str:
+        if self._alpha_service is None:
+            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "Alpha Gen service is unavailable.")
+        request = AlphaRequest.from_payload(payload)
+        try:
+            revision = []
+            for path in request.inputs():
+                state = path.stat()
+                revision.append((state.st_size, state.st_mtime_ns, state.st_ctime_ns))
+        except OSError as exc:
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "An Alpha Gen input frame is missing.",
+                             str(exc), True, "Prepare the full Source and Mask range and retry.") from exc
+        return self._enqueue("ltx_alpha", {**payload, "source_revision": revision}, request, self._run_external)
+
+    def _run_external(self, record: JobRecord) -> None:
+        alpha = isinstance(record.request, AlphaRequest)
+        service = self._alpha_service if alpha else self._dlss_service
+        label = "Alpha Gen" if alpha else "DLSS"
         with self._lock:
             if record.cancellation.is_cancelled:
                 record.status = JobStatus.CANCELLED
@@ -570,7 +591,7 @@ class JobManager:
             record.status = JobStatus.RUNNING
             record.started_at = time.time()
         try:
-            result = self._dlss_service.run(record.request, record.cancellation)
+            result = service.run(record.request, record.cancellation)
             with self._lock:
                 record.result = result
                 record.status = JobStatus.SUCCEEDED
@@ -583,8 +604,8 @@ class JobManager:
             with self._lock:
                 record.status = JobStatus.FAILED
                 record.error = KyvenError(
-                    ErrorCode.SERVER_ERROR, "DLSS job failed.", technical_detail=str(exc),
-                    recoverable=True, suggested_action="Check the server log and local DLSS runtime.",
+                    ErrorCode.SERVER_ERROR, f"{label} job failed.", technical_detail=str(exc),
+                    recoverable=True, suggested_action=f"Check the server log and local {label} runtime.",
                 ).to_dict()
         finally:
             with self._lock:

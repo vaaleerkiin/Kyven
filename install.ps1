@@ -5,7 +5,9 @@ param(
     [string]$PythonExe = "",
 
     [ValidateSet("auto", "base", "full")]
-    [string]$RuntimeProfile = "auto"
+    [string]$RuntimeProfile = "auto",
+
+    [string]$LtxModels = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -256,6 +258,14 @@ try {
     Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "scripts\setup_opencv.py"))
     Write-Step "Installing Kyven inside .venv"
     Invoke-Native $VenvPython @("-m", "pip", "install", "--upgrade", ".[tracking]")
+
+    $LtxSetup = Join-Path $KyvenRoot "scripts\setup_ltx_alpha.py"
+    if ($LtxModels) {
+        Write-Step "Preparing LTX Alpha Gen from the local model library"
+        Invoke-Native $VenvPython @("-I", $LtxSetup, "--models", $LtxModels, "--models-dir", $ModelsRoot)
+    } else {
+        Invoke-Native $VenvPython @("-I", $LtxSetup, "--if-installed", "--models-dir", $ModelsRoot)
+    }
 
     if (-not $Lightweight) {
         Write-Step "Installing the pinned core runtime and native SAM 2 / HQ-SAM 2"

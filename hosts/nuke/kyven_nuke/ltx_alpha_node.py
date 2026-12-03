@@ -1,0 +1,266 @@
+"""Nuke adapter for the server-owned LTX Alpha Gen sequence job."""
+from __future__ import annotations
+
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+from kyven_nuke import config, frame_range, input_cache
+from kyven_nuke import node as host
+from kyven_nuke.branding import add_node_branding
+from kyven_nuke.color_management import configure_source_exports, set_data_io
+from kyven_nuke.runtime import ensure_server
+
+
+def _cache(node: Any) -> Path:
+    folder = str(node["cache_root"].value()).strip()
+    if not folder:
+        raise ValueError("Choose a Cache Folder for the Alpha Gen shot.")
+    name = host._cache_path_component(node["alpha_name"].value(), "Matte Name")
+    version = host._cache_path_component(node["cache_version"].value(), "Version")
+    return Path(folder).expanduser().resolve() / name / version
+
+
+def source_pattern(node: Any) -> Path:
+    return _cache(node) / "_kyven_work" / node["kyven_uuid"].value() / "source.%04d.png"
+
+
+def mask_pattern(node: Any) -> Path:
+    return source_pattern(node).with_name("crop-alpha.%04d.png")
+
+
+def input_specs(node: Any, frame: int) -> list:
+    specs = [(node.node("KyvenSourceWrite"), Path(str(source_pattern(node)) % frame))]
+    if "crop_to_alpha" in node.knobs() and node["crop_to_alpha"].value():
+        guide = node.node("LTXMaskOnSource" if node.input(1) is not None else "Source")
+        support = node.node("LTXCropSupport")
+        if support.input(0) != guide:
+            support.setInput(0, guide)
+        specs.append((node.node("LTXCropAlphaWrite"), Path(str(mask_pattern(node)) % frame)))
+    return specs
+
+
+def ensure_crop_controls(node: Any) -> None:
+    """Upgrade saved groups in place, keeping their existing source and Read."""
+    nuke = host._nuke()
+    if "crop_to_alpha" not in node.knobs():
+        crop = nuke.Boolean_Knob("crop_to_alpha", "Crop to Input Alpha")
+        crop.setValue(False)
+        crop.setTooltip("Use the union of Mask alpha over the range, or Source alpha if Mask is disconnected.")
+        host._add_knob(nuke, node, crop)
+        host._place_knob_after(node, "crop_to_alpha", "working_size")
+    if "context_padding" not in node.knobs():
+        host._ensure_double_slider(node, "context_padding", "Context Padding (px)", 0, 1024, 128)
+        node["context_padding"].setTooltip("Source pixels to include around the shot's alpha bounds.")
+        host._place_knob_after(node, "context_padding", "crop_to_alpha")
+    node["context_padding"].setEnabled(bool(node["crop_to_alpha"].value()))
+    callback = node["knobChanged"]
+    if "crop_to_alpha" not in callback.value():
+        callback.setValue(callback.value() + "\nif nuke.thisKnob().name() == 'crop_to_alpha':\n"
+                          "    nuke.thisNode()['context_padding'].setEnabled(bool(nuke.thisKnob().value()))")
+    if node.node("LTXMaskOnSource") is None or node.node("LTXCropAlphaWrite") is None:
+        with node:
+            plate = node.node("Source")
+            mask = node.node("Mask") or nuke.nodes.Input(name="Mask", number=1)
+            if node.node("LTXMaskOnSource") is None:
+                # Export a roto drawn in project coordinates on the actual source format.
+                copy = nuke.nodes.Copy(name="LTXMaskOnSource", inputs=[plate, mask])
+                copy["from0"].setValue("rgba.alpha")
+                copy["to0"].setValue("rgba.alpha")
+            if node.node("LTXCropAlphaWrite") is None:
+                support = nuke.nodes.Expression(name="LTXCropSupport", inputs=[plate],
+                                                channel0="rgba.alpha", expr0="a > 0")
+                writer = nuke.nodes.Write(name="LTXCropAlphaWrite", inputs=[support], channels="alpha", file_type="png")
+                set_data_io(writer)
+
+
+def ensure_controls(node: Any) -> None:
+    ensure_crop_controls(node)
+    if "temporal_overlap" not in node.knobs():
+        nuke = host._nuke()
+        overlap = nuke.Enumeration_Knob("temporal_overlap", "Temporal Overlap", ["50%", "25%"])
+        overlap.setTooltip("Minimum overlap on the latent time grid. 25% can use fewer windows on long shots. "
+                           "A range that fits in one window is processed once at either setting.")
+        host._add_knob(nuke, node, overlap)
+        host._place_knob_after(node, "temporal_overlap", "temporal_window")
+
+
+def _attach(node: Any, result: dict) -> None:
+    read = node.node("LTXAlphaRead")
+    read["file"].setValue(Path(result["output_pattern"]).as_posix())
+    for key in ("first", "origfirst"):
+        read[key].setValue(result["first_frame"])
+    for key in ("last", "origlast"):
+        read[key].setValue(result["last_frame"])
+    set_data_io(read)
+    read["reload"].execute()
+    node["ltx_matte_ready"].setValue(True)
+    host._refresh_node_output(node, clear_cache=False)
+
+
+def _submit(name: str, payload: dict) -> None:
+    nuke = host._nuke()
+
+    def main_thread(function, *args):
+        if nuke.GUI:
+            return nuke.executeInMainThreadWithResult(function, args=args)
+        return function(*args)
+
+    def cancelled() -> bool:
+        return host._range_cancelled(name) or host._progress_cancelled(name) or host._operation_node(name) is None
+
+    def update(job: dict) -> None:
+        msg = job.get("progress_message") or job["status"]
+        host._update_progress(name, round(100 * job.get("progress", 0)), msg)
+        host._set_status(name, msg)
+
+    def complete(job: dict) -> None:
+        node = host._operation_node(name)
+        if node is None:
+            return
+        if job["status"] == "succeeded":
+            result = job["result"]
+            _attach(node, result)
+            source = "Cached" if result["cached"] else "Generated"
+            width, height = result["content_size"]
+            canvas_w, canvas_h = result["canvas"]
+            out_w, out_h = result["source_size"]
+            detail = f"{width}×{height} image, {canvas_w}×{canvas_h} canvas, {out_w}×{out_h} EXR"
+            windows = result["temporal_windows"]
+            detail += f", {windows} temporal window{'s' if windows != 1 else ''}"
+            if result["empty_guide"]:
+                detail += ", empty guide used full frame"
+            host._set_status(name, f"{source} matte for frames {result['first_frame']}–{result['last_frame']}. {detail}.")
+        else:
+            error = job.get("error") or {}
+            host._set_status(name, " ".join(filter(None, (host._job_error_text(job), error.get("suggested_action")))))
+
+    try:
+        client = ensure_server(progress_callback=lambda msg: main_thread(host._set_status, name, msg))
+        if main_thread(cancelled):
+            return
+        job_id = client.submit_ltx_alpha(payload)
+        main_thread(host._set_job_id, name, job_id, "Alpha Gen queued")
+        job = client.wait(job_id, timeout_seconds=None, poll_seconds=0.5,
+                          cancel_requested=lambda: main_thread(cancelled),
+                          progress_callback=lambda job: main_thread(update, job))
+        main_thread(complete, job)
+    except Exception as exc:  # noqa: BLE001 - report the job error to the Nuke panel
+        main_thread(host._set_status, name, f"Alpha Gen failed: {exc}")
+    finally:
+        main_thread(host._finish_progress, name)
+        main_thread(host._set_busy, name, False)
+
+
+def process(current: bool = False) -> None:
+    nuke = host._nuke()
+    node = nuke.thisNode()
+    name = node.fullName()
+    if not host._begin_node_operation(node):
+        return
+    with host._range_cancel_lock:
+        host._range_cancellations.discard(name)
+    submitted = False
+    try:
+        if node.input(0) is None:
+            raise ValueError("Connect an RGB plate to Source.")
+        ensure_controls(node)
+        first, last = (int(nuke.frame()),) * 2 if current else frame_range.resolve(nuke, node)
+        if not input_cache.prepare_range(nuke, node, first, last, cancelled=lambda: host._range_cancelled(name)):
+            return
+        payload = {"source_pattern": str(source_pattern(node)), "output_dir": str(_cache(node) / "mattes"),
+                   "first_frame": first, "last_frame": last, "fps": float(nuke.root()["fps"].value()),
+                   "window": int(node["temporal_window"].value()), "seed": int(node["seed"].value()),
+                   "overlap_percent": int(node["temporal_overlap"].value().rstrip("%")),
+                   "long_edge": int(node["working_size"].value())}
+        if node["crop_to_alpha"].value():
+            payload.update(crop_mode="auto", mask_pattern=str(mask_pattern(node)),
+                           context_padding=round(node["context_padding"].value()))
+        host._start_progress(name, "LTX Alpha Gen", "Starting Kyven Server")
+        if nuke.GUI:
+            threading.Thread(target=_submit, args=(name, payload), name="kyven-ltx-alpha", daemon=True).start()
+        else:
+            _submit(name, payload)
+        submitted = True
+    except Exception as exc:  # noqa: BLE001 - Nuke input preparation boundary
+        host._set_status(name, f"Alpha Gen: {exc}")
+    finally:
+        if not submitted:
+            host._finish_progress(name)
+            host._set_busy(name, False)
+
+
+def create_ltx_alpha_node() -> Any:
+    nuke = host._nuke()
+    source = next(iter(nuke.selectedNodes()), None)
+    node = nuke.nodes.Group()
+    node.setName("KyvenLTXAlphaGen", uncollide=True)
+    node["tile_color"].setValue(0x26374BFF)
+    node.addKnob(nuke.Tab_Knob("kyven", "LTX Alpha Gen"))
+    add_node_branding(node, nuke)
+
+    def knob(item: Any, value: Any, tooltip: str = "", hidden: bool = False) -> None:
+        node.addKnob(item)
+        item.setValue(value)
+        if tooltip:
+            item.setTooltip(tooltip)
+        if hidden:
+            item.setVisible(False)
+
+    knob(nuke.String_Knob("kyven_kind"), "ltx_alpha", hidden=True)
+    knob(nuke.String_Knob("kyven_uuid"), uuid.uuid4().hex, hidden=True)
+    knob(nuke.Boolean_Knob("ltx_matte_ready"), False, hidden=True)
+    knob(nuke.String_Knob("kyven_job_id"), "", hidden=True)
+    knob(nuke.Boolean_Knob("kyven_busy"), False, hidden=True)
+    knob(nuke.Enumeration_Knob("input_cache_scope", "", ["Frame Range"]), "Frame Range", hidden=True)
+    knob(nuke.Enumeration_Knob("output_mode", "Output", ["Source + Alpha", "Alpha", "Cutout", "Source"]),
+         "Source + Alpha", "Copy the generated alpha onto the original plate, inspect it, or premultiply.")
+    knob(nuke.Enumeration_Knob("working_size", "Working Long Edge", ["384", "640", "960", "1280", "1920"]),
+         "1920", "Maximum long edge after cropping. Smaller inputs keep native pixels. The model grid adds border padding.")
+    knob(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ["9", "17", "25", "33", "41", "49", "57"]),
+         "57", "Frames per overlapping guide and sampling window. The full range shares one noise field.")
+    knob(nuke.Int_Knob("seed", "Seed"), 42)
+    frame_range.add(nuke, node)
+    knob(nuke.Int_Knob("range_first", "First"), int(nuke.root()["first_frame"].value()))
+    knob(nuke.Int_Knob("range_last", "Last"), int(nuke.root()["last_frame"].value()))
+    frame_range.update(node)
+    frame_range.install_map_callback(node)
+    knob(nuke.File_Knob("cache_root", "Cache Folder"), (config.cache_dir() / "ltx-alpha").as_posix())
+    knob(nuke.String_Knob("alpha_name", "Matte Name"), node.name())
+    knob(nuke.String_Knob("cache_version", "Version"), "v001")
+    for key, label, action in (
+        ("cache_frames", "Cache Frames", "input_cache.cache_frames()"),
+        ("refresh_frames", "Refresh Frames", "input_cache.cache_frames(refresh=True)"),
+        ("process_frame", "Process Current Frame", "ltx_alpha_node.process(current=True)"),
+        ("process_range", "Process Frame Range", "ltx_alpha_node.process()"),
+        ("cancel", "Cancel", "node.cancel_current_job()"),
+        ("create_read", "Create Matte Read", "node.create_read_from_current_matte()"),
+    ):
+        module, call = action.split(".", 1)
+        command = f"__import__('kyven_nuke.{module}', fromlist=['{module}']).{call}"
+        node.addKnob(nuke.PyScript_Knob(key, label, command))
+    node["cancel"].setEnabled(False)
+    node.addKnob(nuke.Text_Knob("kyven_status", "Status", "Ready"))
+    host._ensure_server_controls(node)
+    with node:
+        plate = nuke.nodes.Input(name="Source", number=0)
+        nuke.nodes.Write(name="KyvenSourceWrite", inputs=[plate], file_type="png", channels="rgb")
+        read = nuke.nodes.Read(name="LTXAlphaRead", before="black", after="black", on_error="black")
+        set_data_io(read)
+        copied = nuke.nodes.Copy(name="LTXSourceAlpha", inputs=[plate, read])
+        copied["from0"].setValue("rgba.alpha")
+        copied["to0"].setValue("rgba.alpha")
+        visual = nuke.nodes.Shuffle(name="LTXShowAlpha", inputs=[copied])
+        for channel in ("red", "green", "blue", "alpha"):
+            visual[channel].setValue("alpha")
+        cutout = nuke.nodes.Premult(inputs=[copied])
+        output = nuke.nodes.Switch(inputs=[copied, visual, cutout, plate])
+        output["which"].setExpression("parent.ltx_matte_ready ? parent.output_mode : 3")
+        nuke.nodes.Output(inputs=[output])
+    node.setInput(0, source)
+    configure_source_exports(nuke, node, ("KyvenSourceWrite",))
+    ensure_controls(node)
+    if nuke.GUI:
+        nuke.show(node)
+    return node

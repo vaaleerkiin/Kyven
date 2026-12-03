@@ -50,6 +50,10 @@ local FLUX.2 Klein 4B Q4/LanPaint worker with shared Qwen3-4B prompt improvement
 It retains the existing lower-memory tools and has no ComfyUI dependency. See
 [Generative Fill](docs/GENERATIVE_FILL.md).
 
+The owner requested an optional LTX node group starting with [Alpha Gen](docs/LTX_ALPHA.md).
+Kyven Server schedules the video-only worker. The initial local setup uses existing INT8
+weights and the 57-frame temporal fusion workflow as its reference.
+
 The owner also authorized an experimental MOSS SFT INT8 + Edit backend on
 2026-11-25. It has a separate pinned runtime and quantized model bundle, keeps
 Klein available, and constrains known latents throughout LanPaint sampling.

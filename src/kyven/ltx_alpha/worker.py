@@ -1,0 +1,208 @@
+"""Kyven's video-only LTX worker. Invoked with the configured inference Python."""
+from __future__ import annotations
+
+import gc
+import importlib
+import json
+import logging
+import os
+import sys
+import tempfile
+import traceback
+import types
+import uuid
+from pathlib import Path
+
+SIGMAS = (1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0)
+
+
+def progress(fraction: float, message: str) -> None:
+    print("KYVEN " + json.dumps({"progress": fraction, "message": message}), flush=True)
+
+
+def initialize(core: Path) -> None:
+    sys.path.insert(0, str(core))
+    import comfy.options
+
+    # Configure the compute libraries without importing the application entry point.
+    sys.argv = [sys.argv[0], "--offline", "--disable-pinned-memory"]
+    comfy.options.enable_args_parsing()
+    import comfy_aimdo.control as aimdo
+    import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("The LTX INT8 worker requires an NVIDIA CUDA GPU.")
+    aimdo.init(simple_vram_headroom=None, nvml_pressure=True)
+    import comfy.memory_management
+    import comfy.model_management as mm
+    import comfy.model_patcher
+
+    devices = mm.get_all_torch_devices()
+    if not aimdo.init_devices((device.index, 0) for device in devices):
+        raise RuntimeError("LTX could not initialize dynamic VRAM offload in the local runtime.")
+    comfy.model_patcher.CoreModelPatcher = comfy.model_patcher.ModelPatcherDynamic
+    comfy.memory_management.aimdo_enabled = True
+    # Import the two inference modules and their relative dependencies only.
+    package = types.ModuleType("kyven_ltx_library")
+    package.__path__ = [str(core / "custom_nodes" / "ComfyUI-LTXVideo")]
+    sys.modules[package.__name__] = package
+
+
+def empty_conditioning(encoder: str, cache: Path) -> list:
+    import comfy.model_management as mm
+    import comfy.sd
+    import torch
+    from safetensors import SafetensorError, safe_open
+    from safetensors.torch import save_file
+
+    try:
+        with safe_open(str(cache), framework="pt", device="cpu") as saved:
+            data = json.loads(saved.metadata()["values"])
+            data.update({key: saved.get_tensor(key) for key in saved.keys()})  # noqa: SIM118 (safe_open)
+            return [[data.pop("cond"), data]]
+    except (OSError, ValueError, TypeError, KeyError, SafetensorError):
+        pass
+    progress(0.10, "Encoding the empty Alpha Gen prompt")
+    clip = comfy.sd.load_clip([encoder], clip_type=comfy.sd.CLIPType.LTXV)
+    data = clip.encode_from_tokens(clip.tokenize(""), return_dict=True)
+    tensors = {k: v.detach().cpu().contiguous() for k, v in data.items() if torch.is_tensor(v)}
+    values = {k: v for k, v in data.items() if k not in tensors}
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    temporary = cache.with_name(f".conditioning-{uuid.uuid4().hex}")
+    try:
+        save_file(tensors, str(temporary), metadata={"values": json.dumps(values)})
+        os.replace(temporary, cache)
+    finally:
+        temporary.unlink(missing_ok=True)
+    del data, clip
+    mm.unload_all_models()
+    gc.collect()
+    mm.soft_empty_cache()
+    return [[tensors.pop("cond"), {**values, **tensors}]]
+
+
+def guide_pixels(image, roi, content, canvas):
+    """Keep the original pixel grid until the selected working limit requires a reduction."""
+    import numpy as np
+    from PIL import Image
+
+    frame = image.crop(roi) if roi != (0, 0, *image.size) else image
+    if frame.mode != "RGB":
+        frame = frame.convert("RGB")
+    if frame.size != content:
+        frame = frame.resize(content, Image.Resampling.LANCZOS)
+    pixels = np.asarray(frame)
+    if content != canvas:
+        pixels = np.pad(pixels, ((0, canvas[1] - content[1]), (0, canvas[0] - content[0]), (0, 0)), mode="edge")
+    return pixels
+
+
+def source_matte(red, roi, content, source_size):
+    import numpy as np
+    from PIL import Image
+
+    left, top, right, bottom = roi
+    coverage = red[:content[1], :content[0]]
+    if not np.isfinite(coverage).all():
+        raise ValueError("Non-finite decoded alpha")
+    region_size = (right - left, bottom - top)
+    if content != region_size:
+        coverage = np.asarray(Image.fromarray(coverage).resize(region_size, Image.Resampling.BICUBIC))
+    coverage = coverage.clip(0, 1).astype(np.float16)
+    if region_size == source_size:
+        return coverage
+    matte = np.zeros((source_size[1], source_size[0]), dtype=np.float16)
+    matte[top:bottom, left:right] = coverage
+    return matte
+
+
+def run(job: dict) -> None:
+    initialize(Path(job["core"]))
+    import comfy.model_management as mm
+    import comfy.samplers
+    import comfy.sd
+    import comfy.utils
+    import numpy as np
+    import OpenEXR
+    import torch
+    from comfy_extras.nodes_lt import EmptyLTXVLatentVideo, LTXVConditioning
+    from PIL import Image
+
+    guide = importlib.import_module("kyven_ltx_library.iclora").LTXAddVideoICLoRAGuide
+    fusion = importlib.import_module("kyven_ltx_library.tiled_fusion_sampler").LTXVTiledFusionSampler
+    files = job["models"]
+    width, height = job["canvas"]
+    content = tuple(job["content_size"])
+    roi = tuple(job["processing_roi"])
+    source_size = tuple(job["source_size"])
+    first, last = job["first_frame"], job["last_frame"]
+    count = last - first + 1
+    padded = max(9, ((count - 1 + 7) // 8) * 8 + 1)
+    with torch.inference_mode():
+        cond = empty_conditioning(files["encoder"], Path(job["conditioning_cache"]))
+        positive, negative = LTXVConditioning.execute(cond, cond, job["fps"]).result
+        progress(0.18, "Loading the video VAE")
+        weights, metadata = comfy.utils.load_torch_file(files["vae"], return_metadata=True)
+        vae = comfy.sd.VAE(sd=weights, metadata=metadata)
+        vae.throw_exception_if_invalid()
+        del weights
+        empty = EmptyLTXVLatentVideo.execute(width, height, padded)[0]
+        # A file-backed guide lets the OS reclaim frames outside the current window.
+        with tempfile.TemporaryFile(dir=job["scratch"]) as backing:
+            pixels = np.memmap(backing, dtype=np.float32, mode="w+", shape=(padded, height, width, 3))
+            for index in range(count):
+                with Image.open(job["source_pattern"] % (first + index)) as image:
+                    frame = guide_pixels(image, roi, content, (width, height))
+                    np.divide(frame, 255.0, out=pixels[index], dtype=np.float32)
+            pixels[count:] = pixels[count - 1]
+            progress(0.24, "Encoding temporal guides")
+            positive, negative, latent = guide.execute(
+                positive, negative, vae, empty, torch.from_numpy(pixels), frame_idx=0,
+                strength=1.0, latent_downscale_factor=1, crop="disabled", use_tiled_encode=False,
+                tile_size=256, tile_overlap=64, use_streaming=True, tile_frames=job["window"],
+            ).result
+            del pixels
+        progress(0.34, "Loading the INT8 transformer and Alpha Gen adapter")
+        model = comfy.sd.load_diffusion_model(files["transformer"])
+        lora = comfy.utils.load_torch_file(files["adapter"], safe_load=True)
+        model, _ = comfy.sd.load_lora_for_models(model, None, lora, 1.0, 0)
+        del lora
+        progress(0.40, "Sampling Alpha Gen")
+
+        def step(value: int, total: int, preview: object, **kwargs: object) -> None:
+            progress(0.4 + 0.42 * value / max(1, total), f"Temporal fusion step {value}/{total}")
+
+        comfy.utils.set_progress_bar_global_hook(step)
+        samples = fusion().sample(
+            model, positive, negative, latent, torch.tensor(SIGMAS),
+            comfy.samplers.sampler_object("euler"), seed=job["seed"], cfg=1.0,
+            tile_width=width, tile_height=height, overlap_frac=0.5, blend_var=0.05,
+            grid_cycle=1, tile_frames=job["window"], vae=vae, canvas_device="auto",
+        )[0]["samples"]
+        comfy.utils.set_progress_bar_global_hook(None)
+        del model, latent, positive, negative
+        mm.unload_all_models()
+        gc.collect()
+        mm.soft_empty_cache()
+        progress(0.86, "Decoding the full video matte")
+        decoded = vae.decode(samples).reshape(-1, height, width, 3)
+        if len(decoded) != padded:
+            raise RuntimeError(f"VAE returned {len(decoded)} frames for {padded} inputs")
+        for i in range(count):
+            red = decoded[i, ..., 0].float().cpu().numpy()
+            matte = source_matte(red, roi, content, source_size)
+            path = Path(job["stage"]) / f"alpha.{first + i:04d}.exr"
+            OpenEXR.File({}, {"A": matte}).write(str(path))
+        progress(0.96, "Soft mattes written")
+        print("KYVEN " + json.dumps({"peak_torch_vram_mb": torch.cuda.max_memory_reserved() // 2**20}),
+              flush=True)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    try:
+        request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        run(request)
+    except Exception:  # noqa: BLE001 - retain worker diagnostics for the server
+        traceback.print_exc()
+        sys.exit(1)

@@ -5,8 +5,8 @@
 [Website](https://vaaleerkiin.github.io/Kyven/) · [Choose a tool](#real-examples) · [Combine the tools](#combine-the-tools) · [Install](#start-here) · [Documentation](docs/README.md)
 
 **Status:** active pre-alpha, developed primarily for Nuke on Windows. Inference
-stays on your workstation. Five nodes use a shared local server; standalone WAFT
-runs through Nuke's native Inference nodes.
+stays on your workstation. The shared local server also runs optional
+[LTX Alpha Gen](docs/LTX_ALPHA.md) for temporal mattes. Standalone WAFT runs through Nuke's native Inference nodes.
 
 ## Real examples
 

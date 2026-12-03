@@ -33,7 +33,7 @@ class CancellationToken:
         if self.is_cancelled:
             raise KyvenError(
                 code=ErrorCode.CANCELLED,
-                message="The segmentation job was cancelled.",
+                message="The Kyven job was cancelled.",
                 recoverable=True,
                 suggested_action="Run the job again when ready.",
             )

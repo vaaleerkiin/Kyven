@@ -46,6 +46,17 @@ def _state(node: Any, frame: int) -> dict:
     if "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "dlss":
         from kyven_nuke.dlss_inputs import snapshot_state
         state["dlss_input"] = snapshot_state(node, frame)
+    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "ltx_alpha":
+        source = node.input(0)
+        state["ltx_source"] = source.fullName() if source is not None else ""
+    return state
+
+
+def _snapshot_state(node: Any, frame: int, path: Path) -> dict:
+    state = _state(node, frame)
+    if "ltx_source" in state and path.name.startswith("crop-alpha."):
+        mask = node.input(1)
+        state["ltx_mask"] = mask.fullName() if mask is not None else None
     return state
 
 
@@ -58,7 +69,7 @@ def ready(node: Any, path: Path, frame: int | None = None) -> bool:
             return False
         recorded_frame = receipt["frame"]
         return ((frame is None or frame == recorded_frame)
-                and receipt.get("state") == _state(node, recorded_frame)
+                and receipt.get("state") == _snapshot_state(node, recorded_frame, path)
                 and path.stat().st_size > 0 and receipt.get("sha256") == cached_file_sha256(path))
     except (OSError, ValueError, TypeError):
         return False
@@ -89,7 +100,7 @@ def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
                     from kyven.cache_layout import copy_if_changed
                     copy_if_changed(legacy, path)
                 input_index.write(path, {"sha256": cached_file_sha256(path),
-                                         "state": _state(node, frame), "frame": frame})
+                                         "state": _snapshot_state(node, frame, path), "frame": frame})
                 break
     if not refresh and ready(node, path, frame):
         return False
@@ -112,7 +123,8 @@ def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
             from kyven_nuke.color_management import set_data_io
             set_data_io(writer)
     if path.suffix.lower() == ".png" and hasattr(writer, "knobs") and "compression" in writer.knobs():
-        writer["compression"].setValue(0)
+        # A binary crop guide compresses to a small fraction of a full-size frame.
+        writer["compression"].setValue(1 if path.name.startswith("crop-alpha.") else 0)
     # Invalidate first: a failed refresh must never leave an apparently valid old receipt.
     invalidate(path)
     from kyven_nuke import dlss_node
@@ -121,7 +133,7 @@ def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
     guarded(node)
     if not path.is_file() or path.stat().st_size == 0:
         raise RuntimeError(f"Input export did not create frame {frame}: {path.name}")
-    payload = {"sha256": cached_file_sha256(path), "state": _state(node, frame), "frame": frame}
+    payload = {"sha256": cached_file_sha256(path), "state": _snapshot_state(node, frame, path), "frame": frame}
     input_index.write(path, payload)
     return True
 
@@ -243,6 +255,9 @@ def _specs(node: Any, frame: int, first: int, last: int) -> list:
             else "inpaint" if "mask_grow" in node.knobs()
             else "refine" if "generate_trimap" in node.knobs() else "segment")
     inside = segment._inside
+    if kind == "ltx_alpha":
+        from kyven_nuke.ltx_alpha_node import input_specs
+        return input_specs(node, frame)
     if kind == "refine":
         from kyven_nuke import refine_node as adapter
         adapter._ensure_input_order(node)

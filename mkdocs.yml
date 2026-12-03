@@ -75,6 +75,7 @@ nav:
   - Tools:
       - Segment: SEGMENT.md
       - Refine: REFINE.md
+      - LTX Alpha Gen: LTX_ALPHA.md
       - Inpaint: INPAINT.md
       - Generative Fill: GENERATIVE_FILL.md
       - Mage: MAGE_FILL.md
@@ -102,6 +103,7 @@ nav:
           - Standalone WAFT: adr/0008-standalone-waft.md
           - Generative Fill: adr/0009-generative-fill.md
           - Mage compositing: adr/0010-mage-live-compositing.md
+          - LTX Alpha Gen: adr/0011-ltx-alpha-worker.md
 validation:
   links:
     anchors: warn

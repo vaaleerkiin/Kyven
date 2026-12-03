@@ -42,6 +42,7 @@ it must not be committed or logged.
 | `POST` | `/v1/jobs/generative-fill` | Queue local masked generation using Mage or FLUX/LanPaint |
 | `POST` | `/v1/jobs/prompt-enhance` | Improve a prompt with the shared Qwen3-4B weights |
 | `POST` | `/v1/jobs/dlss` | Queue optional local DLSS reconstruction with external motion/control guides |
+| `POST` | `/v1/jobs/ltx-alpha` | Queue [temporal Alpha Gen](LTX_ALPHA.md) using the offline LTX worker |
 | `POST` | `/v1/preview/trimap` | Build trimap on CPU without ViTMatte |
 | `POST` | `/v1/preview/refine-tiles` | Draw exact Refine RUN/SKIP tile plan on CPU; no model loading |
 | `POST` | `/v1/preview/mask-postprocess` | Rebuild matte from raw SAM output on CPU |
@@ -62,6 +63,11 @@ temporary file and activate atomically only after byte-size and SHA-256 verifica
 a managed cold start, Nuke reports the current startup phase and elapsed/timeout seconds in the node
 Status. On Windows the launcher scans listening ports once and contacts only detected older Kyven
 servers, avoiding a long sequential timeout across every historical port.
+
+At startup the server queries the NVIDIA driver for the total VRAM of the first visible CUDA device.
+This keeps PyTorch out of the server startup path on NVIDIA systems. When the driver query is
+unavailable, the server uses PyTorch for device detection. The model catalog shares one VRAM
+reading across all its entries.
 
 ### Generative Fill
 

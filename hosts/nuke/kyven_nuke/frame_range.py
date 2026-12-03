@@ -82,6 +82,9 @@ def upgrade_loaded():
             if "kyven_kind" in knobs and node["kyven_kind"].value() == "refine":
                 from .input_cache import ensure_controls
                 ensure_controls(node)
+            if "kyven_kind" in knobs and node["kyven_kind"].value() == "ltx_alpha":
+                from .ltx_alpha_node import ensure_controls
+                ensure_controls(node)
             if "source_range" in knobs and "planar" not in knobs and not node["knobChanged"].value():
                 install_map_callback(node)
 

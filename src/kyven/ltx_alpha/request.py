@@ -1,0 +1,96 @@
+"""A contiguous shot and its temporal inference settings."""
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from kyven.errors import ErrorCode, KyvenError
+
+
+def _sequence(value: str | Path, suffixes: set[str]) -> Path:
+    path = Path(value)
+    if (not path.is_absolute() or "%" in str(path.parent)
+            or not re.fullmatch(r"[^%]*%(?:0[1-9])?d[^%]*", path.name)
+            or path.suffix.lower() not in suffixes):
+        raise ValueError(f"Expected an absolute numbered sequence path, got {path}")
+    return path
+
+
+@dataclass(frozen=True)
+class AlphaRequest:
+    source_pattern: Path
+    output_dir: Path
+    first_frame: int
+    last_frame: int
+    fps: float = 24.0
+    long_edge: int = 1920
+    window: int = 57
+    seed: int = 42
+    crop_mode: str = "full"
+    mask_pattern: Path | None = None
+    context_padding: int = 128
+    overlap_percent: int = 50
+
+    @classmethod
+    def from_payload(cls, payload: dict) -> AlphaRequest:
+        try:
+            masks = payload.get("mask_pattern")
+            lossless = {".png", ".tif", ".tiff"}
+            request = cls(**{**payload, "source_pattern": _sequence(payload["source_pattern"], lossless | {".jpg", ".jpeg"}),
+                             "mask_pattern": _sequence(masks, lossless) if masks is not None else None,
+                             "output_dir": Path(payload["output_dir"])})
+            if not request.output_dir.is_absolute():
+                raise ValueError("Use an absolute output path")
+            if request.crop_mode not in ("full", "auto"):
+                raise ValueError("Crop mode must be full or auto")
+            if type(request.context_padding) is not int or request.context_padding < 0:
+                raise ValueError("Context padding must be a nonnegative number of source pixels")
+            for value in (request.first_frame, request.last_frame, request.window, request.long_edge, request.seed):
+                if type(value) is not int:
+                    raise ValueError("Frame bounds, window, working size and seed must be integers")
+            if request.last_frame < request.first_frame:
+                raise ValueError("Last frame precedes first frame")
+            if type(request.fps) not in (int, float) or not math.isfinite(request.fps) or not 0 < request.fps <= 1000:
+                raise ValueError("FPS must be positive and at most 1000")
+            if request.window not in (9, 17, 25, 33, 41, 49, 57):
+                raise ValueError("Choose a temporal window from 9 to 57 in increments of 8")
+            if type(request.overlap_percent) is not int or request.overlap_percent not in (25, 50):
+                raise ValueError("Choose a temporal overlap of 25 or 50 percent")
+            if not 64 <= request.long_edge <= 1920 or not 0 <= request.seed < 2**63:
+                raise ValueError("Working size must be 64–1920 pixels and seed must be a nonnegative 63-bit integer")
+            return request
+        except (TypeError, KeyError, ValueError) as exc:
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "Invalid Alpha Gen request.", str(exc), True,
+                             "Check the frame range, sequence path and inference settings.") from exc
+
+    def sources(self, pattern: Path | None = None) -> Iterator[Path]:
+        for frame in range(self.first_frame, self.last_frame + 1):
+            yield Path(str(pattern or self.source_pattern) % frame)
+
+    def inputs(self) -> Iterator[Path]:
+        yield from self.sources()
+        if self.crop_mode == "auto" and self.mask_pattern is not None:
+            yield from self.sources(self.mask_pattern)
+
+    def temporal_plan(self, percent: int) -> tuple[float, int]:
+        """Return the sampler overlap fraction and its evenly spaced window count."""
+        window_latents = (self.window - 1) // 8 + 1
+        # A fresh guide starts on an RGB frame shared with its predecessor.
+        fraction = max(percent / 100, 1 / window_latents)
+        stride_frames = (window_latents - int(window_latents * fraction)) * 8
+        extra_frames = max(0, self.last_frame - self.first_frame + 1 - self.window)
+        windows = 1 + (extra_frames + stride_frames - 1) // stride_frames
+        return fraction, windows
+
+    def working_sizes(self, size: tuple[int, int]) -> tuple[tuple[int, int], tuple[int, int]]:
+        """Fit once to the pixel budget. Grid alignment adds only removable border."""
+        limit = self.long_edge // 32 * 32
+        scale = min(1.0, limit / max(size), 1088 / min(size))
+        width, height = (max(1, round(axis * scale)) for axis in size)
+        return (width, height), (max(64, (width + 31) // 32 * 32), max(64, (height + 31) // 32 * 32))
+
+    def canvas(self, size: tuple[int, int]) -> tuple[int, int]:
+        return self.working_sizes(size)[1]

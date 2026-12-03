@@ -1,0 +1,95 @@
+# LTX Alpha Gen
+
+**Kyven → LTX → Alpha Gen** creates a soft foreground matte from an RGB plate. The model picks the subject from the footage. For a shot that needs a specific person selected by points, use [Segment](SEGMENT.md).
+
+## In Nuke
+
+1. Connect the original plate to **Source**. Choose **Global**, **Input** or **Custom** for the inclusive frame range.
+2. Set **Cache Folder**, **Matte Name** and **Version**. Click **Process Frame Range**. **Process Current Frame** is a quick single-image check.
+3. Use **Alpha** to inspect the matte in RGB, **Source + Alpha** for the original plate carrying the matte, and **Cutout** to inspect the premultiplied result. **Create Matte Read** exposes the half-float EXR sequence as a regular Nuke Read with one raw `A` channel at the source dimensions and frame numbers.
+4. After changing upstream pixels, use **Refresh Frames** before processing again. **Cache Frames** prepares the selected range on its own. The active render shows progress and supports cancellation. Completed mattes are readable after stopping the server or reopening the script.
+
+The Nuke adapter uses the shared project-color transform when exporting model RGB as sRGB. Only this model input undergoes the transform. **Source + Alpha** takes RGB and auxiliary channels from the connected plate, including HDR values.
+
+## Crop to Input Alpha
+
+Enable **Crop to Input Alpha** to spend inference time on the area around a rough matte. Connect the guide to **Mask**, or leave that socket empty to use the alpha on **Source**. The guide can be a loose roto shape. Alpha Gen uses the guide to locate the crop and predicts the silhouette from the RGB pixels within it.
+
+**Context Padding (px)** adds 128 source pixels on each side by default. Kyven takes the union of positive alpha across the requested frames, adds the padding and clips the box to the plate. The same box applies throughout the range, including frames where the guide is empty. The output EXR has the original size, with the predicted alpha at its source coordinates and zero outside the box. An entirely empty guide falls back to the full frame. An opaque full-frame guide also uses the full frame. A subject crossing most of the picture will give a larger crop.
+
+## Temporal Fusion settings
+
+The initial settings follow the 57-frame Alpha Gen Beta reference. The worker uses one full spatial tile, a shared noise field, Euler with eight fixed sigma steps, CFG 1, seed 42 and adapter strength 1. It encodes a fresh guide for each temporal window. It requests a full video VAE decode and reads the red channel as coverage, with white for foreground.
+
+**Working Long Edge** defaults to 1920 and acts as a maximum after cropping. The short-edge limit is 1088 pixels. Any region that fits both limits keeps its native pixel grid. The worker pads the right and bottom edges to multiples of 32, with a model minimum of 64 pixels per axis. For example, a 1280 × 720 plate uses a 1280 × 736 canvas. The worker strips those 16 extra rows on output. Regions over a limit are downsampled proportionally and their predicted matte is restored using bicubic filtering. The node status shows the image size used for inference and the padded canvas.
+
+**Temporal Window** defaults to 57. Reduce the window or the working-size limit to lower memory pressure. Reducing the working size also reduces detail. Changing the window can change the matte.
+
+**Temporal Overlap** defaults to **50%**. Choose **25%** to try fewer windows on a long shot. Each window of 57 input frames covers 8 positions on the model's compressed time grid. The planner rounds the requested share down to whole positions, keeps at least one, then spaces the windows evenly so the last one ends with the padded shot. The actual overlap can be larger.
+
+At window sizes of 9 and 17 frames, both settings request one shared position. A range that fits in one window also uses the same render at either setting. The Nuke status shows the window count.
+
+For a 105-frame shot with a window of 57, counting from frame 1, the settings produce these inclusive ranges.
+
+| Temporal Overlap | Windows | Shared source frames per adjacent pair |
+|---|---|---:|
+| 50% | 1–57, 25–81, 49–105 | 33 |
+| 25% | 1–57, 49–105 | 9 |
+
+At each of the eight denoising steps, every window predicts its next state from the shared latent sequence. The sampler averages those predictions using Gaussian weights, with more weight near the center of each window. At the first overlapping latent position of each later window, it keeps the earlier predictions. The combined sequence goes into the next step. The VAE decodes the final sequence into alpha frames after all eight steps. Reducing the overlap can change the silhouette near a join, especially during fast motion or occlusion.
+
+The worker repeats the final input to reach at least nine frames and a valid `8n+1` length, then trims the padding. Project FPS supplies the conditioning timebase. A current-frame render has different temporal context from the same frame rendered as part of a shot.
+
+On an RTX 4070 Laptop GPU with 8 GB VRAM, the same 57-frame 1920 × 1080 shot took 6 min 30 s at full frame and 2 min 17 s with the alpha crop. Including 128 pixels of context, the crop covered 623 × 1000 native pixels on a 640 × 1024 canvas. Peak memory reserved by PyTorch was 8086 MiB at full frame and 4128 MiB with the crop. Both runs wrote 57 full-resolution EXRs.
+
+On a separate nine-frame 853 × 479 plate, processing through the Nuke button took 85 s at full frame and 80 s with a 243 × 395 crop. Each uncached job starts a worker and loads the video models, which also takes time on small shots.
+
+## Local worker setup
+
+For a Windows portable installation, run the following from the Kyven repository. Replace the example path with the existing models folder.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/setup_ltx_alpha.py --models 'D:\path\to\ComfyUI\models'
+.\.venv\Scripts\kyven.exe ltx-alpha --status
+```
+
+Setup prepares a private inference Python and the required compute modules under `.runtime/ltx-alpha` from the local installation. It uses filesystem hard links for installed packages where supported and copies them across volumes. It records SHA-256 digests for four existing weight files and reads those files in place. The node only contacts Kyven Server. The worker imports inference libraries directly and runs offline.
+
+Setup compiles the Python modules used by the render worker into a Kyven-owned bytecode cache and encodes the empty prompt once with the local Gemma encoder. The first shot reads both caches. The embedding is shared across shots, crop settings, and temporal windows. Replacing the encoder or updating its tokenizer or text libraries selects a new embedding on the next setup.
+
+To include Alpha Gen when installing Kyven, run `.\install.ps1 -Model none -LtxModels 'D:\path\to\ComfyUI\models'` from the repository. Subsequent runs of `install.ps1` refresh an existing Alpha Gen installation automatically. To refresh just these caches, run `.\.venv\Scripts\python.exe scripts/setup_ltx_alpha.py --if-installed`.
+
+| Model role | File inside the selected models folder |
+| --- | --- |
+| Distilled transformer | `diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors` |
+| Video VAE | `vae/ltx-2.5-video-vae-conv-bf16.safetensors` |
+| Alpha Gen adapter | `loras/ltx-2.5-22b-ic-lora-alpha-gen-0.9.safetensors` |
+| Empty-prompt encoder | `text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot-v2.safetensors` |
+
+With an already prepared environment, `kyven ltx-alpha --link-models PATH --core COMPUTE_ROOT --python PYTHON_EXE` links it directly and prepares the same caches. Relink after replacing weights or updating the compute libraries. The CPU and 4 GB core Kyven providers remain available independently. This optional INT8 worker uses CUDA with dynamic weight offload and releases worker memory when the job ends. A long full-resolution shot also needs temporary disk space for the file-backed guide and RAM for the decoded video.
+
+## API and cache
+
+Submit an authenticated `POST /v1/jobs/ltx-alpha` request, or run `kyven ltx-alpha --request shot.json` with the same payload.
+
+```json
+{
+  "source_pattern": "D:/shot/model-rgb/plate.%04d.png",
+  "output_dir": "D:/shot/mattes",
+  "first_frame": 1001,
+  "last_frame": 1097,
+  "fps": 24.0,
+  "long_edge": 1920,
+  "window": 57,
+  "overlap_percent": 50,
+  "seed": 42
+}
+```
+
+Supply display-encoded RGB PNG, JPEG or TIFF frames at one size. To crop, pass `"crop_mode": "auto"` and optionally `"context_padding": 128` and an absolute `mask_pattern` such as `D:/shot/mask/guide.%04d.png`. Separate guides must match the source dimensions and frame numbering. The worker reads their alpha channel, or grayscale/red coverage for a guide stored without alpha. Omitting `mask_pattern` uses the embedded source alpha. The default `crop_mode` is `full`.
+
+Poll `GET /v1/jobs/{id}` or cancel via `POST /v1/jobs/{id}/cancel`. Set `overlap_percent` to 25 or 50. Omitting it uses 50. The result includes `output_pattern`, frame count, `temporal_windows`, `source_size`, `content_size` before padding, `canvas`, and `processing_roi` as left, top, right, bottom in top-left source coordinates with exclusive right and bottom. It also reports an empty-guide fallback and cache-hit status.
+
+The cache covers the whole shot. Source contents, active guide contents, crop and inference settings, and local model/runtime identities determine reuse. Completed sequences have immutable paths. A retry publishes a new sequence only after all frames have been written and verified, so an open Nuke Read can keep its existing path.
+
+Model behavior and terms are described in the [Alpha Gen model card](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen).
