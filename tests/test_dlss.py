@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from kyven.cache_layout import publish_cached_output
 from kyven.cache_manifest import manifest_path
 from kyven.cancellation import CancellationToken
 from kyven.client import KyvenClient, KyvenClientError
@@ -78,6 +79,26 @@ def test_color_managed_result_tags_model_space_in_float_exr(shot):
     with OpenEXR.File(str(request.output)) as result:
         assert result.header()["kyvenRgbSpace"] == "linear-rec709"
     np.testing.assert_array_equal(read_channels(request.output)["A"], original[..., 3])
+
+
+def test_return_to_previous_intensity_publishes_the_original_exr(shot):
+    request, _, provider, service = shot
+    first = replace(request, intensity=0.25)
+    public = request.output.with_name("artist.0001.exr")
+    result_a = service.run(first)
+    publish_cached_output(request.output, public)
+    original = public.read_bytes()
+    service.run(replace(request, intensity=1.0))
+    publish_cached_output(request.output, public)
+    assert public.read_bytes() != original
+    service.registry.register("other", SyntheticDlss)
+    warm = service.registry.activate("other")
+    restored = service.run(first)
+    publish_cached_output(request.output, public)
+    assert restored["metadata"]["cache_hit"] and len(provider.calls) == 2
+    assert service.registry.loaded_ids == ("other",) and not warm.unloaded
+    assert public.read_bytes() == original
+    assert json.loads(manifest_path(public).read_text())["cache_key"] == result_a["cache_key"]
 
 
 @pytest.mark.parametrize("mask_source", ["none", "source_alpha", "input"])

@@ -11,19 +11,33 @@ DEFAULT_SYSTEM_PROMPT = (
     "Keep additions modest and consistent. Do not invent objects, people, text, logos, "
     "camera changes or a new background unless requested. You cannot see the source image; "
     "do not claim to know its contents. For removal requests say to remove the selected "
-    "subject and reconstruct the existing background. Never replace it with a new subject. "
+    "subject and reconstruct the existing background when removal is the only requested action. "
+    "For combined edits, retain every requested addition and its placement. "
     "Keep the prompt under 120 words."
 )
+
+
+_REMOVE = re.compile(r"^\s*(?:(?:please|пожалуйста)[,\s]+)?"
+                     r"(?:remove|erase|delete|clean\s+up|убери|убрать|удали|удалить)\b", re.IGNORECASE)
+_PLACE = r"(?:add|insert|place|put|hang|добавь|добавить|вставь|поставь|поставить|повесь|повесить|нарисуй)"
+_NEXT_PLACEMENT = re.compile(
+    r"(?:\b(?:and|then|also|и|затем|потом)\s+|[.,;]\s*)(?:(?:then|also|затем|потом)\s+)?"
+    rf"(?:{_PLACE}|replace|замени)\b", re.IGNORECASE)
+
+
+def removal_with_addition(prompt: str) -> bool:
+    """Keep removal-only processing out of compound instructions."""
+    return bool(_REMOVE.match(prompt) and _NEXT_PLACEMENT.search(prompt))
 
 
 def mage_edit_operation(prompt: str) -> str:
     """Recognize explicit actions without running the text encoder."""
     action = re.sub(r"^\s*(?:please\s+|пожалуйста[,\s]+)?", "", prompt, flags=re.IGNORECASE)
-    if re.match(r"(?:remove|erase|delete|clean\s+up|убери|убрать|удали|удалить)\b", action, re.IGNORECASE):
-        return "remove"
+    if _REMOVE.match(prompt):
+        return "replace" if _NEXT_PLACEMENT.search(prompt) else "remove"
     if re.match(r"(?:replace|swap|замени|заменить)\b", action, re.IGNORECASE):
         return "replace"
-    if re.match(r"(?:add|insert|добавь|добавить|вставь)\b", action, re.IGNORECASE):
+    if re.match(rf"{_PLACE}\b", action, re.IGNORECASE):
         return "add"
     color_only = re.match(
         r"(?:recolou?r|tint|change\s+(?:only\s+)?the\s+colou?r\s+of|"

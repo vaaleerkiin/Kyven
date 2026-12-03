@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from threading import RLock
 from types import MethodType
@@ -90,10 +91,14 @@ class Sam2Provider(SegmentationProvider):
     @property
     def capabilities(self) -> ProviderCapabilities:
         checksum = self._checkpoint_checksum or self._calculate_checksum_if_present()
+        try:
+            runtime = version("HQ-SAM-2")
+        except PackageNotFoundError:
+            runtime = "unavailable"
         return ProviderCapabilities(
             provider_id=self._provider_id,
             display_name=self._display_name,
-            provider_version="1",
+            provider_version=f"1/hq-sam-2-{runtime}",
             model_family="hq-sam2" if self._hq else "sam2",
             model_variant=self._model_config,
             model_checksum=checksum,

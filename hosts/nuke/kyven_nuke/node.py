@@ -142,6 +142,15 @@ def _knob_value_at(knob: Any, frame: int, dimensions: int = 1) -> Any:
     return tuple(values)
 
 
+def _knob_setting_at(knob: Any, frame: int) -> Any:
+    """Sample a scalar setting with the same label or text representation as value()."""
+    if hasattr(knob, "enumName"):
+        return knob.enumName(int(knob.getValueAt(frame)))
+    if hasattr(knob, "evaluate"):
+        return knob.evaluate(frame) or ""
+    return _knob_value_at(knob, frame)
+
+
 def _collect_points(node: Any, kind: str, frame: int | None = None) -> list[tuple[float, float]]:
     enabled_knob = node[f"{kind}_enabled"]
     enabled = enabled_knob.value() if frame is None else _knob_value_at(enabled_knob, frame)
@@ -341,6 +350,11 @@ def prompt_knob_changed() -> None:
 def _defer_ui_action(function: Any, *args: Any) -> None:
     """Run structural knob updates after Nuke finishes the current knobChanged callback."""
 
+    if not _nuke().GUI:
+        # Terminal Nuke has no UI event loop to receive executeInMainThread.
+        function(*args)
+        return
+
     def dispatch() -> None:
         _nuke().executeInMainThread(function, args=args)
 
@@ -415,13 +429,7 @@ def _reload_confidence_trimap(node_name: str, status: str) -> None:
     node = _nuke().toNode(node_name)
     if node is None:
         return
-    node.begin()
-    try:
-        read = _nuke().toNode("KyvenConfidenceTrimapRead")
-        if read is not None and "reload" in read.knobs():
-            read["reload"].execute()
-    finally:
-        node.end()
+    _sync_confidence_trimap_read(node)
     node["kyven_status"].setValue(status)
 
 
@@ -780,10 +788,86 @@ def _set_matte_read(node: Any, output: str, first: int | None = None, last: int 
         node.end()
 
 
+def _release_segment_matte_file(node_name: str) -> None:
+    """Release the internal PNG reader before the worker replaces its frames on Windows."""
+    if os.name != "nt":
+        return
+    node = _operation_node(node_name)
+    read = node.node("KyvenMatteRead") if node is not None else None
+    if read is None or not read["file"].value():
+        return
+    previous = _nuke().String_Knob("kyven_previous_matte_file", "")
+    previous.setValue(read["file"].value())
+    previous.setVisible(False)
+    read.addKnob(previous)
+    read["file"].setValue("")
+    read["reload"].execute()
+    read.forceValidate()
+
+
+def _restore_segment_matte_file(node: Any) -> bool:
+    read = node.node("KyvenMatteRead")
+    if read is None or "kyven_previous_matte_file" not in read.knobs():
+        return False
+    previous = read["kyven_previous_matte_file"]
+    if not read["file"].value():
+        read["file"].setValue(previous.value())
+        read["reload"].execute()
+    read.removeKnob(previous)
+    return True
+
+
+def _finish_segment_processing(node_name: str) -> None:
+    node = _operation_node(node_name)
+    try:
+        if node is not None:
+            _restore_segment_matte_file(node)
+    finally:
+        _set_busy(node_name, False)
+
+
+def _trimap_display_path(source: Path, first: int | None, last: int | None) -> Path:
+    """Give Nuke a separate sequence so its PNG handles cannot lock worker outputs."""
+    from kyven.cache_layout import copy_if_changed
+
+    frames = ([_path_for_frame(source, frame) for frame in range(first, last + 1)]
+              if "%04d" in source.name and first is not None and last is not None else [source])
+    slot = 0
+    while True:
+        directory = source.parent / "trimap_display" / str(slot)
+        for frame in frames:
+            target = directory / frame.name
+            try:
+                if frame.is_file():
+                    copy_if_changed(frame, target)
+                elif target.exists():
+                    target.unlink()
+            except PermissionError as exc:
+                # A reader may still hold the previous display generation on Windows.
+                if Path(exc.filename2 or exc.filename or "") != target or not target.exists():
+                    raise
+                break
+        else:
+            return directory / source.name
+        slot += 1
+
+
+def _sync_confidence_trimap_read(node: Any) -> None:
+    read = node.node("KyvenConfidenceTrimapRead")
+    if read is None or not read["file"].value():
+        return
+    filename = Path(read["file"].value()).name
+    source = _cache_work_root(node) / filename
+    first, last = int(read["first"].value()), int(read["last"].value())
+    if source.is_file() or ("%04d" in filename and source.parent.is_dir()):
+        _set_confidence_trimap_read(node, str(source), first, last)
+
+
 def _set_confidence_trimap_read(
     node: Any, output: str, first: int | None = None, last: int | None = None
 ) -> None:
     nuke = _nuke()
+    output = _nuke_file_path(_trimap_display_path(Path(output), first, last))
     node.begin()
     try:
         read = nuke.toNode("KyvenConfidenceTrimapRead")
@@ -837,25 +921,6 @@ def _apply_result(node_name: str, job: dict[str, Any]) -> None:
     _refresh_node_output(node)
 
 
-def _apply_range_result(
-    node_name: str,
-    output_pattern: str,
-    first: int,
-    last: int,
-    average_score: float,
-) -> None:
-    node = _operation_node(node_name)
-    if node is None:
-        return
-    _set_matte_read(node, output_pattern, first, last)
-    trimap_pattern = _cache_work_root(node) / "confidence_trimap.%04d.png"
-    _set_confidence_trimap_read(node, _nuke_file_path(trimap_pattern), first, last)
-    node["kyven_status"].setValue(
-        f"Range {first}-{last} ready - average score {average_score:.3f}"
-    )
-    _refresh_node_output(node)
-
-
 def _apply_video_result(node_name: str, job: dict[str, Any]) -> None:
     node = _operation_node(node_name)
     if node is None:
@@ -889,6 +954,7 @@ def _submit_and_wait(node_name: str, payload: dict[str, Any]) -> None:
     nuke = _nuke()
     try:
         client = ensure_server(progress_callback=_server_progress(node_name))
+        nuke.executeInMainThreadWithResult(_release_segment_matte_file, args=(node_name,))
         job_id = client.submit_segment(payload)
         nuke.executeInMainThread(_set_job_id, args=(node_name, job_id))
         job = client.wait(job_id)
@@ -896,7 +962,7 @@ def _submit_and_wait(node_name: str, payload: dict[str, Any]) -> None:
     except Exception as exc:  # noqa: BLE001 - background boundary must report to the host UI
         nuke.executeInMainThread(_set_status, args=(node_name, f"Failed: {exc}"))
     finally:
-        nuke.executeInMainThread(_set_busy, args=(node_name, False))
+        nuke.executeInMainThread(_finish_segment_processing, args=(node_name,))
 
 
 def _submit_video_and_wait(node_name: str, payload: dict[str, Any]) -> None:
@@ -906,6 +972,7 @@ def _submit_video_and_wait(node_name: str, payload: dict[str, Any]) -> None:
     last_contact = started
     try:
         client = ensure_server(progress_callback=_server_progress(node_name))
+        nuke.executeInMainThreadWithResult(_release_segment_matte_file, args=(node_name,))
         job_id = client.submit_video(payload)
         nuke.executeInMainThread(_set_job_id, args=(node_name, job_id))
         nuke.executeInMainThread(
@@ -953,103 +1020,12 @@ def _submit_video_and_wait(node_name: str, payload: dict[str, Any]) -> None:
         nuke.executeInMainThread(_set_status, args=(node_name, f"Propagation failed: {exc}"))
     finally:
         nuke.executeInMainThread(_finish_progress, args=(node_name,))
-        nuke.executeInMainThread(_set_busy, args=(node_name, False))
+        nuke.executeInMainThread(_finish_segment_processing, args=(node_name,))
 
 
 def _range_cancelled(node_name: str) -> bool:
     with _range_cancel_lock:
         return node_name in _range_cancellations
-
-
-def _submit_range_and_wait(
-    node_name: str,
-    payloads: list[tuple[int, dict[str, Any]]],
-    output_pattern: str,
-    first: int,
-    last: int,
-) -> None:
-    nuke = _nuke()
-    scores: list[float] = []
-    started = time.monotonic()
-    try:
-        client = ensure_server(progress_callback=_server_progress(node_name))
-        total = len(payloads)
-        for position, (frame, payload) in enumerate(payloads, start=1):
-            if _range_cancelled(node_name):
-                nuke.executeInMainThread(
-                    _set_status,
-                    args=(node_name, f"Range cancelled before frame {frame}."),
-                )
-                return
-            job_id = client.submit_segment(payload)
-            nuke.executeInMainThread(_set_job_id, args=(node_name, job_id))
-            nuke.executeInMainThread(
-                _set_status,
-                args=(node_name, f"Segmenting frame {frame} ({position}/{total})..."),
-            )
-            cancellation_sent = False
-            job_started = time.monotonic()
-            while True:
-                job = client.job(job_id)
-                job_progress = float(job.get("progress", 0.0))
-                overall = (position - 1 + job_progress) / total
-                eta = _format_eta(time.monotonic() - started, overall)
-                nuke.executeInMainThread(
-                    _update_progress,
-                    args=(
-                        node_name,
-                        20 + round(overall * 79),
-                        f"Frame {frame} ({position}/{total}) | Segmenting | ETA {eta}",
-                    ),
-                )
-                cancelled = nuke.executeInMainThreadWithResult(
-                    _progress_cancelled,
-                    args=(node_name,),
-                )
-                if cancelled and not cancellation_sent:
-                    with _range_cancel_lock:
-                        _range_cancellations.add(node_name)
-                    client.cancel(job_id)
-                    cancellation_sent = True
-                if job["status"] in ("succeeded", "failed", "cancelled"):
-                    break
-                if time.monotonic() - job_started > 1800.0:
-                    raise RuntimeError(f"Timed out waiting for frame {frame}.")
-                time.sleep(0.2)
-            if job["status"] == "cancelled":
-                nuke.executeInMainThread(
-                    _set_status,
-                    args=(node_name, f"Range cancelled at frame {frame}."),
-                )
-                return
-            if job["status"] != "succeeded":
-                message = _job_error_text(job)
-                nuke.executeInMainThread(
-                    _set_status,
-                    args=(node_name, f"Frame {frame} failed: {message}"),
-                )
-                return
-            scores.append(float(job["result"]["score"]))
-            nuke.executeInMainThread(
-                _update_progress,
-                args=(
-                    node_name,
-                    20 + round(position / total * 79),
-                    f"Completed frame {frame} ({position}/{total})",
-                ),
-            )
-        average_score = sum(scores) / len(scores)
-        nuke.executeInMainThread(
-            _apply_range_result,
-            args=(node_name, output_pattern, first, last, average_score),
-        )
-    except Exception as exc:  # noqa: BLE001 - background boundary must report to the host UI
-        nuke.executeInMainThread(_set_status, args=(node_name, f"Range failed: {exc}"))
-    finally:
-        with _range_cancel_lock:
-            _range_cancellations.discard(node_name)
-        nuke.executeInMainThread(_finish_progress, args=(node_name,))
-        nuke.executeInMainThread(_set_busy, args=(node_name, False))
 
 
 def _set_job_id(node_name: str, job_id: str) -> None:
@@ -1478,12 +1454,8 @@ def delete_all_cache() -> None:
 
 
 def _cache_paths(node: Any, frame: int) -> tuple[Path, Path, Path]:
-    root = _cache_work_root(node)
-    return (
-        root / "source" / "tracking_pool" / f"{frame:05d}.jpg",
-        root / f"raw_matte.{frame:04d}.png",
-        _path_for_frame(_public_matte_pattern(node), frame),
-    )
+    source, raw, matte = _cache_patterns(node)
+    return (_path_for_frame(source, frame), _path_for_frame(raw, frame), _path_for_frame(matte, frame))
 
 
 def _cache_patterns(node: Any) -> tuple[Path, Path, Path]:
@@ -1518,7 +1490,7 @@ def _video_cache_paths(
 
 
 def _path_for_frame(pattern: Path, frame: int) -> Path:
-    return Path(str(pattern) % frame)
+    return pattern.with_name(pattern.name % frame)
 
 
 def _missing_sequence_frames(pattern: Path, first: int, last: int) -> list[int]:
@@ -1664,84 +1636,6 @@ def process_current_frame(node: Any | None = None, live: bool = False) -> None:
         target=_submit_and_wait,
         args=(node.fullName(), payload),
         name="kyven-nuke-submit",
-        daemon=True,
-    ).start()
-
-
-def process_frame_range() -> None:
-    nuke = _nuke()
-    node = nuke.thisNode()
-    source = node.input(0)
-    if source is None:
-        nuke.message("Kyven Segment requires a Source input.")
-        return
-    first, last = frame_range.resolve(nuke, node)
-    if last < first:
-        nuke.message("Kyven frame range requires Last to be greater than or equal to First.")
-        return
-    source_pattern, raw_matte_pattern, matte_pattern = _cache_patterns(node)
-    writer = _inside(node, "KyvenSourceWrite")
-    writer["file"].setValue(_nuke_file_path(source_pattern))
-    if not _begin_node_operation(node):
-        return
-    _disable_live_for_manual_process(node)
-    total = last - first + 1
-    node_name = node.fullName()
-    with _range_cancel_lock:
-        _range_cancellations.discard(node_name)
-    _start_progress(node_name, "Kyven Segment Frame Range", "Preparing source export")
-    node["kyven_status"].setValue(f"Exporting {total} source frames...")
-    try:
-        if not prepare_range(nuke, node, first, last, cancelled=lambda: _range_cancelled(node_name) or _progress_cancelled(node_name)):
-            _finish_progress(node_name)
-            _set_busy(node_name, False)
-            return
-
-        for index, frame in enumerate(range(first, last + 1), start=1):
-            if _range_cancelled(node_name) or _progress_cancelled(node_name):
-                node["kyven_status"].setValue(f"Range cancelled before frame {frame}.")
-                _finish_progress(node_name)
-                _set_busy(node_name, False)
-                return
-            _update_progress(
-                node_name,
-                2 + round(index / total * 18),
-                f"Exporting Source {frame} ({index}/{total})",
-            )
-            use_input(nuke, node, writer, frame)
-        _update_progress(node_name, 20, "Source frames exported")
-    except Exception as exc:  # noqa: BLE001 - host boundary must report useful context
-        _finish_progress(node_name)
-        _set_busy(node_name, False)
-        node["kyven_status"].setValue(f"Range export failed: {exc}")
-        nuke.message(f"Kyven range export failed:\n{exc}")
-        return
-
-    missing = _missing_sequence_frames(source_pattern, first, last)
-    if missing:
-        _finish_progress(node_name)
-        _set_busy(node_name, False)
-        node["kyven_status"].setValue(f"Range export failed: missing frame {missing[0]}.")
-        return
-
-    payloads = []
-    for frame in range(first, last + 1):
-        source_path = _path_for_frame(source_pattern, frame)
-        matte_path = _path_for_frame(matte_pattern, frame)
-        raw_matte_path = _path_for_frame(raw_matte_pattern, frame)
-        payload = _payload_for_paths(node, source, source_path, raw_matte_path, matte_path, frame)
-        if not payload["points"]:
-            _finish_progress(node_name)
-            _set_busy(node_name, False)
-            _set_status(node_name, f"Enable a positive or negative point on frame {frame}.")
-            return
-        payloads.append((frame, payload))
-
-    node["kyven_status"].setValue(f"Starting range {first}-{last}...")
-    threading.Thread(
-        target=_submit_range_and_wait,
-        args=(node_name, payloads, _nuke_file_path(matte_pattern), first, last),
-        name="kyven-nuke-range",
         daemon=True,
     ).start()
 
@@ -2441,7 +2335,7 @@ def _restyle_node_ui(node: Any) -> None:
         "negative_section": "NEGATIVE POINTS / AREAS TO REMOVE",
         "box_section": "PROCESSING ROI / MODEL CROP",
         "postprocess_section": "MASK POST-PROCESS",
-        "processing_section": "INDEPENDENT FRAME PROCESSING",
+        "processing_section": "PROCESSING",
         "tracking_section": "SAM 2 VIDEO TRACKING",
         "output_section": "OUTPUT",
         "cache_section": "CACHE",
@@ -2458,7 +2352,6 @@ def _restyle_node_ui(node: Any) -> None:
         "add_negative_point": "+ Negative Point",
         "remove_negative_point": "- Last Negative",
         "reset_prompts": "Reset ROI to Input",
-        "process_range": "Process Frame Range",
         "cancel": "Cancel",
         "set_key_frame": "Set Current as Key",
         "propagate_forward": "Forward \u2192",
@@ -2531,17 +2424,16 @@ def _restyle_node_ui(node: Any) -> None:
     if "live_help" in node.knobs():
         node["live_help"].setValue(
             "Live follows timeline and prompt / ROI edits asynchronously.<br>"
-            "Disable Live before range or tracking renders."
+            "Disable Live before starting video tracking."
         )
     from kyven_nuke.tooltips import apply_tooltips
     apply_tooltips(node, "segment")
 
 
 def _ensure_processing_layout(node: Any) -> None:
-    """Group independent current-frame and range actions in reading order."""
+    """Keep the still action and the bounds used by video tracking."""
 
     from kyven_nuke.input_cache import ensure_controls
-    ensure_controls(node)
     nuke = _nuke()
     if "current_processing_label" not in node.knobs():
         _add_knob(
@@ -2549,35 +2441,15 @@ def _ensure_processing_layout(node: Any) -> None:
             node,
             nuke.Text_Knob("current_processing_label", "", "<b>CURRENT FRAME</b>"),
         )
-    if "range_processing_label" not in node.knobs():
-        _add_knob(
-            nuke,
-            node,
-            nuke.Text_Knob("range_processing_label", "", "<b>FRAME RANGE</b>"),
-        )
-    anchor = "live_help" if "live_help" in node.knobs() else "live_mode"
-    for name in (
-        "current_processing_label",
-        "process_frame",
-        "range_processing_label",
-        "range_mode",
-        "range_first",
-        "range_last",
-        "input_cache_scope",
-        "cache_frames",
-        "refresh_frames",
-        "process_range",
-        "cancel",
-    ):
-        if name in node.knobs() and anchor in node.knobs():
-            _place_knob_after(node, name, anchor)
-            anchor = name
     if "process_range" in node.knobs():
-        node["process_range"].setFlag(nuke.STARTLINE)
+        node.removeKnob(node["process_range"])
+    if "range_processing_label" not in node.knobs():
+        _add_knob(nuke, node, nuke.Text_Knob("range_processing_label", "", "<b>TRACKING RANGE</b>"))
+    else:
+        node["range_processing_label"].setValue("<b>TRACKING RANGE</b>")
+    ensure_controls(node)
     if "cancel" in node.knobs():
         node["cancel"].clearFlag(nuke.STARTLINE)
-    from kyven_nuke.input_cache import update_scope_controls
-    update_scope_controls(node)
 
 
 def _ensure_output_controls(node: Any) -> None:
@@ -3038,6 +2910,9 @@ def upgrade_selected_segment_node() -> None:
     except Exception:  # noqa: BLE001 - Nuke raises when nothing is selected
         nuke.message("Select an existing Kyven Segment node first.")
         return
+    if "propagate_forward" not in node.knobs():
+        nuke.message("Select an existing Kyven Segment node first.")
+        return
     try:
         _ensure_output_controls(node)
         _ensure_cache_controls(node)
@@ -3101,8 +2976,13 @@ def repair_segment_nodes() -> None:
                 refine_nodes.append(node)
             if "propagate_forward" not in knobs or "kyven_uuid" not in knobs:
                 continue
+            if node_id not in _active_node_operations and _restore_segment_matte_file(node):
+                node["kyven_busy"].setValue(False)
+                node["kyven_job_id"].setValue("")
+                _set_operation_controls(node, False)
             _ensure_correction_controls(node)
             _ensure_tracking_polish_control(node)
+            _sync_confidence_trimap_read(node)
             _restyle_node_ui(node)
         except Exception:  # noqa: BLE001, S112 - one legacy node must not block the script
             continue
@@ -3276,7 +3156,7 @@ def create_segment_node() -> Any:
     )
     _ensure_postprocess_controls(node)
 
-    _add_section(nuke, node, "processing_section", "INDEPENDENT FRAME PROCESSING")
+    _add_section(nuke, node, "processing_section", "PROCESSING")
     _ensure_live_controls(node)
     _add_knob(
         nuke,
@@ -3309,15 +3189,6 @@ def create_segment_node() -> Any:
     last = nuke.Int_Knob("range_last", "Range Last")
     last.setValue(int(nuke.root().lastFrame()))
     _add_knob(nuke, node, last, start_line=False)
-    _add_knob(
-        nuke,
-        node,
-        nuke.PyScript_Knob(
-            "process_range",
-            "Process Frame Range",
-            "kyven_nuke.node.process_frame_range()",
-        ),
-    )
 
     _add_section(nuke, node, "tracking_section", "SAM 2 VIDEO TRACKING")
     key_frame = nuke.Int_Knob("key_frame", "Key Frame")

@@ -7,9 +7,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from kyven_nuke import frame_range
 from kyven import input_index
 from kyven.hashing import cached_file_sha256
+from kyven_nuke import frame_range
 from kyven_nuke.knob_tools import suspend_callbacks
 
 
@@ -34,6 +34,11 @@ def _state(node: Any, frame: int) -> dict:
         state["fill_model_mask_contract"] = "mage-input-alpha-positive-v2"
     if "qwen_system_prompt" in node.knobs():
         state["fill_mask_format_contract"] = "source-coordinate-canvas"
+        if "fill_expand_sampling" in node.knobs() and not node["fill_is_mage"].value():
+            expanded = _knob_value_at(node["fill_expand_sampling"], frame)
+            state["fill_expand_sampling"] = expanded
+            if not expanded:
+                state["mask_grow"] = 0
     if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"refine", "inpaint"}:
         state["mask_input_contract"] = "alpha-only-positive-v1"
         if node["kyven_kind"].value() == "refine":
@@ -148,9 +153,12 @@ def scope_changed(node: Any, knob_name: str) -> bool:
 
 @suspend_callbacks
 def update_scope_controls(node: Any) -> None:
-    """Range actions require an explicit scope selection; no confirmation dialog."""
+    """Keep the processing actions in sync with this node family's frame scope."""
     if "input_cache_scope" not in node.knobs():
         return
+    fixed_range = _fixed_range(node)
+    if fixed_range and node["input_cache_scope"].value() != "Frame Range":
+        node["input_cache_scope"].setValue("Frame Range")
     ranged = str(node["input_cache_scope"].value()) == "Frame Range"
     for name in ("process_range", "range_first", "range_last", "first_frame", "last_frame",
                  "range_processing_label"):
@@ -159,10 +167,16 @@ def update_scope_controls(node: Any) -> None:
     frame_range.update(node)
     for name in ("process_frame", "current_processing_label"):
         if name in node.knobs():
-            node[name].setVisible(not ranged)
+            node[name].setVisible(fixed_range or not ranged)
     from kyven_nuke.node import _place_knob_after
     anchor = "live_help" if "live_help" in node.knobs() else "live_mode"
-    _place_knob_after(node, "input_cache_scope", anchor)
+    if not fixed_range:
+        _place_knob_after(node, "input_cache_scope", anchor)
+
+
+def _fixed_range(node: Any) -> bool:
+    return ("kyven_kind" in node.knobs()
+            and node["kyven_kind"].value() in {"segment", "refine", "dlss"})
 
 
 @suspend_callbacks
@@ -170,8 +184,9 @@ def ensure_controls(node: Any) -> None:
     from kyven_nuke.node import _nuke, _place_knob_after
     nuke = _nuke()
     frame_range.upgrade(nuke, node)
+    scopes = ["Frame Range"] if _fixed_range(node) else ["Current Frame", "Frame Range"]
     definitions = [
-        ("Enumeration_Knob", "input_cache_scope", "Frame Scope", ["Current Frame", "Frame Range"]),
+        ("Enumeration_Knob", "input_cache_scope", "Frame Scope", scopes),
         ("PyScript_Knob", "cache_frames", "Cache Frames", None),
         ("PyScript_Knob", "refresh_frames", "Refresh Frames", None),
     ]
@@ -207,6 +222,16 @@ def ensure_controls(node: Any) -> None:
     for name in ("input_cache_scope", "cache_frames", "refresh_frames"):
         _place_knob_after(node, name, anchor)
         anchor = name
+    if _fixed_range(node):
+        node["input_cache_scope"].setVisible(False)
+        anchor = "live_help" if "live_help" in node.knobs() else "live_mode"
+        for name in ("range_processing_label", "range_mode", *frame_range.bounds_names(node),
+                     "cache_frames", "refresh_frames", "process_range", "cancel",
+                     "current_processing_label", "process_frame"):
+            if name in node.knobs():
+                _place_knob_after(node, name, anchor)
+                anchor = name
+        node["process_frame"].setFlag(nuke.STARTLINE)
     from kyven_nuke.tooltips import apply_tooltips
     apply_tooltips(node)
     update_scope_controls(node)

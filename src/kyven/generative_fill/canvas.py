@@ -8,6 +8,7 @@ from PIL import Image
 MAGE_DETAIL_THRESHOLD = 1024
 MAGE_DRAFT_SIZE = 768
 MAGE_REFERENCE_MAX_SIDE = 768
+FLUX_DRAFT_SIZE = 768
 
 
 def fill_canvases(
@@ -24,9 +25,9 @@ def fill_canvases(
 
 
 def mage_uses_draft(mask: Image.Image, canvas: tuple[int, int], operation: str,
-                    enabled: bool) -> bool:
+                    enabled: bool, *, threshold: int = MAGE_DETAIL_THRESHOLD) -> bool:
     """Drafts help broad removals. Thin or scattered edits need native sampling."""
-    if not enabled or operation != "remove" or max(canvas) <= MAGE_DETAIL_THRESHOLD:
+    if not enabled or operation != "remove" or max(canvas) <= threshold:
         return False
     bounds = mask.getbbox()
     if bounds is None:

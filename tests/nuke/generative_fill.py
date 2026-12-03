@@ -42,6 +42,7 @@ try:
     check("two active model choices", len(node["model"].values()) == 2)
     check("Mage experimental boundary controls hidden", not node["fill_seam_repair"].visible())
     check("Mage hides LanPaint controls", not node["thinking_steps"].visible())
+    check("Mage hides the FLUX background option", not node["flux_background_guide"].visible())
     check("Mage hides unused VAE tiling", not node["vae_tile_size"].visible())
     check("Mage hides Base guidance", not node["moss_guidance"].visible())
     check("single complete install action", node["install_fill_runtime"].label() == "Install / Repair Model")
@@ -72,6 +73,13 @@ try:
     node["model"].setValue(0)
     fill._ensure_model_control(node)
     check("FLUX still enables LanPaint", node["thinking_steps"].enabled())
+    check("FLUX offers background reconstruction", node["flux_background_guide"].visible())
+    check("background reconstruction starts off", not node["flux_background_guide"].value())
+    node["flux_background_guide"].setValue(True)
+    paths = [destination.with_name(f"{name}.png") for name in
+             ("source", "mask", "model-mask", "out", "processed", "patch")]
+    check("FLUX sends the selected background mode",
+          fill._payload(node, source, *paths, "alpha")["fill"].get("flux_background_guide") is True)
     check("FLUX keeps its qualified resolution range", node["working_size"].maximum() == 1024)
     check("FLUX shows LanPaint controls", node["thinking_steps"].visible())
     node["model"].setValue(fill.MODEL_LABELS[1])
@@ -101,6 +109,7 @@ try:
         destination.with_name("out.png"), destination.with_name("processed.png"),
         destination.with_name("patch.png"), "alpha")
     check("Mage payload bypasses LaMa model indexes", payload["model_id"] == fill.MAGE_PROVIDER_ID)
+    check("Mage ignores the saved FLUX background option", "flux_background_guide" not in payload["fill"])
     check("Mage uses standard edges without neural repair", payload["fill"]["seam_repair"] == "off" and payload["fill"]["seamless_blend"] == "off")
     node["mask_grow"].setValue(8)
     generated = nuke.nodes.Constant(format=fmt.name())
@@ -143,7 +152,10 @@ try:
     node["output_mode"].setValue(0)
     node["model"].setValue(0)
     fill._ensure_model_control(node)
-    check("FLUX ignores a hidden Mage blend margin", node.sample("rgba.red", 3.5, 8.5) == source.sample("rgba.red", 3.5, 8.5))
+    check("FLUX applies the same live expanded result mask",
+          abs(node.sample("rgba.red", 3.5, 8.5) - source.sample("rgba.red", 3.5, 8.5)) > .1)
+    check("FLUX still preserves Source beyond the expanded result mask",
+          node.sample("rgba.red", .5, 8.5) == source.sample("rgba.red", .5, 8.5))
     node["model"].setValue(fill.MODEL_LABELS[1])
     node["fill_blend_margin"].setValue(0)
     fill._ensure_model_control(node)

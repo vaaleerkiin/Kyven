@@ -4,8 +4,8 @@
 [Refine](REFINE.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
 **Kyven Segment is the main Kyven roto node.** It creates a binary alpha and a confidence trimap
-from positive and negative Viewer points. It supports one frame, independent frame ranges, and
-temporally consistent SAM 2 video tracking.
+from positive and negative Viewer points. Process the current frame to check a matte, or track
+the object across a sequence with SAM 2.
 
 ![Segment before and after on a single frame](images/demos/segment.gif)
 
@@ -21,7 +21,7 @@ temporally consistent SAM 2 video tracking.
 
 - [Quick start](#quick-start)
 - [Prompts](#prompts)
-- [Current frame, range, or tracking](#choose-a-processing-mode)
+- [Current frame or tracking](#choose-a-processing-mode)
 - [Video tracking and corrections](#sam-2-video-tracking)
 - [Seamless Key Frame](#seamless-key-frame)
 - [Processing ROI](#processing-roi)
@@ -42,7 +42,7 @@ temporally consistent SAM 2 video tracking.
 The first run loads the selected SAM model. Later frames and jobs reuse the resident provider until
 another model family is selected or the server is stopped.
 
-For an existing script, restart Nuke after updating Kyven and use **Kyven > Upgrade Selected Segment Node**. Hover over a control for its English explanation. See [input preparation](NUKE.md#input-preparation-and-processing) for caching and upstream edits.
+Reopening a saved script updates the Segment tracking controls. To update a node in an open script, use **Kyven > Upgrade Selected Segment Node**. See [input preparation](NUKE.md#input-preparation-and-processing) for caching and upstream edits.
 
 ## Inputs and controls
 
@@ -55,7 +55,7 @@ Segment has one Source input. Its main control groups are:
 | **Negative Points** | Remove nearby objects or background |
 | **Processing ROI** | Limit the pixels sent to SAM |
 | **Mask Post-Process** | Fill enclosed holes and build confidence trimap |
-| **Independent Frame Processing** | Process one frame or every frame independently |
+| **Processing** | Process or preview the current frame and choose the tracking range |
 | **SAM 2 Video Tracking** | Propagate temporally from a key frame |
 | **Output** | Choose alpha, cutout, trimap, or bypass |
 | **Cache** | Choose the public destination and version |
@@ -75,7 +75,7 @@ few points as possible, then add points only where the result is wrong.
 - The node supports up to 32 controls per point type.
 - New points inherit saved key/correction frames so the tracking setup stays coherent.
 
-Points are evaluated at the current frame for independent processing. During video tracking they
+For a single frame, the node reads the points at the playhead. During video tracking they
 are sampled at the primary key and at every saved correction frame.
 
 ## Choose a processing mode
@@ -83,12 +83,16 @@ are sampled at the primary key and at every saved correction frame.
 | Mode | How it works | Use it when |
 | --- | --- | --- |
 | **Process Current Frame** | Runs image segmentation at the playhead and replaces only that cached frame | Building or correcting a hero frame |
-| **Process Frame Range** | Runs every selected frame independently with the animated prompts/ROI | Temporal consistency is unnecessary or tracking fails |
 | **Forward / Backward / Both Directions** | Builds one SAM 2 video-memory state and propagates from the key | Normal roto sequences |
-| **Live Current Frame** | Debounced asynchronous refresh while moving or editing | Fast prompt setup; disable before ranges/tracking |
+| **Live Current Frame** | Refreshes the current matte while moving or editing points | Setting up prompts before tracking |
 
-Current Frame, Frame Range, and tracking all write the same public sequence. Processing one frame
-after tracking no longer disconnects or replaces the sequence Read; it updates only that frame.
+Under **Tracking Range**, **Range** starts at **Global** (the project range). Choose **Input** to follow Source, or **Custom** for a shorter tracking interval. Use **Process Current Frame** to test the playhead with the same prompts.
+
+Current Frame and tracking write the same public sequence. Processing one frame after tracking
+updates that frame and keeps the sequence connected to the same Read.
+
+On Windows, Segment releases its internal matte Read while the worker updates the PNGs. Cancelling
+or reopening a script saved during that update reconnects the previous sequence.
 
 Only one operation can run per node. Repeated clicks do not create concurrent model copies. The
 native progress window reports export/model stages, percentage, ETA, and cooperative cancellation.
@@ -114,6 +118,11 @@ loaded into the state regardless of which direction button starts the job.
 Nuke keeps high-quality JPEG inputs in the shared `_kyven_work/source/tracking_pool/`; tracking uses a temporary range view of that pool. Kyven
 offloads video frames and tracking state to system RAM where supported, writes lossless full-size PNG
 mattes, and preserves private SAM logits for confidence trimaps.
+
+On Windows, SAM 2 and HQ-SAM 2 use PyTorch's scaled dot-product attention
+dispatcher in the mask decoder and video memory. It selects a kernel for the
+actual tensors. On the RTX 4070 Laptop with the pinned PyTorch build, the
+256-wide memory heads run with fused memory-efficient CUDA attention.
 
 ### Seamless Key Frame
 
@@ -158,8 +167,11 @@ ROI improves focus and effective detail but does not guarantee proportional VRAM
 
 **Fill Enclosed Holes** removes black islands completely surrounded by foreground. It never expands
 the outer silhouette. **Max Hole Area (px)** limits the filled components; `0` means unlimited.
-Changing these controls rebuilds an existing result from the private raw matte on CPU and does not
-rerun SAM.
+Changing these controls rebuilds the result from the private raw matte on CPU.
+The full Windows runtime uses the native `sam2._C` extension for this pass. It
+preserves background connected to the frame edge and measures area in output pixels.
+During video tracking, SAM 2 also uses the extension on the model device for its
+internal low-resolution mask scores.
 
 ### Confidence Width
 
@@ -213,7 +225,8 @@ Segment uses three artist fields:
             ├── manifests/
             ├── raw_matte.1001.png
             ├── sam_logits.1001.npz
-            └── confidence_trimap.1001.png
+            ├── confidence_trimap.1001.png
+            └── trimap_display/      copies used by the Edge Guide Read
 ```
 
 The version root is intentionally clean for artists and applications that do not use Kyven. Two

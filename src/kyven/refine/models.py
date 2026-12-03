@@ -92,6 +92,7 @@ class RefineRequest:
 
     def cache_key(self, provider_version: str, model_checksum: str) -> str:
         payload = {
+            "tile_blend_version": 2,
             "guidance_version": "cattery-average-trimap-v3",
             "source_sha256": file_sha256(self.source),
             "mask_sha256": file_sha256(self.mask),

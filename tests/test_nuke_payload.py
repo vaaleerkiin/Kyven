@@ -88,7 +88,6 @@ from kyven_nuke.refine_node import (
     _payload as refine_node_payload,
 )
 from kyven_nuke.runtime import (
-    HQ_SAM2_RUNTIME_URL,
     _listener_pids,
     _listening_legacy_ports,
     _runtime_install_command,
@@ -1043,9 +1042,8 @@ TCP 127.0.0.1:8766 0.0.0.0:0 ESTABLISHED 13"""
         command = _runtime_install_command("hq-sam2", executable)
 
         self.assertEqual(command[0], str(executable))
-        self.assertIn("--no-deps", command)
-        self.assertIn("--force-reinstall", command)
-        self.assertEqual(command[-1], HQ_SAM2_RUNTIME_URL)
+        self.assertEqual(command[1], "-I")
+        self.assertEqual(Path(command[-1]).name, "setup_sam2.py")
 
     def test_missing_catalog_runtime_is_installed_and_verified(self) -> None:
         probe_missing = mock.Mock(returncode=1)
@@ -1063,7 +1061,7 @@ TCP 127.0.0.1:8766 0.0.0.0:0 ESTABLISHED 13"""
             ):
                 changed = ensure_model_runtime("hq-sam2")
         self.assertTrue(changed)
-        self.assertEqual(install.call_args.args[0][-1], HQ_SAM2_RUNTIME_URL)
+        self.assertEqual(Path(install.call_args.args[0][-1]), Path(directory) / "scripts/setup_sam2.py")
 
     def test_nuke_file_paths_use_forward_slashes(self) -> None:
         path = _nuke_file_path(Path("D:/Kyven/.runtime/source.1.png"))

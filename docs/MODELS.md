@@ -62,7 +62,9 @@ then moved atomically into the model directory. Every entry records its source a
 Inside Nuke, use `Kyven > Model Manager...` or the **Model Manager...** button in any Kyven node.
 It lists all catalog models with task, download size, installation state, and a VRAM warning. Model
 downloads run outside the Nuke UI thread with a progress window and Cancel button. Removing a model
-waits for active inference to finish, unloads it safely, and deletes only its verified checkpoint.
+waits for active inference to finish and unloads the model. You can cancel during that wait and
+keep the installed files. Once removal starts, the manager deletes the catalog entry's checkpoint,
+including tracking checkpoints in the `tapir` subfolder.
 
 ## Refine catalog
 

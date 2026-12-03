@@ -183,7 +183,7 @@ class JobManager:
         except Exception:
             with self._lock:
                 self._jobs.pop(record.job_id, None)
-                self._active_fingerprints.pop(fingerprint, None)
+                self._release_fingerprint(record)
             raise
         return record.job_id
 
@@ -815,10 +815,10 @@ class JobManager:
                     message=f"Kyven job was not found: {job_id}",
                 )
             record.cancellation.cancel()
+            self._release_fingerprint(record)
             if record.status is JobStatus.QUEUED:
                 record.status = JobStatus.CANCELLED
                 record.finished_at = time.time()
-                self._release_fingerprint(record)
             return record.snapshot()
 
     def shutdown(self) -> None:

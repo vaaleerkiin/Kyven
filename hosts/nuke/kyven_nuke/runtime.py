@@ -31,11 +31,6 @@ _server_state = {
     "elapsed_seconds": 0.0,
 }
 
-HQ_SAM2_RUNTIME_URL = (
-    "HQ-SAM-2 @ https://github.com/SysCV/sam-hq/archive/"
-    "e696978d60352dc9a26b12631cd91781502c6546.zip#subdirectory=sam-hq2"
-)
-
 
 class RuntimeInstallCancelled(RuntimeError):
     """Raised when the artist cancels an optional model runtime installation."""
@@ -48,11 +43,13 @@ class ServerStartCancelled(RuntimeError):
 def _runtime_probe(runtime_id: str) -> str:
     if runtime_id == "tracking":
         return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
-                "reset_inherited_dll_directory(); import cv2, OpenEXR, torch, torchvision; "
-                "from tapnet.torch.tapir_model import TAPIR; "
-                "from tapnet.tapnextpp.votsp2026.model import TAPNextPP")
+                "reset_inherited_dll_directory(); "
+                "from kyven.runtime_checks import check_tracking; check_tracking()")
     if runtime_id == "base":
-        return "from kyven.server.bootstrap import reset_inherited_dll_directory; reset_inherited_dll_directory(); import numpy, PIL, onnxruntime, cv2, OpenEXR; import kyven.server.app"
+        return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
+                "reset_inherited_dll_directory(); import numpy, PIL, onnxruntime, cv2, OpenEXR; "
+                "from kyven.runtime_checks import check_opencv; check_opencv(); "
+                "from scipy.sparse.linalg import splu; import kyven.server.app")
     if runtime_id == "mage-fill":
         executable = config.runtime_dir() / "mage-fill/venv" / (
             "Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -65,11 +62,15 @@ def _runtime_probe(runtime_id: str) -> str:
         return ("import subprocess; subprocess.run([" + repr(str(executable)) +
                 ", '-I', " + repr(str(config.root() / "scripts/setup_moss_fill.py")) +
                 ", '--check'], check=True)")
-    if runtime_id == "core":
+    if runtime_id in {"core", "hq-sam2"}:
+        # Compare with this checkout's wheel, including when .venv still contains
+        # an older Kyven whose SAM package passes the old native hole-fill probe.
+        setup = str(config.root() / "scripts/setup_sam2.py")
+        core = ("import torch, onnxruntime, timm, cv2; from scipy.sparse.linalg import splu; "
+                "from transformers import VitMatteForImageMatting; ") if runtime_id == "core" else ""
         return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
-                "reset_inherited_dll_directory(); import torch, onnxruntime, timm; "
-                "from transformers import VitMatteForImageMatting; "
-                "from sam2.build_sam import build_sam2, build_sam2_hq_video_predictor")
+                f"reset_inherited_dll_directory(); {core}"
+                f"import runpy; runpy.run_path({setup!r})['check_runtime']()")
     if runtime_id == "generative-fill":
         executable = config.runtime_dir() / "generative-fill/venv" / (
             "Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -79,11 +80,6 @@ def _runtime_probe(runtime_id: str) -> str:
     if runtime_id == "dlss":
         return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
                 "reset_inherited_dll_directory(); import OpenEXR; assert hasattr(OpenEXR, 'File')")
-    if runtime_id == "hq-sam2":
-        return (
-            "from sam2.build_sam import build_sam2_hq_video_predictor; "
-            "from sam2.modeling.sam2_hq_base import SAM2HQBase"
-        )
     raise RuntimeError(f"Unknown Kyven model runtime: {runtime_id}")
 
 
@@ -110,17 +106,7 @@ def _runtime_install_command(runtime_id: str, executable: Path) -> list[str]:
         return [str(executable), "-m", "pip", "install", "--disable-pip-version-check", "OpenEXR==3.4.14"]
     if runtime_id != "hq-sam2":
         raise RuntimeError(f"Unknown Kyven model runtime: {runtime_id}")
-    return [
-        str(executable),
-        "-m",
-        "pip",
-        "install",
-        "--disable-pip-version-check",
-        "--no-build-isolation",
-        "--no-deps",
-        "--force-reinstall",
-        HQ_SAM2_RUNTIME_URL,
-    ]
+    return [str(executable), "-I", str(config.root() / "scripts/setup_sam2.py")]
 
 
 def _probe_runtime(executable: Path, runtime_id: str) -> bool:

@@ -8,9 +8,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
 import kyven_nuke  # noqa: F401
 import nuke
-from kyven_nuke import dlss_node, generative_fill_node, inpaint_node, refine_node
+from kyven_nuke import dlss_node, frame_range, generative_fill_node, inpaint_node, refine_node
 from kyven_nuke import node as segment
-from kyven_nuke import frame_range
 
 destination = Path(os.environ["KYVEN_NODE_CONSISTENCY_REPORT"])
 fmt = nuke.addFormat("48 32 0 0 48 32 1 NodeConsistency")
@@ -46,10 +45,24 @@ for kind, create in factories:
     for x, y in ((2.5, 3.5), (24.5, 16.5), (45.5, 27.5)):
         for channel in ("rgba.red", "rgba.green", "rgba.blue", "rgba.alpha"):
             assert current.sample(channel, x, y) == source.sample(channel, x, y), (kind, channel)
-    assert current["input_cache_scope"].value() == "Current Frame", kind
-    assert current["process_frame"].visible() and not current["process_range"].visible(), kind
-    current["input_cache_scope"].setValue("Frame Range")
-    assert current["process_range"].visible() and not current["process_frame"].visible(), kind
+    fixed_range = kind in {"Segment", "Refine", "DLSS"}
+    if fixed_range:
+        assert current["input_cache_scope"].value() == "Frame Range", kind
+        assert not current["input_cache_scope"].visible(), kind
+        assert current["process_frame"].visible(), kind
+        if kind == "Segment":
+            assert "process_range" not in current.knobs()
+            assert all(current[name].visible() for name in
+                       ("propagate_forward", "propagate_backward", "propagate_both"))
+        else:
+            assert current["process_range"].visible(), kind
+            names = list(current.knobs())
+            assert names.index("process_range") < names.index("process_frame"), kind
+    else:
+        assert current["input_cache_scope"].value() == "Current Frame", kind
+        assert current["process_frame"].visible() and not current["process_range"].visible(), kind
+        current["input_cache_scope"].setValue("Frame Range")
+        assert current["process_range"].visible() and not current["process_frame"].visible(), kind
     assert current["range_mode"].visible() and current["range_mode"].value() == "Global", kind
     first, last = frame_range.bounds_names(current)
     assert not current[first].visible(), kind
@@ -69,8 +82,9 @@ for kind, create in factories:
     from kyven_nuke.input_cache import ensure_controls
     ensure_controls(current)
     assert current["input_cache_scope"].value() == "Frame Range", kind
-    current["input_cache_scope"].setValue("Current Frame")
-    assert not current["process_range"].visible() and current["process_frame"].visible(), kind
+    if not fixed_range:
+        current["input_cache_scope"].setValue("Current Frame")
+        assert not current["process_range"].visible() and current["process_frame"].visible(), kind
     assert segment._begin_node_operation(current), kind
     assert not current["process_frame"].enabled() and current["cancel"].enabled(), kind
     segment._set_busy(current.fullName(), False)
@@ -80,11 +94,37 @@ for kind, create in factories:
                     "cache_controls": True, "server_controls": True, "busy_controls": True})
 assert len({item["uuid"] for item in records}) == len(records)
 graph = destination.with_suffix(".nk")
+legacy = nuke.toNode(records[0]["name"])
+legacy.addKnob(nuke.PyScript_Knob("process_range", "Process Frame Range"))
+if os.name == "nt":
+    published = destination.with_name("published.0001.png")
+    replacement = destination.with_name("replacement.png")
+    writer = nuke.nodes.Write(inputs=[source], file=published.as_posix())
+    nuke.execute(writer, 1, 1)
+    segment._set_matte_read(legacy, published.as_posix(), 1, 1)
+    read = legacy.node("KyvenMatteRead")
+    segment._release_segment_matte_file(legacy.fullName())
+    assert not read["file"].value()
+    replacement.write_bytes(published.read_bytes())
+    os.replace(replacement, published)
+    segment._finish_segment_processing(legacy.fullName())
+    assert read["file"].value() == published.as_posix()
+    assert "kyven_previous_matte_file" not in read.knobs()
+    segment._release_segment_matte_file(legacy.fullName())
+    legacy["kyven_busy"].setValue(True)
+    segment._set_operation_controls(legacy, True)
 nuke.scriptSaveAs(graph.as_posix(), overwrite=1)
 nuke.scriptClear()
 nuke.scriptOpen(graph.as_posix())
+segment.repair_segment_nodes()
 for item in records:
     current = nuke.toNode(item["name"])
+    if item["kind"] == "Segment":
+        assert "process_range" not in current.knobs()
+        assert current["propagate_both"].visible()
+        if os.name == "nt":
+            assert current.node("KyvenMatteRead")["file"].value() == published.as_posix()
+            assert current["propagate_both"].enabled() and not current["cancel"].enabled()
     assert frame_range.resolve(nuke, current) == (-4, 12)
     assert current["kyven_uuid"].value() == item["uuid"]
     assert current["output_mode"].value() == item["bypass"]

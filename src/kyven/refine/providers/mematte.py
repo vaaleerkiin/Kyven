@@ -169,7 +169,7 @@ class MEMatteProvider(RefinementProvider):
             cancellation.report_progress(0.18, "Loading MEMatte model" if loading
                                          else "Reusing loaded MEMatte model")
             self._load(request)
-        alpha = infer_tiles(image, trimap, plan, request.tile_overlap,
+        alpha = infer_tiles(image, trimap, plan,
                             lambda rgb, guide: self._infer(rgb, guide, request, cancellation),
                             cancellation)
         return RefinePrediction(

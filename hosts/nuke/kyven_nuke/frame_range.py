@@ -79,6 +79,9 @@ def upgrade_loaded():
         if ("kyven" in knobs and ("input_cache_scope" in knobs or
                                   ("source_range" in knobs and "reference" in knobs))):
             upgrade(nuke, node)
+            if "kyven_kind" in knobs and node["kyven_kind"].value() == "refine":
+                from .input_cache import ensure_controls
+                ensure_controls(node)
             if "source_range" in knobs and "planar" not in knobs and not node["knobChanged"].value():
                 install_map_callback(node)
 

@@ -236,13 +236,15 @@ def run():
         knob.setValueAt(first_value, 1, 0)
         knob.setValueAt(last_value, 2, 0)
     nuke.frame(1)
+    segment["key_frame"].setValue(1)
+    node._set_correction_frames(segment, {2})
     with patch.object(nuke, "thisNode", return_value=segment), patch.object(node.threading, "Thread") as start:
-        node.process_frame_range()
-    payloads = start.call_args.kwargs["args"][1]
-    check("Segment sends animated points per frame",
-          [(frame, data["points"][0]["x"]) for frame, data in payloads] == [(1, 4), (2, 8)])
-    check("Segment sends animated processing ROI per frame",
-          [(frame, data["roi"]["x0"]) for frame, data in payloads] == [(1, 1), (2, 3)])
+        node.propagate_video("both")
+    tracking = start.call_args.kwargs["args"][1]
+    check("Segment sends key and correction points to tracking",
+          [(c["frame"], c["points"][0]["x"]) for c in tracking["corrections"]] == [(1, 4), (2, 8)])
+    check("Segment sends animated processing ROI to tracking",
+          [(r["frame"], r["x0"]) for r in tracking["rois"]] == [(1, 1), (2, 3)])
     node._finish_progress(segment.fullName())
     node._set_busy(segment.fullName(), False)
     segment["knobChanged"].setValue(callback)
@@ -259,6 +261,13 @@ def run():
     from kyven_nuke import generative_fill_node as fill_adapter
     fill = fill_adapter.create_generative_fill_node()
     fill["knobChanged"].setValue("")
+    fill["model"].setValue(fill_adapter.MODEL_LABELS[0])
+    fill["prompt"].setValue("Remove object on frame [frame]")
+    for name, first, last in (("seed", 11, 22), ("context_padding", 8, 25),
+                              ("fill_expand_sampling", False, True), ("fill_mask_overlap", 16, 32)):
+        fill[name].setAnimated()
+        fill[name].setValueAt(first, 1)
+        fill[name].setValueAt(last, 2)
     fill["crop_mode"].setValue("manual")
     fill["processing_roi"].setValue([0, 0, 12, 10])
     fill["processing_roi"].setAnimated(0)
@@ -268,6 +277,9 @@ def run():
                 test_path, test_path, test_path, "alpha", frame=frame) for frame in (1, 2)]
     check("Fill animated ROI reaches each frame",
           [payload["roi"]["x0"] for payload in payloads] == [1, 3])
+    check("Fill samples all animated settings at the requested frame",
+          [(p["fill"]["prompt"], p["fill"]["seed"], p["context_padding"], p["fill"]["mask_overlap"])
+           for p in payloads] == [("Remove object on frame 1", 11, 8, 0), ("Remove object on frame 2", 22, 25, 32)])
 
     dlss = dlss_node.create_dlss_node()
     dlss['live_mode'].setValue(False)

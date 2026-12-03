@@ -180,7 +180,7 @@ Compare representative shot details before committing to a range.
 
 [Source](docs/images/examples/dlss-car-source.png) · [DLSS result](docs/images/examples/dlss-car-result.png)
 
-Frame 570 compares the incoming 4K composite with the cached single-frame DLSS render. Inspect the smoke against the sky, the flames around the doors and the edge of the hood.
+The wipe shows the same burning-car frame before and after DLSS reconstruction. Both images are 3840 × 2160.
 
 **Start:** install **Kyven DLSS Runtime**, connect Source and **Process Current
 Frame**. For temporal correction across a shot, connect valid current-to-previous
@@ -207,14 +207,16 @@ See the [visual workflow guide](docs/NODES.md) and
 
 ## Start here
 
-| Tool | What comes with the repository | First-use setup |
+| Tool | Included in the repository | Setup before first use |
 | --- | --- | --- |
+| [Segment](docs/SEGMENT.md) | SAM 2 segmentation and video tracking | Install a SAM 2 variant in Model Manager. |
+| [Refine](docs/REFINE.md) | Trimap preparation and matting providers | Install a matting model such as ViTMatte Small. |
+| [Inpaint](docs/INPAINT.md) | LaMa object-removal providers | Install a LaMa model such as LaMa ONNX Fast. |
+| [Generative Fill](docs/GENERATIVE_FILL.md) | Mage and FLUX masked editing workers | Choose a model and click **Install / Repair Model**. Mage is the factory default. |
 | [Point Tracker](docs/TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
 | [Planar Tracker](docs/TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
-| WAFT SmartVector | Complete Cattery folder and two Git LFS models | Clone with Git LFS, connect the Nuke plugin path; no server or Model Manager |
-| DLSS | Kyven worker, shim and runtime metadata | Install **Kyven DLSS Runtime** in Model Manager; a plain Git clone downloads the NVIDIA component during that setup |
-| Segment, Refine, Inpaint | Node code and selectable model catalogs | Install the desired model variants through the installer or Model Manager |
-| Generative Fill | Mage-Flow Edit Turbo with live Lab Color Match and FLUX.2 Klein | Mage is the default; Install / Repair Model prepares its complete setup; see [Mage](docs/MAGE_FILL.md) |
+| [WAFT SmartVector](docs/WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |
+| [DLSS](docs/DLSS.md) | RTX reconstruction worker, shim and runtime metadata | On Windows with NVIDIA RTX, install **Kyven DLSS Runtime** in Model Manager. |
 
 Full preview ZIP/wheel bundles can include the NVIDIA DLSS component locally.
 They still use the managed runtime setup. WAFT remains an independent native
@@ -275,7 +277,7 @@ The five server-backed nodes use the same artist-facing Folder / Name / Version 
 ```
 
 The version root contains the public sequence. Sources, manifests, logits, trimaps, masks, and other
-implementation files stay under `_kyven_work/`. Current Frame and Frame Range write the same named sequence; Segment tracking does too. Changing Cache Folder, Name, or Version reconnects a matching sequence.
+implementation files stay under `_kyven_work/`. Single frames and sequences share the same named output. In Segment, use SAM 2 tracking to process a sequence. Changing Cache Folder, Name, or Version reconnects a matching sequence.
 DLSS uses the same Folder / Name / Version layout with float EXR output instead of PNG; see
 the [DLSS cache guide](docs/DLSS.md#resolution-memory-and-cache).
 

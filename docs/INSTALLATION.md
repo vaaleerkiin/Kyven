@@ -23,14 +23,16 @@ administrator access, registry changes, or a system-wide Python environment.
 
 ## What is ready after checkout
 
-| Tool | Included | Setup before use |
+| Tool | Included in the repository | Setup before first use |
 | --- | --- | --- |
+| [Segment](SEGMENT.md) | SAM 2 segmentation and video tracking | Install a SAM 2 variant in Model Manager. |
+| [Refine](REFINE.md) | Trimap preparation and matting providers | Install a matting model such as ViTMatte Small. |
+| [Inpaint](INPAINT.md) | LaMa object-removal providers | Install a LaMa model such as LaMa ONNX Fast. |
+| [Generative Fill](GENERATIVE_FILL.md) | Mage and FLUX masked editing workers | Choose a model and click **Install / Repair Model**. Mage is the factory default. |
 | [Point Tracker](TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
 | [Planar Tracker](TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
-| WAFT SmartVector | Gizmo, callbacks and both embedded models through Git LFS | Connect `hosts/nuke` and restart Nuke 16 |
-| DLSS | Worker, shim and pinned runtime metadata | Use **Model Manager > Kyven DLSS Runtime > Install Selected** |
-| Segment / Refine / Inpaint | Adapters, providers and model catalog | Choose and install the model versions you need |
-| Generative Fill | Native node and separate Mage/FLUX workers | Mage is the factory default; **Install / Repair Model** prepares the selected backend |
+| [WAFT SmartVector](WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |
+| [DLSS](DLSS.md) | RTX reconstruction worker, shim and runtime metadata | On Windows with NVIDIA RTX, install **Kyven DLSS Runtime** in Model Manager. |
 
 For WAFT alone, skip the server environment installer and connect the Nuke plugin
 path described below. DLSS uses Windows/RTX and the server environment; its NVIDIA
@@ -85,7 +87,8 @@ nuke.pluginAddPath("D:/Kyven/hosts/nuke")
    cancelled. Runtime changes wait for active processing to finish.
 
 **Kyven Base Runtime** includes OpenCV for Classical point and planar tracking
-and OpenEXR for map exports. These tools run without model weights. After setup, the
+and OpenEXR for map exports. These tools run without model weights. The server
+also uses SciPy to blend the edges of FLUX removal patches. After setup, the
 manager reopens with the full server catalog, including DLSS. **Install Required
 Components** sets up only dependencies for a selected model without downloading
 its weights. If no compatible Python is found, setup downloads a pinned standalone
@@ -176,14 +179,36 @@ to install missing components. The standalone installer can also prepare the new
 .\install.ps1 -Model none
 ```
 
-The installer installs pinned PyTorch before building SAM/HQ-SAM. The optional
-SAM CUDA extension is disabled on Windows, so Visual Studio and the CUDA toolkit
-are not required for installation. PyTorch CUDA inference remains available.
+The full Windows installer sets up pinned PyTorch and a checksum-verified HQ-SAM 2
+wheel shared by SAM 2.1 and HQ-SAM 2.1. The wheel includes `sam2._C` for 64-bit
+CPython 3.10–3.13. Installation tests hole filling on the CPU and on the GPU
+when CUDA is available. It also exercises the video memory attention layer on
+CUDA. Model Manager checks the installed wheel revision when opening the model
+runtime. The release includes the compiled extension, so artists
+can install it without Visual Studio or the CUDA Toolkit.
+
+The shared environment uses one `opencv-python` package. Updating Kyven repairs
+older headless OpenCV installs and restores the declared dependencies of any
+previously installed TAPNet runtime. Model Manager installs TAPNet on demand for
+BootsTAPIR or TAPNext++. Classical tracking uses the base environment.
+
 FLUX Generative Fill resolves dependencies in a separate environment and can reuse
 core PyTorch without replacing core Transformers. Mage uses its own lightweight
 environment and native executables, without installing PyTorch or SAM. Git is not
 required for these pinned bundles. Runtime verification checks the selected
 backend and its SciPy/OpenCV compositing dependencies.
+
+### Rebuild the SAM 2 wheel
+
+The shipped Windows wheel was built in an x64 Visual Studio 2022 developer
+shell with CUDA Toolkit 12.6 and Git available to apply the included attention
+patch. To rebuild it, use a separate build environment
+with Cython 3.2.4, setuptools 80.9.0 and wheel 0.45.1. Set `CUDA_PATH` to the
+toolkit and run `python native/sam2_components/build_wheel.py`. The builder
+verifies the pinned upstream source archive and writes the wheel into
+`requirements/wheels`. Record the rebuilt wheel's SHA-256 in
+`scripts/setup_sam2.py` and run `python -m pytest tests/test_sam2_components.py tests/test_sam2_attention.py`
+in the installed runtime.
 
 ## Install or remove models from Nuke
 

@@ -6,7 +6,9 @@ import json
 import os
 import shutil
 import tempfile
+import zipfile
 from collections.abc import Iterable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,7 @@ from PIL import Image
 
 from kyven.atomic_io import replace_with_retry
 from kyven.cache_layout import manifest_path, revision_path, work_root
+from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
 
 CACHE_MANIFEST_VERSION = 1
@@ -34,7 +37,6 @@ def _valid_file(path: Path) -> bool:
             return False
         if path.suffix.lower() == ".exr":
             from kyven.dlss.images import read_channels
-            from kyven.errors import KyvenError
 
             try:
                 return bool(read_channels(path))
@@ -47,7 +49,7 @@ def _valid_file(path: Path) -> bool:
         with Image.open(path) as image:
             image.verify()
             return image.width > 0 and image.height > 0
-    except (OSError, KeyError, ValueError):
+    except (OSError, EOFError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
         return False
 
 
@@ -65,9 +67,11 @@ def read_valid_manifest(
         payload = {}
     if not isinstance(payload, dict):
         return None
+    archived = None
     if payload.get("cache_key") != cache_key:
+        archived = revision_path(output, cache_key)
         try:
-            payload = json.loads(revision_path(output, cache_key).read_text(encoding="utf-8"))
+            payload = json.loads(archived.read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
             return None
         if not isinstance(payload, dict):
@@ -78,12 +82,13 @@ def read_valid_manifest(
         return None
     outputs = [item for item in required_outputs if item is not None]
     artifacts = payload.get("artifacts", {})
-    if not isinstance(artifacts, dict):
+    if not outputs or not isinstance(artifacts, dict):
         return None
+    restore = []
     for item in outputs:
         record = artifacts.get(str(item.resolve()))
         if record is None:
-            if payload.get("complete_outputs") or not _valid_file(item):
+            if archived is not None or payload.get("complete_outputs") or not _valid_file(item):
                 return None
             continue
         if not isinstance(record, dict) or not isinstance(record.get("sha256"), str):
@@ -96,9 +101,11 @@ def read_valid_manifest(
         stored = _artifact_path(output, digest, item.suffix)
         if not _matches(stored, digest) or not _valid_file(stored):
             return None
-        _copy_atomic(stored, item)
-    if not outputs:
-        return None
+        restore.append((stored, item))
+    if archived is not None:
+        restore.append((archived, manifest_path(output)))
+    if restore:
+        _restore_files(restore)
     return payload
 
 
@@ -113,8 +120,10 @@ def write_manifest_atomic(
     path.parent.mkdir(parents=True, exist_ok=True)
     artifacts = {}
     for item in (required_outputs if required_outputs is not None else (output,)):
-        if item is None or not _valid_file(item):
+        if item is None:
             continue
+        if not _valid_file(item):
+            raise KyvenError(ErrorCode.OUTPUT_FAILED, f"Missing or invalid result file: {item}")
         digest = cached_file_sha256(item)
         stored = _artifact_path(output, digest, item.suffix)
         if not _matches(stored, digest):
@@ -159,6 +168,46 @@ def _matches(path: Path, digest: str) -> bool:
         return path.is_file() and cached_file_sha256(path) == digest
     except OSError:
         return False
+
+
+def _restore_files(copies: list[tuple[Path, Path]]) -> None:
+    """Stage the whole revision and roll back earlier replacements on a write failure."""
+    if len(copies) == 1:
+        _copy_atomic(*copies[0])
+        return
+    with ExitStack() as cleanup:
+        folders: dict[Path, Path] = {}
+        staged = []
+        for index, (source, target) in enumerate(copies):
+            parent = target.parent
+            if parent not in folders:
+                parent.mkdir(parents=True, exist_ok=True)
+                folders[parent] = Path(cleanup.enter_context(
+                    tempfile.TemporaryDirectory(prefix=".kyven-restore-", dir=parent)
+                ))
+            folder = folders[parent]
+            incoming = folder / f"{index}.new"
+            shutil.copyfile(source, incoming)
+            backup = None
+            if target.is_file():
+                backup = folder / f"{index}.old"
+                try:
+                    os.link(target, backup)
+                except OSError:
+                    shutil.copy2(target, backup)
+            staged.append((incoming, target, backup))
+        applied = []
+        try:
+            for incoming, target, backup in staged:
+                replace_with_retry(incoming, target)
+                applied.append((target, backup))
+        except OSError:
+            for target, backup in reversed(applied):
+                if backup is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    replace_with_retry(backup, target)
+            raise
 
 
 def _copy_atomic(source: Path, destination: Path) -> None:

@@ -1,6 +1,6 @@
 """Locate the caption drawer matching the running Nuke ABI."""
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 def plugin_directory(nuke):

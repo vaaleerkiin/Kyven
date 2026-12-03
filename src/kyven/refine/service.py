@@ -31,8 +31,7 @@ class RefineService:
         request.validate()
         token = cancellation or CancellationToken()
         token.raise_if_cancelled()
-        provider = self._registry.activate(request.provider_id)
-        capabilities = provider.capabilities
+        capabilities = self._registry.capabilities(request.provider_id)
         cache_key = request.cache_key(
             capabilities.provider_version,
             capabilities.model_checksum,
@@ -101,7 +100,7 @@ class RefineService:
                 crop_mode="full",
                 roi=None,
             )
-            prediction = provider.predict(prepared, token)
+            prediction = self._registry.activate(request.provider_id).predict(prepared, token)
         token.raise_if_cancelled()
         token.report_progress(0.93, "Writing refined alpha")
         refined = np.asarray(prediction.alpha, dtype=np.float32)

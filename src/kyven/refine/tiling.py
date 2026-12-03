@@ -72,29 +72,27 @@ def plan_tiles(
     return TilePlan(tuple(boxes), len(grid), unknown_pixels, tuple(grid))
 
 
-def _weight(box: TileBox, canvas: tuple[int, int], overlap: int) -> NDArray[np.float32]:
-    x, y, x1, y1 = box
-    width, height = x1 - x, y1 - y
-    weight = np.ones((height, width), dtype=np.float32)
-    edge = min(overlap, height // 2, width // 2)
-    if edge:
-        ramp = np.linspace(0.05, 1.0, edge, dtype=np.float32)
-        if x > 0:
-            weight[:, :edge] *= ramp
-        if x1 < canvas[0]:
-            weight[:, -edge:] *= ramp[::-1]
-        if y > 0:
-            weight[:edge, :] *= ramp[:, None]
-        if y1 < canvas[1]:
-            weight[-edge:, :] *= ramp[::-1, None]
-    return weight
+def _axis_weights(intervals: set[tuple[int, int]]) -> dict[int, NDArray[np.float32]]:
+    """Taper each side over its actual overlap with the adjacent grid interval."""
+
+    ordered = sorted(intervals)
+    weights = {}
+    for i, (start, end) in enumerate(ordered):
+        axis = np.ones(end - start, dtype=np.float32)
+        left = ordered[i - 1][1] - start if i else 0
+        right = end - ordered[i + 1][0] if i + 1 < len(ordered) else 0
+        for width, side in ((left, axis), (right, axis[::-1])):
+            if width > 0:
+                t = (np.arange(width, dtype=np.float32) + 0.5) / width
+                side[:width] *= t * t * (3 - 2 * t)
+        weights[start] = axis
+    return weights
 
 
 def infer_tiles(
     image: Image.Image,
     trimap: Image.Image,
     plan: TilePlan,
-    overlap: int,
     infer: Inference,
     cancellation: CancellationToken,
 ) -> NDArray[np.float32]:
@@ -108,6 +106,9 @@ def infer_tiles(
     single = plan.total == 1
     alpha = None if single else np.zeros((image.height, image.width), dtype=np.float32)
     weights = None if single else np.zeros_like(alpha)
+    if not single:
+        wx = _axis_weights({(x, x1) for x, _, x1, _ in plan.grid_boxes})
+        wy = _axis_weights({(y, y1) for _, y, _, y1 in plan.grid_boxes})
     for index, box in enumerate(plan.boxes, 1):
         cancellation.raise_if_cancelled()
         cancellation.report_progress(
@@ -136,7 +137,7 @@ def infer_tiles(
         if single:
             alpha = prediction.copy()
         else:
-            weight = _weight(box, image.size, overlap)
+            weight = wy[y][:, None] * wx[x]
             alpha[y:y1, x:x1] += prediction * weight
             weights[y:y1, x:x1] += weight
     if weights is not None:

@@ -11,6 +11,7 @@ from PIL import Image
 
 from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
 from kyven.cancellation import CancellationToken
+from kyven.errors import ErrorCode, KyvenError
 from kyven.segment.models import SegmentPrediction, SegmentRequest, SegmentResult
 from kyven.segment.output import confidence_trimap, write_logits_npz_atomic, write_mask_png_atomic
 from kyven.segment.postprocess import fill_enclosed_holes
@@ -35,8 +36,7 @@ class SegmentService:
         token = cancellation or CancellationToken()
         token.raise_if_cancelled()
         token.report_progress(0.05, "Preparing segmentation")
-        provider = self._registry.activate(request.provider_id)
-        capabilities = provider.capabilities
+        capabilities = self._registry.capabilities(request.provider_id)
         cache_key = request.cache_key(
             provider_version=capabilities.provider_version,
             model_checksum=capabilities.model_checksum,
@@ -48,9 +48,6 @@ class SegmentService:
             request.trimap_output,
         )
         cached = read_valid_manifest(request.output, cache_key, required)
-        if (cached is not None and request.trimap_output is not None and request.logits_output is None
-                and cached.get("confidence_width") != request.confidence_width):
-            cached = None
         if cached is not None:
             if (request.trimap_output is not None and request.logits_output is not None
                     and cached.get("confidence_width") != request.confidence_width):
@@ -75,12 +72,17 @@ class SegmentService:
                 cache_key=cache_key,
                 metadata=metadata,
             )
-        prediction = self._predict(provider, request, token)
+        prediction = self._predict(self._registry.activate(request.provider_id), request, token)
         token.raise_if_cancelled()
         token.report_progress(0.90, "Post-processing matte")
 
         mask = np.asarray(prediction.mask)
         logits = None if prediction.logits is None else np.asarray(prediction.logits, dtype=np.float32)
+        confidence_requested = request.logits_output is not None or request.trimap_output is not None
+        if confidence_requested and (logits is None or logits.ndim != 2 or not logits.size
+                                     or not np.isfinite(logits).all()):
+            raise KyvenError(ErrorCode.INFERENCE_FAILED,
+                             "The provider did not return valid logits for the requested confidence outputs.")
         if logits is not None and logits.shape != mask.shape:
             logits = np.asarray(
                 Image.fromarray(logits, mode="F").resize(

@@ -232,7 +232,6 @@ $env:PYTHONNOUSERSITE = "1"
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $env:PIP_DISABLE_PIP_VERSION_CHECK = "1"
-$env:SAM2_BUILD_CUDA = "0"
 
 if (-not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
     Write-Step "Creating the private Python environment"
@@ -254,21 +253,15 @@ try {
     Write-Step "Updating packaging tools inside .venv"
     Invoke-Native $VenvPython @("-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel")
 
-    if (-not $Lightweight) {
-        Write-Step "Preparing the pinned SAM 2 / HQ-SAM 2 runtime"
-        Invoke-Native $VenvPython @("-m", "pip", "uninstall", "--yes", "SAM-2", "HQ-SAM-2")
-
-        Write-Step "Installing pinned PyTorch before building the model packages"
-        Invoke-Native $VenvPython @("-m", "pip", "install", "-r", (Join-Path $KyvenRoot "requirements\torch-cu128.txt"))
-        Write-Step "Installing SAM 2 / HQ-SAM 2 and the core model dependencies"
-        Invoke-Native $VenvPython @("-m", "pip", "install", "--no-build-isolation", "-r", $Requirements)
-    }
-    else {
-        Write-Step "Installing the lightweight base for Mage (no PyTorch or SAM required)"
-    }
-
+    Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "scripts\setup_opencv.py"))
     Write-Step "Installing Kyven inside .venv"
     Invoke-Native $VenvPython @("-m", "pip", "install", "--upgrade", ".[tracking]")
+
+    if (-not $Lightweight) {
+        Write-Step "Installing the pinned core runtime and native SAM 2 / HQ-SAM 2"
+        Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "scripts\setup_sam2.py"), "--core")
+        Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "scripts\setup_tracking.py"), "--if-installed")
+    }
 
     foreach ($SelectedModel in $SelectedModels) {
         if ($SelectedModel -eq "flux2-klein-4b-q4-lanpaint") {
@@ -295,13 +288,16 @@ try {
 
     Write-Step "Checking the installed runtime"
     if ($Lightweight) {
-        Invoke-Native $VenvPython @("-I", "-c", "import numpy, PIL, onnxruntime, cv2, OpenEXR; import kyven.server.app; print('Kyven lightweight base ready')")
+        Invoke-Native $VenvPython @("-I", "-c", "import numpy, PIL, onnxruntime, cv2, OpenEXR; from scipy.sparse.linalg import splu; import kyven.server.app; print('Kyven lightweight base ready')")
     }
     else {
       Invoke-Native $VenvPython @(
         "-I", "-c",
-        "from kyven.server.bootstrap import reset_inherited_dll_directory; reset_inherited_dll_directory(); import torch, onnxruntime, timm, cv2, OpenEXR; from transformers import VitMatteForImageMatting; from sam2.build_sam import build_sam2, build_sam2_hq_video_predictor; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"
+        "from kyven.server.bootstrap import reset_inherited_dll_directory; reset_inherited_dll_directory(); import torch, onnxruntime, timm, OpenEXR; from scipy.sparse.linalg import splu; from transformers import VitMatteForImageMatting; from kyven.runtime_checks import check_sam2; check_sam2(); print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"
       )
+    }
+    if (-not $Lightweight) {
+        Invoke-Native $VenvPython @("-m", "pip", "check")
     }
     Invoke-Native $VenvPython @(
         "-m", "kyven.cli", "models", "list", "--models-dir", $ModelsRoot

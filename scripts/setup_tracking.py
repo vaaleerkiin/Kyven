@@ -1,12 +1,50 @@
-"""Install the PyTorch tracking modules into Kyven's prepared core runtime."""
+"""Install TAPNet and its declared dependencies into Kyven's prepared core runtime."""
+from __future__ import annotations
+
+import argparse
+import json
 import subprocess
 import sys
+from importlib.metadata import Distribution, PackageNotFoundError, distribution
+from pathlib import Path
+
+REVISION = "c2cbab81cc06092b5f05bfe2da7bfec54e2079c9"
+SHA256 = "efd172ff5271627c863f65f6494ea431a262951c9b29dd659f7d56c9c1cd4fdf"
+TAPNET = f"tapnet @ https://codeload.github.com/google-deepmind/tapnet/zip/{REVISION}#sha256={SHA256}"
+
+
+def pinned(package: Distribution) -> bool:
+    source = json.loads(package.read_text("direct_url.json") or "{}")
+    return (source.get("archive_info", {}).get("hashes", {}).get("sha256") == SHA256
+            or source.get("vcs_info", {}).get("commit_id") == REVISION)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--if-installed", action="store_true",
+                        help="Repair a previously installed tracking runtime during a core update.")
+    args = parser.parse_args()
+    try:
+        package = distribution("tapnet")
+    except PackageNotFoundError:
+        if args.if_installed:
+            return
+        package = None
+    subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("setup_opencv.py"))],
+                   check=True)
+    install = [sys.executable, "-m", "pip", "--disable-pip-version-check", "install"]
+    target = f"tapnet=={package.version}" if package and pinned(package) else TAPNET
+    subprocess.run([*install, "opencv-python>=4.10,<5", "OpenEXR==3.4.14", "dm-tree==0.1.10",
+                    "einops==0.8.2", "einshape==1.0", target], check=True)
+    probe = [sys.executable, "-I", "-c",
+             "from kyven.runtime_checks import check_tracking; check_tracking()"]
+    if not pinned(distribution("tapnet")) or subprocess.run(probe, capture_output=True, check=False).returncode:
+        # Upstream revisions share the same package version. pip can keep a
+        # different revision even after resolving the requested archive's dependencies.
+        subprocess.run([*install, "--force-reinstall", "--no-deps", TAPNET], check=True)
+        subprocess.run(probe, check=True)
+    subprocess.run([sys.executable, "-m", "pip", "check"], check=True)
 
 
 if __name__ == "__main__":
-    pip = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check"]
-    subprocess.run([*pip, "opencv-python-headless>=4.10,<5", "OpenEXR==3.4.14",
-                    "dm-tree==0.1.10", "einops==0.8.2", "einshape==1.0"], check=True)
-    # Upstream also declares its JAX training stack. The two inference backends use PyTorch.
-    subprocess.run([*pip, "--no-deps", "https://github.com/google-deepmind/tapnet/archive/"
-                    "c2cbab81cc06092b5f05bfe2da7bfec54e2079c9.zip"], check=True)
+    main()

@@ -80,20 +80,9 @@ actual model crop are black in the trimap preview because they were not sent to 
 
 ## Processing
 
-- `Live Current Frame` follows the timeline and regenerates ViTMatte after model/ROI changes.
-- `Process Current Frame` updates one cached matte.
-- `Process Frame Range` exports and refines every selected frame sequentially.
-- `Create Matte Read` creates a standard Nuke Read for the cached frame or sequence.
-- `Cancel` stops queued work cooperatively.
+Inspect **Output → Trimap** on a frame with fine edges. Once the gray band covers the uncertain pixels, click **Process Current Frame** and inspect **Source + Refined Alpha**. **Live Current Frame** repeats the preview as you move the timeline or change matting settings.
 
-Manual current-frame processing and frame-range processing open a native Nuke progress window with
-export stage, frame/tile progress, percentage, ETA, and Cancel. Live refreshes remain unobtrusive and
-report through the node Status field instead of opening a new window after every Viewer edit.
-
-Range processing prepares reusable lossless TIFF snapshots for Source and Mask, then runs the selected provider sequentially. Use **Refresh Frames** after upstream changes; see [input preparation](NUKE.md#input-preparation-and-processing). The selected provider remains resident across the range.
-
-Inverted ROI corners are normalized, ROI is clamped to the input, and an empty/outside ROI safely
-falls back to the full input format.
+For a shot, leave **Range** at **Global** to use the project bounds, choose **Input** to follow Source, or set **Custom** endpoints. **Process Frame Range** prepares Source and Mask TIFFs and runs the selected matting provider on each frame. If you edit the upstream mask after a preview, click **Refresh Frames** before processing again. [Input preparation](NUKE.md#input-preparation-and-processing)
 
 The artist-facing output is `<Refine Name>_<Version>.%04d.png`. Source, mask, trimap, preview,
 manifest, and other implementation files are kept under `_kyven_work/`. Range processing connects
@@ -131,7 +120,7 @@ in Auto crop mode. Numeric animation and existing values survive node upgrades.
 
 **Tile Overlap (px)** is the minimum shared border. The regular step is `Tile Size - Overlap`:
 1024 px with 64 px overlap advances by 960 px. The final row/column is aligned to the crop boundary,
-so those tiles can overlap more. Predictions blend across their shared borders to reduce tile seams.
+so those tiles can overlap more. Predictions crossfade smoothly across the full shared width on each axis, including the wider final overlap.
 Overlap must be smaller than half the tile size. When reducing Tile Size, an
 incompatible unanimated overlap automatically drops to one quarter of the new
 size: selecting 128 px with the default overlap 64 changes overlap to 32.

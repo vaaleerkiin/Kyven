@@ -33,6 +33,8 @@ def test_distribution_contains_managed_worker_and_installer_but_no_workstation_s
     with zipfile.ZipFile(output) as archive:
         names = set(archive.namelist())
         assert "Kyven/install.cmd" in names
+        sam2_wheel, = (root / "requirements/wheels").glob("hq_sam_2-*.whl")
+        assert archive.read("Kyven/requirements/wheels/" + sam2_wheel.name) == sam2_wheel.read_bytes()
         assert "Kyven/hosts/nuke/kyven_nuke/dlss_node.py" in names
         assert "Kyven/src/kyven/resources/dlss/vendor-source.json" in names
         waft = "Kyven/plugins/Cattery/WAFT/"
@@ -71,6 +73,16 @@ def test_source_only_distribution_omits_unavailable_vendor_from_archive_manifest
     package.mkdir(parents=True)
     for name in module.ROOT_FILES:
         (root / name).write_text("source checkout fixture", encoding="utf-8")
+    waft = root / "plugins/Cattery/WAFT"
+    waft.mkdir(parents=True)
+    models = {}
+    for name in ("WAFT.cat", "WAFT_FP32.cat"):
+        data = name.encode()
+        (waft / name).write_bytes(data)
+        models[name] = {"size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    (waft / "model-manifest.json").write_text(json.dumps({"models": models}))
+    for name in ("WAFT.gizmo", "cat.json"):
+        shutil.copyfile(original / "plugins/Cattery/WAFT" / name, waft / name)
     for name in ("KyvenDLSSWorker.exe", "nvngx.dll", "LICENSE.upstream", "manifest.json"):
         source = original / "src/kyven/resources/dlss/windows_x64" / name
         if not source.is_file():
@@ -98,6 +110,9 @@ def test_distribution_rejects_missing_waft_models_or_lfs_pointers(tmp_path, poin
     spec.loader.exec_module(module)
     root = tmp_path / "source"
     waft = root / "plugins/Cattery/WAFT"
+    with pytest.raises(ValueError, match="WAFT plugin folder"):
+        module.package_release(root, tmp_path / "incomplete.zip")
+    assert not (tmp_path / "incomplete.zip").exists()
     waft.mkdir(parents=True)
     shutil.copyfile(original / "plugins/Cattery/WAFT/model-manifest.json", waft / "model-manifest.json")
     if pointer:

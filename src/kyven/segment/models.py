@@ -127,6 +127,10 @@ class SegmentRequest:
             "provider_version": provider_version,
             "model_checksum": model_checksum,
         }
+        if self.logits_output is not None or self.trimap_output is not None:
+            payload["confidence_output_version"] = 1
+            if self.logits_output is None:
+                payload["confidence_width"] = self.confidence_width
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 

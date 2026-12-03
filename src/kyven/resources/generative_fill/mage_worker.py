@@ -30,33 +30,6 @@ def is_memory_error(error):
         r"cannot fit (?:params|graph|buffer)", str(error), re.IGNORECASE))
 
 
-def refine_texture(draft, refined):
-    """Keep the draft's broad tones and geometry while borrowing fine detail."""
-    import cv2
-    import numpy as np
-    from PIL import Image, ImageFilter
-
-    base = draft.resize(refined.size, Image.Resampling.LANCZOS)
-    blur = ImageFilter.GaussianBlur(2.5)
-    smooth_refined = refined.filter(blur)
-    smooth_base = base.filter(blur)
-    detail = np.array(refined, dtype=np.int16)
-    detail -= np.asarray(smooth_refined)
-    detail -= np.asarray(base)
-    detail += np.asarray(smooth_base)
-    np.clip(detail, -24, 24, out=detail)
-    delta = (np.asarray(smooth_refined.convert("L"), dtype=np.float32)
-             - np.asarray(smooth_base.convert("L"), dtype=np.float32))
-    # Broad exposure shifts are harmless. Local disagreement means a contour
-    # moved in the detail pass, so suppress the residual around both edges.
-    disagreement = np.abs(delta - cv2.GaussianBlur(delta, (0, 0), 10))
-    weight = 1 - np.clip((disagreement - 3) / 10, 0, 1)
-    weight = cv2.erode(weight, np.ones((3, 3), dtype=np.uint8))
-    detail = np.rint(detail * weight[..., None]).astype(np.int16)
-    detail += np.asarray(base)
-    return Image.fromarray(np.clip(detail, 0, 255).astype(np.uint8))
-
-
 class Runtime:
     def __init__(self, models, device):
         self.models = Path(models)
@@ -174,6 +147,8 @@ class Runtime:
         return text
 
     def enhance(self, settings, context_image=None):
+        from kyven.generative_fill.prompts import removal_with_addition
+
         if self.llama is None:
             for archive in sorted((self.models / "runtime").glob("llama-*.zip")):
                 self.unpack_runtime(archive, self.bin / "llama", repair=True)
@@ -185,6 +160,8 @@ class Runtime:
         system = settings.get(
             "system_prompt", "Translate the editing instruction to English. Preserve its meaning."
         )
+        if removal_with_addition(settings["prompt"]):
+            system += " This is a replacement. Preserve every requested new object and its placement."
         deadline = time.monotonic() + settings.get("timeout_seconds", 600)
         if context_image is not None:
             try:
@@ -328,6 +305,7 @@ class Runtime:
             mage_uses_draft,
         )
         from kyven.generative_fill.prompts import mage_edit_operation
+        from kyven.generative_fill.texture import refine_texture
 
         settings = payload["settings"]
         started = time.monotonic()

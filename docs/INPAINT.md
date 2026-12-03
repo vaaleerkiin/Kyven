@@ -140,14 +140,9 @@ ordinary Nuke mask-processing nodes and Merge.
 
 ## Processing modes
 
-- **Live Current Frame** follows timeline and relevant control changes asynchronously.
-- **Process Current Frame** renders one explicit cached result.
-- **Process Frame Range** exports the selected range, then queues frames sequentially.
-- **Cancel** stops queued work cooperatively.
+Start with **Frame Scope → Current Frame**. Click **Process Current Frame** and compare the rebuilt texture with the surrounding plate. Enable **Live Current Frame** for automatic previews while adjusting settings.
 
-Both LaMa providers are frame-independent. A rendered sequence may show flicker or texture swimming
-when the background changes significantly. Temporal inpainting is future work, not hidden post-
-stabilization in the current node.
+For a sequence, switch **Frame Scope** to **Frame Range**, select the bounds, then click **Process Frame Range**. Each frame is reconstructed independently. Play the result through moving textures to check for flicker or swimming. Use **Cancel** in the progress window to stop the pass.
 
 ## Outputs
 

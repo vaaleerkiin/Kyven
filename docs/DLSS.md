@@ -92,25 +92,15 @@ EXRs made before color tagging continue to read as their original numeric RGB.
 3. Press **Process Current Frame** and compare Result with Source. Reduce Processing Size if memory is insufficient.
 4. For a stable range, connect correctly directed external Motion vectors, configure their channels and units, enable Temporal and process forward from the shot start.
 
-Hover over controls for English help. For input snapshots and upstream changes, see [input preparation](NUKE.md#input-preparation-and-processing).
+**Range** starts at **Global**. To test a short section, choose **Custom**, set the first and last frames, then click **Process Frame Range**. The separate **Process Current Frame** button processes only the playhead.
 
-Input caching writes one multilayer EXR per frame, containing Source RGB/alpha and only
-the selected motion, depth and active mask channels. The server reads it once and reuses
-the decoded channels for all guides. Transport remains 32-bit float with lossless ZIP
-compression: HDR, negative values, alpha and vectors retain their precision. Packing
-reduces file/open overhead; size savings depend on the shot and connected channels.
-Update/restart both Nuke and the Kyven server (API 55). Reopening the script or upgrading
-the DLSS node installs the new writer while preserving its UUID, connections and settings.
+Input caching packs Source RGB/alpha and the selected motion, depth and mask channels into one lossless 32-bit float EXR per frame. Use **Refresh Frames** if those upstream pixels change. [Input preparation](NUKE.md#input-preparation-and-processing)
 
 **Load Cache** reads an existing public result sequence from Cache Folder / Name / Version
 without starting the server or requiring the DLSS runtime. It turns off Live and selects Result
 so playback is not replaced by new inference. With Source connected, its alpha/AOVs are retained;
 without Source, the cached RGBA is displayed directly. Missing results report the expected path
 in Status. Multilayer input snapshots alone are not completed DLSS results.
-
-Use **Tab > Start Kyven Server** / **Stop Kyven Server** for explicit backend control. Cold starts
-allow up to 120 seconds, report elapsed time and initialization stage, and clean up failed starts.
-Stop can cancel an in-progress launch. See [server startup](NUKE.md#hover-help) for logs and updates.
 
 ## Alpha as an inference guide
 
@@ -287,9 +277,10 @@ Public outputs are ordinary float EXRs:
 
 Cache Folder is required. DLSS does not fall back to a hidden local cache.
 
-Exports, staging outputs and manifests stay in `_kyven_work/`. Completed staging files are removed
-after publication/cancellation. **Load Cache** reconnects an existing sequence. Missing frames read
-black: process a complete range before final rendering. Results remain usable without the server.
+Exports, staging outputs and manifests stay in `_kyven_work/`. Returning to earlier still-frame
+settings restores the matching EXR and its manifest before publishing that frame. **Load Cache**
+reconnects an existing sequence. Missing frames read black. Process a complete range before final
+rendering. Results remain usable without the server.
 
 Still jobs can reuse validated cache files. Temporal jobs replay inference to rebuild private DLSS
 history even when output EXRs exist. Keys include input/guide content, settings, worker/runtime

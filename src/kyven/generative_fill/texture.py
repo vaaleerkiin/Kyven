@@ -3,7 +3,31 @@
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
+
+
+def refine_texture(draft: Image.Image, refined: Image.Image, amount: float = 1.0) -> Image.Image:
+    """Keep the draft's broad tones and geometry while borrowing fine detail."""
+    import cv2
+
+    base = draft.resize(refined.size, Image.Resampling.LANCZOS)
+    blur = ImageFilter.GaussianBlur(2.5)
+    smooth_refined = refined.filter(blur)
+    smooth_base = base.filter(blur)
+    detail = np.array(refined, dtype=np.int16)
+    detail -= np.asarray(smooth_refined)
+    detail -= np.asarray(base)
+    detail += np.asarray(smooth_base)
+    np.clip(detail, -24, 24, out=detail)
+    delta = (np.asarray(smooth_refined.convert("L"), dtype=np.float32)
+             - np.asarray(smooth_base.convert("L"), dtype=np.float32))
+    # Suppress the residual around contours that moved in the detail pass.
+    disagreement = np.abs(delta - cv2.GaussianBlur(delta, (0, 0), 10))
+    weight = 1 - np.clip((disagreement - 3) / 10, 0, 1)
+    weight = cv2.erode(weight, np.ones((3, 3), dtype=np.uint8))
+    detail = np.rint(detail * (amount * weight[..., None])).astype(np.int16)
+    detail += np.asarray(base)
+    return Image.fromarray(np.clip(detail, 0, 255).astype(np.uint8))
 
 
 def restore_repeating_texture(source: Image.Image, mask: Image.Image) -> tuple[Image.Image, float] | None:

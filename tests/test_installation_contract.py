@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -103,3 +104,84 @@ def test_runtime_installer_and_requirements_have_no_git_only_dependencies():
         text = path.read_text(encoding='utf-8').lower()
         assert 'git+https' not in text, f'{path.name} requires Git for ZIP users'
         assert 'tapnet' not in text, f'{path.name} installs an unused development package'
+
+
+def _setup_script(name):
+    path = Path(__file__).parents[1] / "scripts" / (name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_shared_opencv_migration_stages_wheel_and_restores_overlapping_files(monkeypatch):
+    setup = _setup_script("setup_opencv")
+    monkeypatch.setattr(setup, "installed", lambda name: "4.14.0.94")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        if "download" in command:
+            path = Path(command[command.index("--dest") + 1])
+            (path / "opencv_python.whl").touch()
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    setup.main()
+    download, resolve, remove, restore, check = calls
+    assert "download" in download and download[-1] == "opencv-python==4.14.0.94"
+    assert "install" in resolve and "--no-deps" not in resolve
+    assert remove[-3:] == ["uninstall", "--yes", "opencv-python-headless"]
+    assert restore[-3:] == ["--force-reinstall", "--no-deps", resolve[-1]]
+    assert "cv2.connectedComponentsWithStats" in check[-1]
+
+
+def test_tracking_repair_resolves_dependencies_of_the_pinned_revision(monkeypatch):
+    setup = _setup_script("setup_tracking")
+    package = SimpleNamespace(version="0.1.0", read_text=lambda name: json.dumps({
+        "vcs_info": {"commit_id": setup.REVISION}}))
+    monkeypatch.setattr(setup, "distribution", lambda name: package)
+    monkeypatch.setattr(sys, "argv", ["setup_tracking.py", "--if-installed"])
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    setup.main()
+    migration, resolve, verify, check = calls
+    assert Path(migration[-1]).name == "setup_opencv.py"
+    assert resolve[-1] == "tapnet==0.1.0" and "--no-deps" not in resolve
+    assert "check_tracking()" in verify[-1]
+    assert check[-2:] == ["pip", "check"]
+
+
+def test_core_update_keeps_tapnet_optional(monkeypatch):
+    setup = _setup_script("setup_tracking")
+
+    def missing(name):
+        raise setup.PackageNotFoundError(name)
+
+    monkeypatch.setattr(setup, "distribution", missing)
+    monkeypatch.setattr(sys, "argv", ["setup_tracking.py", "--if-installed"])
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("unexpected install"))
+    setup.main()
+
+
+def test_model_manager_check_rejects_an_older_sam2_wheel(monkeypatch):
+    setup = _setup_script("setup_sam2")
+    monkeypatch.setattr(setup.sys, "platform", "win32")
+    monkeypatch.setattr(setup, "distribution", lambda name: SimpleNamespace(version="1.0+kyven.1"))
+    with pytest.raises(RuntimeError, match="Kyven requires HQ-SAM-2"):
+        setup.check_runtime()
+
+
+def test_model_manager_check_rejects_a_different_build_of_the_same_version(monkeypatch):
+    setup = _setup_script("setup_sam2")
+    source = {"archive_info": {"hashes": {"sha256": "0" * 64}}}
+    package = SimpleNamespace(version=setup.WINDOWS_VERSION, read_text=lambda name: json.dumps(source))
+    monkeypatch.setattr(setup.sys, "platform", "win32")
+    monkeypatch.setattr(setup, "distribution", lambda name: package)
+    with pytest.raises(RuntimeError, match="wheel differs"):
+        setup.check_runtime()

@@ -10,6 +10,7 @@ sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
 from kyven_nuke import tracking_maps_node as maps
 from kyven_nuke import tracking_node as tracking
 
+
 def check_cache_button_layout(node):
     names = [knob.name() for knob in node.allKnobs()]
     start = names.index("analyze_forward") + 1
@@ -34,6 +35,7 @@ panel = [k.name() for k in planar.allKnobs()]
 assert panel.index("new_cache_version") == panel.index("cache_version") + 1
 assert not planar["kyven_title"].getFlag(nuke.STARTLINE)
 from kyven_nuke import frame_range
+
 assert planar["range_mode"].value() == "Global"
 nuke.root()["last_frame"].setValue(17)
 assert frame_range.resolve(nuke, planar) == (int(nuke.root().firstFrame()), 17)
@@ -62,6 +64,7 @@ assert graph == {n.fullName() for n in nuke.allNodes()}
 assert tracking._guide(planar) is None
 assert tracking._xy_at(planar["seed0"], 2) == list(positions[0])
 import nuke.rotopaint as rp
+
 area = planar.node("PlanarAreaRoto")
 assert planar.maxInputs() == 2
 assert not any(planar.knob(k) for k in ("area_view", "create_area", "create_occlusion", "occlusion_shapes"))
@@ -444,6 +447,7 @@ fresh["show_point_preview"].execute()
 assert fresh["viewer_output"].value() == "Source"
 assert fresh.knob("Point1") is None and fresh.knob("Point2") is None
 from kyven_nuke.viewer_captions import plugin_directory
+
 if plugin_directory(nuke):
     captions = fresh.node("KyvenCaptions")
     assert captions["count"].value() == 2

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import runpy
@@ -88,6 +89,55 @@ def test_autocrop_grow_and_feather_never_change_outside_original_mask(case):
     assert np.asarray(Image.open(result.output))[37, 48, 0] > source[37, 48, 0]
 
 
+def test_flux_background_conditioning_keeps_the_exterior_and_reduces_the_sampling_mask(case, tmp_path, monkeypatch):
+    from kyven.generative_fill.background import background_guide
+    from kyven.inpaint.providers.big_lama import BigLamaProvider
+
+    source, _, request, _, _ = case
+    selected = np.zeros(source.shape[:2], dtype=bool)
+    selected[4:65, 20:90] = True
+
+    with pytest.raises(RuntimeError, match="Install or repair it in Model Manager"):
+        background_guide(Image.fromarray(source), selected, tmp_path)
+
+    def reconstruct(self, job, token):
+        np.testing.assert_array_equal(np.asarray(Image.open(job.mask)) > 0, selected)
+        return InpaintPrediction(np.full_like(source, 220))
+
+    monkeypatch.setattr(BigLamaProvider, "predict", reconstruct)
+    plate, remaining, weight = background_guide(Image.fromarray(source), selected, tmp_path)
+    np.testing.assert_array_equal(np.asarray(plate)[~selected], source[~selected])
+    assert np.all(np.asarray(plate)[selected] == 220)
+    assert np.all(~remaining | selected) and 0 < remaining.sum() < selected.sum()
+    assert weight[4, 25] == 0 and weight[30, 55] == 1
+    assert background_guide(Image.fromarray(source), np.ones_like(selected), tmp_path) is None
+    guided = replace(request, fill=replace(request.fill, flux_background_guide=True))
+    assert guided.canonical() != request.canonical()
+    assert replace(guided, provider_id=MAGE_PROVIDER_ID).canonical() == replace(request, provider_id=MAGE_PROVIDER_ID).canonical()
+
+
+def test_background_guide_mirrors_a_selection_at_the_frame_edge(tmp_path, monkeypatch):
+    from kyven.generative_fill.background import background_guide
+    from kyven.inpaint.providers.big_lama import BigLamaProvider
+
+    rgb = np.full((41, 47, 3), 60, dtype=np.uint8)
+    selected = np.zeros(rgb.shape[:2], dtype=bool)
+    selected[5:35, 21:] = True
+    rgb[selected] = (220, 0, 200)
+
+    def reconstruct(self, job, token):
+        image = np.array(Image.open(job.source))
+        mask = np.array(Image.open(job.mask)) > 0
+        assert mask.shape[1] > selected.shape[1]
+        np.testing.assert_array_equal(image[..., 0] == 220, mask)
+        return InpaintPrediction(np.full_like(image, 60))
+
+    monkeypatch.setattr(BigLamaProvider, "predict", reconstruct)
+    plate, remaining, weight = background_guide(Image.fromarray(rgb), selected, tmp_path)
+    assert plate.size == (47, 41) and remaining.shape == weight.shape == (41, 47)
+    assert np.all(np.asarray(plate) == 60)
+
+
 def test_stills_benchmark_reports_failed_and_successful_cases(case, tmp_path):
     _, _, request, provider, registry = case
     script = Path(__file__).parents[1] / "scripts" / "benchmark_generative_fill.py"
@@ -108,7 +158,8 @@ def test_stills_benchmark_reports_failed_and_successful_cases(case, tmp_path):
     assert provider.calls[0][0].fill.prompt == passed["enhancement"]["prompt"]
 
 
-def test_mage_prompt_context_uses_generation_crop_and_falls_back_on_empty_mask(case):
+@pytest.mark.parametrize("provider_id", [MAGE_PROVIDER_ID, PROVIDER_ID])
+def test_prompt_context_uses_generation_crop_and_falls_back_on_empty_mask(case, provider_id):
     source, _, request, _, _ = case
     registry = ProviderRegistry()
     seen = []
@@ -128,9 +179,11 @@ def test_mage_prompt_context_uses_generation_crop_and_falls_back_on_empty_mask(c
             return {"prompt": "Remove the label.", "metadata": {"image_context_used": True}}
 
     registry.register(MAGE_PROVIDER_ID, VisualFill)
-    context_request = replace(request, provider_id=MAGE_PROVIDER_ID)
+    if provider_id == PROVIDER_ID:
+        registry.register(PROVIDER_ID, SyntheticFill)
+    context_request = replace(request, provider_id=provider_id)
     plan = preview_fill_context(context_request)
-    enhance = EnhancePromptRequest("убери наклейку", provider_id=MAGE_PROVIDER_ID, context=context_request)
+    enhance = EnhancePromptRequest("убери наклейку", provider_id=provider_id, context=context_request)
     service = InpaintService(registry)
     assert service.enhance_prompt(enhance, CancellationToken())["metadata"]["image_context_used"]
     assert len(seen) == 1 and not seen[0].exists()
@@ -138,6 +191,43 @@ def test_mage_prompt_context_uses_generation_crop_and_falls_back_on_empty_mask(c
     result = service.enhance_prompt(enhance, CancellationToken())
     assert result["metadata"]["image_context_fallback"]
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize("installation", ["no-runtime", "missing-weight", "corrupt-weight", "ready"])
+def test_flux_prompt_keeps_the_resident_worker_until_mage_is_ready(case, tmp_path, monkeypatch, installation):
+    from kyven.generative_fill import assets
+    from kyven.generative_fill.mage_provider import MageProvider
+
+    _, _, context, flux, _ = case
+    monkeypatch.setenv("KYVEN_RUNTIME_DIR", str(tmp_path / "runtime"))
+    registry = ModelCatalog.builtin().registry(tmp_path / "models", "cpu")
+    mage = registry.get(MAGE_PROVIDER_ID)
+    if installation != "no-runtime":
+        mage.python.parent.mkdir(parents=True)
+        mage.python.touch()
+    weight = b"vision"
+    manifest = {"files": [{"path": "vision.gguf", "size_bytes": len(weight),
+                           "sha256": hashlib.sha256(weight).hexdigest()}]}
+    monkeypatch.setattr(assets, "manifest", lambda model_id: manifest)
+    if installation != "missing-weight":
+        mage.models.mkdir(parents=True)
+        (mage.models / "vision.gguf").write_bytes(b"broken" if installation == "corrupt-weight" else weight)
+    monkeypatch.setattr(MageProvider, "enhance_with_context",
+                        lambda self, request, token, image: {"metadata": {"image_context_used": True}})
+    registry.register(PROVIDER_ID, lambda: flux)
+    registry.activate(PROVIDER_ID)
+    service = InpaintService(registry)
+    request = EnhancePromptRequest("Remove the label", context=context)
+    result = service.enhance_prompt(request, CancellationToken())
+    if installation == "ready":
+        assert result["metadata"]["image_context_used"] and flux.unloaded
+        assert registry.loaded_ids == (MAGE_PROVIDER_ID,)
+        resident = registry.get(MAGE_PROVIDER_ID)
+        service.enhance_prompt(request, CancellationToken())
+        assert registry.get(MAGE_PROVIDER_ID) is resident
+    else:
+        assert result["metadata"]["image_context_fallback"] and not flux.unloaded
+        assert registry.loaded_ids == (PROVIDER_ID,)
 
 
 def test_mage_prompt_context_drops_the_selection_guide_from_the_instruction(tmp_path, monkeypatch):
@@ -206,10 +296,11 @@ def test_context_preview_uses_generation_region_without_loading_model(case):
     assert list(provider.calls[0][1].shape[::-1]) == preview["content_size"]
 
 
-def test_native_mage_result_mask_controls_reuse_the_same_generation(case):
+@pytest.mark.parametrize("provider_id", [MAGE_PROVIDER_ID, PROVIDER_ID])
+def test_native_result_mask_controls_reuse_the_same_generation(case, provider_id):
     _, _, request, provider, registry = case
     registry.register(MAGE_PROVIDER_ID, lambda: provider)
-    request = replace(request, provider_id=MAGE_PROVIDER_ID,
+    request = replace(request, provider_id=provider_id,
                       fill=replace(request.fill, native_postprocess=True))
     changed = replace(request, edge_softness=28, fill=replace(
         request.fill, blend_margin=22, color_match=0.25, seam_repair="blend",
@@ -219,6 +310,64 @@ def test_native_mage_result_mask_controls_reuse_the_same_generation(case):
     second = service.run(changed)
     assert first.cache_key == second.cache_key
     assert second.metadata["cache_hit"] and len(provider.calls) == 1
+    with Image.open(request.patch_output) as raw, Image.open(request.lab_output) as matched:
+        assert raw.mode == matched.mode == "RGBA"
+        assert raw.getchannel("A").tobytes() == matched.getchannel("A").tobytes()
+        if provider_id == PROVIDER_ID:
+            roi = first.metadata["processing_roi"]
+            box = tuple(roi[key] for key in ("x0", "y0", "x1", "y1"))
+            expected = Image.new("L", raw.size)
+            expected.paste(Image.fromarray(provider.calls[0][1]), box[:2])
+            assert raw.getchannel("A").tobytes() == expected.tobytes()
+    if provider_id == PROVIDER_ID:
+        wider = replace(request, fill=replace(request.fill, mask_overlap=7))
+        assert preview_fill_context(wider)["processing_roi"] != preview_fill_context(request)["processing_roi"]
+        assert wider.canonical() != request.canonical()
+
+
+def test_flux_native_removal_stitches_the_patch_on_the_server(case):
+    source, mask, request, _, registry = case
+    mask[15:65, 20:80] = 255
+    Image.fromarray(mask).save(request.mask)
+
+    class RemovalProvider(SyntheticFill):
+        def predict(self, request, cancellation):
+            prediction = super().predict(request, cancellation)
+            prediction.metadata["edit_operation"] = "remove"
+            return prediction
+
+    registry.register(PROVIDER_ID, RemovalProvider)
+    request = replace(request, fill=replace(request.fill, prompt="Remove the object.", native_postprocess=True))
+    result = InpaintService(registry).run(request)
+    assert result.metadata["seamless_blend"]["applied"]
+    assert result.metadata["seamless_blend"]["method"] == "screened-boundary-band"
+    with Image.open(result.output) as composite:
+        np.testing.assert_array_equal(np.asarray(composite)[mask == 0], source[mask == 0])
+
+
+def test_flux_stitch_continues_a_shifted_line_at_the_mask_edge():
+    import cv2
+
+    from kyven.generative_fill.boundary import stitch_removal_edge
+
+    y, x = np.indices((96, 142))
+    clean = np.full((96, 142, 3), 38, np.uint8)
+    clean[np.abs(y - (18 + x * .30)) < 3] = 220
+    selection = (x >= 34) & (x < 111) & (y >= 17) & (y < 82)
+    source = clean.copy()
+    source[selection] = (251, 0, 174)
+    generated = np.full_like(clean, 38)
+    generated[np.abs(y - (22 + x * .30)) < 3] = 220
+    corrected, report = stitch_removal_edge(generated, source, selection)
+
+    distance = cv2.distanceTransform(selection.astype(np.uint8), cv2.DIST_L2, 5)
+    seam = selection & (distance <= 2)
+    original_error = np.abs(generated[seam].astype(float) - clean[seam]).mean()
+    corrected_error = np.abs(corrected[seam].astype(float) - clean[seam]).mean()
+    assert report["applied"] and corrected_error < original_error * .85
+    np.testing.assert_array_equal(corrected[~selection | (distance >= 18)],
+                                  generated[~selection | (distance >= 18)])
+    assert not np.any(np.all(corrected[selection] == (251, 0, 174), axis=-1))
 
 
 def test_mage_prompt_retries_a_completion_without_an_instruction(monkeypatch, tmp_path):
@@ -241,7 +390,7 @@ def test_mage_prompt_retries_a_completion_without_an_instruction(monkeypatch, tm
 
 
 def test_mage_detail_transfer_preserves_draft_tone_without_losing_fine_texture():
-    from kyven.resources.generative_fill.mage_worker import refine_texture
+    from kyven.generative_fill.texture import refine_texture
 
     draft = Image.new("RGB", (40, 40), (100, 100, 100))
     refined = np.full((80, 80, 3), 180, dtype=np.uint8)
@@ -253,7 +402,7 @@ def test_mage_detail_transfer_preserves_draft_tone_without_losing_fine_texture()
 
 
 def test_mage_detail_transfer_avoids_ghosting_a_displaced_edge():
-    from kyven.resources.generative_fill.mage_worker import refine_texture
+    from kyven.generative_fill.texture import refine_texture
 
     draft = np.full((96, 96, 3), 30, dtype=np.uint8)
     draft[:, 34:] = 220

@@ -21,7 +21,7 @@ inference service is required.
 | Model | New-node settings | Processing Resolution limit | Runtime / edges |
 | --- | --- | --- | --- |
 | **Mage-Flow Edit Turbo Q6** | Factory default; 512 px, 4 steps | 2048 px | Private native worker; live Lab Color Match and edge feather in Nuke |
-| **FLUX.2 Klein 4B Q4 + LanPaint** | Alternative; 512 px, 4 steps | 1024 px | Private Torch/Diffusers/LanPaint worker; optional Seamless Blend |
+| **FLUX.2 Klein 4B Q4 + LanPaint** | Alternative; 512 px, 4 steps | 1024 px | Private Torch/Diffusers/LanPaint worker; live Lab Color Match and edge feather in Nuke |
 
 **Set as Default** in Model Manager affects new nodes. Existing nodes retain their
 selection. FLUX Base is retired from fresh nodes and normal model selection;
@@ -45,7 +45,10 @@ from normal selection; its catalog entry remains for managing existing installs.
 4. Set **Cache Folder**, **Fill Name** and **Version**. Start with **Processing
    Resolution 512**, then **Generate Current Frame**.
 5. Inspect **Result**, **Difference** and the mask edge. Change seed, instruction,
-   mask or context and generate again. Test before **Generate Frame Range**.
+   mask or context and generate again.
+6. For a sequence, switch **Frame Scope** to **Frame Range**. Choose **Global**
+   for project bounds, **Input** for the Source range, or **Custom** for a test
+   interval. Click **Generate Frame Range** and review the edit in motion.
 
 Mage's verified download is about 7.69 GB, plus extracted runtime/Python files;
 allow roughly 12 GB for the bundle/executables, plus packages. Installing Mage
@@ -68,67 +71,90 @@ Nuke aligns a smaller mask format to Source coordinates without rescaling it.
 padding. Downsampling keeps single-pixel mask details selected for inference.
 The patch is scaled back to its original position in the full Source format.
 **Show Model Context** outlines the crop on Source in the Nuke Viewer and shows its dimensions,
-the planned model canvas and the Mage reference limit. Mage outlines a distinct
+the planned model canvas and, for Mage, the reference limit. It outlines a distinct
 detail crop in orange when one is planned. It uses the same cached
 inputs as Generate and runs without loading a model. Refresh Frames after
 upstream edits, then run the preview again. Turn the checkbox off to restore
 the previous Viewer input. The Group output stays on the composite while the
-preview is active.
+preview is active. The output bounding box follows Source when result Grow or Blur extends the mask.
 
 Start at 512. More context can help continuation, but a larger crop at the same
 working side reduces detail per source pixel. Mage supports up to 2048 and caps
-its reference image at 768 pixels on the long side. Above 1024,
-**Auto High-Res Detail Pass** makes a 768 px draft over the whole selected
+its reference image at 768 pixels on the long side. Above 1024 for Mage or 768 for
+FLUX, **Auto High-Res Detail Pass** makes a 768 px draft over the whole selected
 context for broad removals, then refines matching texture near the mask. Thin and scattered masks,
 replacements, additions and recolors use one pass. Disable the pass in
 **Processing ROI / Model Crop** to use one pass at every resolution. Use
-**Detail Strength** in the same section to control the second pass.
-FLUX is limited to 1024.
+**Detail Strength** in the same section to control the second pass. FLUX reuses
+the encoded prompt across both passes and keeps the draft if refinement runs
+out of VRAM with retry enabled.
 Mage's dropdown offers 256 (preview), 512, 768, 1024, 1280, 1536, 1792 and 2048;
 FLUX stops at 1024. Saved custom sizes remain available. Changing resolution needs
 new generation. CLI/API defaults to 768; new Nuke nodes start at 512.
 
 ## Artist permission, sampling mask and edges
 
-Mage keeps generation and compositing separate:
+For FLUX removals where a cable, wall edge or texture changes direction at the
+mask, enable **Model and Performance → Reconstruct Background First** and generate
+again. Install **Big-LaMa Native** in Model Manager first. It estimates the hidden
+background on CPU from the surrounding crop. FLUX sees the recovered background
+and samples the interior, with a gradual transition back to the estimate near the
+edge. The option starts off. Compare the two results at the same seed, especially
+where multiple plausible structures cross the mask.
 
-- **Model mask:** nonzero input alpha, optionally inverted in **Advanced**,
+To furnish a room, paint the places where the objects and their contact shadows
+can appear. Keep each object and its entire outline inside the mask. For two
+objects on one wall, a continuous area from the wall down to the floor gives the
+model room to place both. For precise placement, use one local fill per object.
+Try `Add a sofa against the back wall and a framed painting above it.` To remove a
+person in the same pass, also cover the silhouette and start with `Remove the
+person and add ...`. Both instructions use the normal edit path, even when
+**Reconstruct Background First** is checked. Increase **Context Padding** if the
+model crop omits the floor or the wall around the selection.
+
+If strands of hair or a subject's shadow survive, view the upstream alpha over
+Source. Extend that alpha to cover the surviving pixels, then use **Refresh Frames**
+and generate again. **Mask Blur** and **Grow / Erode** in the result section only
+adjust how Nuke composites the available patch.
+
+Both models keep generation and compositing separate:
+
+- **Model mask:** input alpha, optionally inverted in **Advanced**,
   exported as a binary mask. Crop and working-resolution
   resampling happen in the worker; result controls do not change this mask.
 - **Result mask:** input alpha, **Grow / Erode (px)**, **Mask Blur (px)**, then
   generated crop coverage. Both controls default to 0 and operate after generation.
   Positive grow expands, negative grow shrinks, and blur is ordinary Gaussian Blur.
 
-The **RESULT MASK / AFTER GENERATION** block updates cached Mage pixels live.
+The **RESULT MASK / AFTER GENERATION** block updates cached pixels live.
 It cannot change the generation request or trigger inference. An empty input mask
 returns Source without loading a model. Result preserves Source alpha and auxiliary
 channels; RGB outside the final blend mask comes from live float Nuke Source.
 
-FLUX retains separate Model Mask Grow and Generation Overlap controls for inference
-and worker edge processing. Old caches remain readable. Generate Mage once to enable
-its paired native patch controls. See [input and result masks](MAGE_FILL.md#input-mask-and-result-mask).
+Mage samples any nonzero alpha. FLUX protects the original context by default.
+Enable **Expand Sampling Mask** in Advanced to use **Model Mask Grow** and
+**Generation Overlap** for inference. Generate existing FLUX nodes once to create the
+paired native patches for live controls. Legacy caches remain readable.
 
 ## Color and boundary matching
 
-Mage's **Color Matching** offers **Lab** and **Off**. After one generation,
+**Color Matching** offers **Lab** and **Off**. After one generation,
 **Color Match Strength**, **Match Luminance**, **Match Chroma** and **Grow / Erode** and **Mask Blur** update cached pixels directly in Nuke. Preview Blend Mask displays the
 actual final blend alpha. No diffusion, worker request or cache rewrite occurs while
 tuning these controls. The clean-context fit excludes the masked Source subject.
+For a new object with a requested color, start with **Lab** and adjust **Match
+Luminance** for brightness and contrast. Lower **Match Chroma** if the fit changes
+the desired hue. Include room lighting and the contact surface in the model crop
+so the generation can place highlights and shadows.
+For FLUX removals, both color modes join a narrow inward band to the Source using
+local gradients. This preserves the artist alpha and the generated interior.
+The FLUX patch carries the sampled region in its coverage channel, so increasing
+Grow or Blur cannot expose decoded pixels outside that region.
 
 Use Match Luminance 0 with Match Chroma above 0 to match color while retaining
-generated brightness. Off or strength 0 compares the raw patch. Details and the
+generated brightness. Off or strength 0 compares the generated color. Details and the
 ComfyUI Lab reference are in [Mage live controls](MAGE_FILL.md#responsive-lab-color-match).
-Mage's Nuke requests disable experimental boundary repair and Seamless Blend.
-
-FLUX retains Auto/Context/Background/Off worker matching, strength and local radius;
-those settings require new processing. Legacy CLI requests also retain that path.
-
-FLUX exposes **Seamless Blend**. Auto uses a CPU gradient-domain solve for removals
-and Base edits; distilled additions/replacements keep context color calibration.
-**On** forces the solve for other edits too and can shift new subject colors.
-**Off** uses standard masked compositing. A successful solve bypasses inward
-feathering to avoid mixing the old object back into the boundary. Structural
-generation errors can still remain visible.
+Legacy CLI requests retain worker color matching and Seamless Blend.
 
 ## Outputs and cache
 
@@ -156,7 +182,7 @@ preserved channels rather than treating a cached PNG as a complete float/AOV ren
 
 Public results are `<Cache Folder>/<Fill Name>/<Version>/<Fill Name>_<Version>.%04d.png`.
 Private inputs, masks, patches and manifests remain under `_kyven_work/`.
-For Mage, **Create Base Result Read** opens the cache before live look adjustments;
+**Create Base Result Read** opens the cache before live look adjustments;
 Write the Group to save the selected Lab/edge look. **Refresh Frames** after upstream edits,
 then Generate again. Cache identity includes inputs, prompt, seed, crop, solver
 settings and pinned model. Range frames are generated independently; there is no
@@ -167,8 +193,10 @@ temporal consistency. Live generation is hidden and off.
 The selected backend's local Qwen helper improves text and translates prompts.
 **Improve Prompt** changes text, not image pixels; generate afterward.
 **Restore Original** restores text kept before the last successful improvement.
-Late replies do not overwrite a newer artist edit. The helper is text-only and
-cannot inspect Source.
+Late replies preserve newer artist edits. With Source and Mask connected, the
+helper can use the current crop and mask. FLUX uses Mage's Qwen vision helper
+when the private Mage runtime and its verified model bundle are installed.
+If either is missing, FLUX stays loaded and improves the prompt with its local text helper.
 Automatic translation during generation records its text in **Last Improved
 Prompt**. The editable prompt stays stable so repeating generation can reuse
 the same cache. If Mage's translation helper fails, generation uses the original
@@ -257,4 +285,5 @@ Base appears only on existing legacy nodes. Early Z-Image IDs
 migrate to distilled Klein, invalidating old inference identity without deleting
 renders. Follow WAFT's separate update procedure for that standalone plugin.
 
-Frame Range evaluates an animated Manual ROI separately for each frame.
+Generate Frame Range evaluates animated settings on each output frame, including the prompt, seed,
+mask expansion, context padding, mask overlap, inference steps and Manual ROI. The playhead can stay in place.

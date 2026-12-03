@@ -4,18 +4,7 @@
 [Refine](REFINE.md) · [Inpaint](INPAINT.md) · [Generative Fill](GENERATIVE_FILL.md) ·
 [Troubleshooting](TROUBLESHOOTING.md)
 
-This guide covers the five server-backed Kyven Nuke nodes. Each has a dedicated
-guide with its inputs, controls, processing, outputs and cache behavior. The
-[visual guide](NODES.md) also covers the trackers and standalone WAFT;
-the [control reference](NODE_CONTROLS.md) lists captured native controls.
-
-**WAFT SmartVector** is an additional standalone Cattery plugin. Its native Nuke
-Inference graph, embedded models and output controls are covered in [WAFT](WAFT.md).
-The server, Process/Cache buttons and shared cache contract below apply to the
-five server-backed nodes; render WAFT with ordinary Nuke Write nodes.
-
-The owner-requested [optional DLSS node](DLSS.md) adds local RTX reconstruction with external
-motion and alpha guides. Its live/temporal and EXR-cache behavior is documented separately.
+Segment, Refine, Inpaint, Generative Fill and DLSS prepare inputs in Nuke and process them with a local server. WAFT runs inside Nuke and renders through a normal Write node. The point and planar trackers have their own solve, correction and export controls. [Tracking workflow](TRACKING.md) · [WAFT setup](WAFT.md)
 
 ## Choose a node
 
@@ -64,55 +53,23 @@ setup.
 
 ## Create and update nodes
 
-Create nodes from:
+Open **Nodes > Kyven** for the image tools and WAFT. Point Tracker and Planar Tracker are under **Kyven > Tracking**.
 
-```text
-Nodes > Kyven > Segment
-Nodes > Kyven > Refine
-Nodes > Kyven > Inpaint
-Nodes > Kyven > Generative Fill
-Nodes > Kyven > DLSS (Optional RTX)
-Nodes > Kyven > WAFT SmartVector
-```
-
-After updating the repository, restart Nuke and upgrade old Groups when required:
-
-- `Kyven > Upgrade Selected Segment Node`;
-- `Kyven > Upgrade Selected Refine Node`;
-- `Kyven > Upgrade Selected Inpaint Node`;
-- `Kyven > Upgrade Selected Generative Fill Node`;
-- `Kyven > Upgrade Selected DLSS Node`.
-
-Use **Upgrade Selected Generative Fill Node** for saved Fill Groups. Restart
-Nuke first to load the updated Python modules. Mage needs one generation per frame
-to prepare its new live Lab/edge patch pair; old rendered caches remain readable.
-WAFT updates require its complete standalone folder and a fresh node; see [WAFT](WAFT.md).
-
-Upgrades preserve inputs, useful controls, hidden node identity, and existing readable cache. New
-artist cache fields may be added without moving or deleting a legacy UUID cache.
+After updating Kyven, restart Nuke and reopen the script. If a saved Group has an older panel, select it and use the matching **Upgrade Selected … Node** command in the Kyven menu. For a tracker, use **Tracking > Upgrade Selected Tracking UI**. For WAFT, install the complete Cattery folder and create a fresh node. [WAFT installation](WAFT.md)
 
 ## Shared processing behavior
 
-| Control | Behavior |
-| --- | --- |
-| **Live Current Frame** | Debounced asynchronous refresh while moving or editing |
-| **Process Current Frame** | Explicitly process and replace only the playhead frame |
-| **Process Frame Range** | Export the selected range and process frames sequentially |
-| **Generate Current Frame / Generate Frame Range** | Generative Fill's explicit processing buttons; requires a nonempty Prompt |
-| **Cancel** | Cooperatively cancel export, queue wait, or inference |
+| Node | Test the playhead frame | Process a sequence |
+| --- | --- | --- |
+| Segment | **Process Current Frame** | Choose the tracking range and use **Forward**, **Backward** or **Both Directions** to follow the object from its key frame. |
+| Refine | **Process Current Frame** | **Process Frame Range** refines each Source/Mask pair independently. |
+| DLSS | **Process Current Frame** | **Process Frame Range** processes in order. For temporal history, connect Motion and start at the shot boundary. |
+| Inpaint | Leave **Frame Scope** at **Current Frame** and click **Process Current Frame**. | Switch **Frame Scope** to **Frame Range**, then click **Process Frame Range**. |
+| Generative Fill | Enter a prompt and click **Generate Current Frame**. | Switch **Frame Scope** to **Frame Range**, then click **Generate Frame Range**. Each frame is generated independently. |
 
-Segment additionally provides SAM 2 Forward/Backward/Both tracking. Refine,
-Inpaint and Generative Fill ranges are frame-independent and can show temporal
-variation. Generative Fill hides Live and keeps it off. DLSS temporal processing
-requires external Motion and sequential processing; see its guide.
+**Range** defaults to **Global** on new nodes. Global uses the project's first and last frames. **Input** follows the connected Source. **Custom** exposes editable First and Last fields and includes both endpoints. Segment, Refine and DLSS keep the single-frame action available with any range selection.
 
-Explicit processing shows a native Nuke progress window with stage, percentage, ETA, and Cancel.
-Live work reports through Status to avoid opening a dialog after every timeline or control change.
-Manual processing automatically turns Live off and leaves it off on completion.
-
-Each node is single-flight: repeated button presses and overlapping Live callbacks cannot run two
-jobs for that node. The server also merges identical active requests into one job. A failed,
-cancelled, or interrupted operation releases the node's Busy state.
+Manual processing turns **Live Current Frame** off. Use the progress window to follow or cancel the job. Completed cached frames remain available after cancellation. Turn Live back on when you want timeline or settings changes to trigger another preview. Generative Fill always requires a Generate action.
 
 ## Inputs and channel handling
 
@@ -178,14 +135,14 @@ _kyven_work/
 └── model-specific masks, previews, and generated patches
 ```
 
-Current Frame and Frame Range write the same public sequence for each node; Segment tracking writes to its sequence too. Changing Cache
+Each node writes single frames and sequences to the same public sequence. In Segment, tracking updates the frames in the selected direction. Changing Cache
 Folder, Name, or Version reconnects an existing matching sequence. This lets another application or
 artist read `<Name>_<Version>.%04d.png` (or `.exr` for DLSS) without understanding Kyven internals.
 
 Cache actions:
 
 - **Create Matte Read** creates a normal Read for Segment or Refine.
-- **Create Result Read** creates a normal Read for Inpaint, Generative Fill or DLSS.
+- **Create Result Read** opens the Inpaint or DLSS result. Generative Fill uses **Create Base Result Read** for its cached image before live color and edge adjustments. Write the Group output to include those adjustments.
 - DLSS also provides **Load Cache** to reconnect a previously rendered sequence.
 - **Delete Node Cache** removes only the selected Name/Version after confirmation.
 - **Delete All Kyven Cache** appears only on legacy UUID-cache nodes and affects only
@@ -249,21 +206,12 @@ Each node keeps one working format for inputs:
 - DLSS: one multilayer 32-bit float EXR per frame for HDR source, alpha and selected
   external guides, with lossless ZIP compression.
 
-Segment JPEG replaces the former lossless PNG source. JPEG is lossy even at maximum quality;
-this avoids duplicate exports and uses the format required by SAM2's video loader. Public matte
-and inpaint results still use PNG: these are results, not duplicate input exports.
-
-**Frame Scope** defaults to **Current Frame** for all five server-backed nodes.
-Only the current-frame processing button is visible. Select **Frame Range**
-explicitly to reveal the range button and bounds. Cache Frames and Refresh Frames
-follow the same selection. Existing nodes receive this safe default when upgraded;
-subsequent explicit selections are preserved. Cache Frames fills missing/invalid
-inputs; **Refresh Frames** updates snapshots after upstream edits. **Process Current Frame**
-(and Live Current Frame) fills only its missing input snapshots automatically, then submits
-inference. Ready snapshots are reused. **Process Frame Range** and tracking call the same preparation
-function as Cache Frames when inputs are missing or invalid, then submit inference only after
-the complete selected range is ready. Existing valid frames are never exported again. Preparation
-shows progress and supports cancellation; a failed or cancelled preparation does not start inference.
+| After this change | Action | What happens |
+| --- | --- | --- |
+| First render or a longer range | Process the frame or range directly. | Kyven prepares missing inputs and reuses valid snapshots. |
+| You want to prepare a range before inference | Choose the range and click **Cache Frames**. | Nuke exports the missing or invalid inputs. Processing can use them later. |
+| Upstream pixels or mattes changed | **Refresh Frames** over the affected range, then process again. | Nuke exports the edited pixels before the model uses them. |
+| You want to keep both versions of a result | Choose a new **Version** before processing. | The previous public sequence stays in its own version folder. |
 
 Input inventory uses `_kyven_work/inputs.sqlite3`, with legacy JSON receipt compatibility.
 Segment uses one `source/tracking_pool` independent of the selected range. Extending a range
@@ -287,21 +235,4 @@ are retained. Public result sequences and Source alpha/AOV preservation are unch
 
 ### Hover help
 
-Press **Tab** in the Node Graph and search **Start Kyven Server** or **Stop Kyven Server**
-to control the shared backend without creating a node. The same actions are under Nodes > Kyven
-and beside node Status. Startup reports progress on selected Kyven nodes, waits up to 120 seconds
-for a cold Python/GPU initialization, and reports completion or the actual failure. Repeated starts
-share one launch. Stop cancels a pending launch; failed/timed-out children are cleaned up before retry.
-The log is `<Kyven>/.runtime/server.log` (or the configured runtime folder).
-
-Source checkouts launch their current backend directly, so updating the Nuke plugin with Git/ZIP
-cannot silently select an older backend wheel in the private environment. Packaged installations
-without source files use the installed backend. Server API mismatches fail explicitly.
-
-Hover over Kyven controls for plain-English explanations of their purpose, adjustment direction, and relevant dependencies. Segment, Refine, Inpaint and DLSS include help for processing, output, input caching, and model-specific settings. New nodes receive help automatically; use the corresponding Upgrade Selected Node menu action for existing nodes, or reopen the script to run node repair. Help is local and does not load inference models or use GPU memory.
-
-Manual Process Current Frame, Process Frame Range and Segment tracking switch Live Current Frame
-off before preparing inputs or submitting work. The Live checkbox is disabled while an operation
-is active. Completion, cancellation and errors unlock the checkbox without enabling Live again;
-artists explicitly opt in when they want live updates. A Live-triggered operation keeps its Live
-setting, while the checkbox is disabled until that operation finishes.
+Hover over a control for its effect and dependencies. For initial values and menu choices by node, see the [Nuke control reference](NODE_CONTROLS.md).

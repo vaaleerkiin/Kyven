@@ -12,7 +12,7 @@ from kyven.errors import ErrorCode, KyvenError
 from kyven.refine.models import RefineRequest
 from kyven.refine.providers.mematte import MEMatteProvider
 from kyven.refine.providers.vitmatte import VitMatteProvider
-from kyven.refine.tiling import plan_tiles
+from kyven.refine.tiling import infer_tiles, plan_tiles
 
 
 @pytest.fixture(params=['vitmatte', 'mematte'])
@@ -160,3 +160,23 @@ def test_unknown_pixels_on_borders_and_seams_keep_all_covering_tiles(size, overl
     for x, y, x1, y1 in sparse.boxes:
         covered[y:y1, x:x1] = True
     assert covered[pixels == 128].all()
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+def test_shifted_edge_tiles_blend_across_full_overlap_even_in_a_thin_crop(transpose):
+    size = (3, 160) if transpose else (160, 3)
+    image = Image.new("RGB", size)
+    trimap = Image.new("L", size, 128)
+    token = CancellationToken()
+    plan = plan_tiles(trimap, 128, 16, True, token)
+    values = iter([0.0, 1.0])
+
+    def infer(rgb, guide):
+        return np.full((rgb.height, rgb.width), next(values), dtype=np.float32)
+
+    alpha = infer_tiles(image, trimap, plan, infer, token)
+    profile = (alpha.T if transpose else alpha)[0]
+    assert np.all(profile[:32] == 0) and np.all(profile[128:] == 1)
+    assert np.all(np.diff(profile[32:128]) > 0)
+    assert profile[32] < 0.001 and profile[127] > 0.999
+    assert np.max(np.diff(profile)) < 0.016

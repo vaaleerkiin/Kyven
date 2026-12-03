@@ -8,6 +8,7 @@ from pathlib import Path
 import nuke
 
 from kyven_nuke import frame_range
+
 from . import tracking_node as tracking
 from .branding import add_node_branding
 from .color_management import set_data_io

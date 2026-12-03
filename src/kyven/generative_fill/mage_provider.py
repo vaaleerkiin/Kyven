@@ -43,6 +43,9 @@ class MageProvider(KleinLanPaintProvider):
     def _bundle_ready(self):
         return bundle_ready(self.models, verify=True, model_id=MAGE_PROVIDER_ID)
 
+    def is_installed(self) -> bool:
+        return self.python.is_file() and self._bundle_ready()
+
     def predict(self, request, cancellation):
         self._settings = asdict(request.fill)
         return super().predict(request, cancellation)

@@ -144,8 +144,8 @@ def restyle_dlss_node(node: Any, *, upgrade: bool = False) -> None:
             "reconstruction_section", "hdr_rolloff", "preserve_source_color", "intensity", "local_tone", "local_structure", "style", "preset",
             "mask_section", "mask_source", "mask_channel", "protect_outside", "mask_help",
             "temporal_section", "temporal", "history_frames", "temporal_strength", "history_status",
-            "processing_section", "live_mode", "process_frame", "cancel", "range_mode", "first_frame", "last_frame",
-            "process_range", "reset_history", "output_section", "output_mode", "output_help",
+            "processing_section", "live_mode", "input_cache_scope", "range_mode", "first_frame", "last_frame",
+            "process_range", "cancel", "reset_history", "process_frame", "output_section", "output_mode", "output_help",
             "cache_section", "cache_root", "dlss_name", "cache_version", "load_cache",
             "create_result_read", "new_cache_version", "cache_help",
             "status_section", "kyven_status", "start_server_control", "stop_server_control",
@@ -154,7 +154,6 @@ def restyle_dlss_node(node: Any, *, upgrade: bool = False) -> None:
         ensure_controls(node)
         primary[primary.index("process_range"):primary.index("process_range")] = [
             "cache_frames", "refresh_frames"]
-        primary.insert(primary.index("process_frame"), "input_cache_scope")
         advanced = ["dlss_advanced", "motion_section", "advanced_help", "use_nuke_vectors", "motion_x", "motion_y",
                     "motion_units", "motion_y_up", "motion_scale_x", "motion_scale_y",
                     "motion_consistency", "forward_x", "forward_y", "consistency_threshold",

@@ -1,0 +1,3 @@
+--find-links ./wheels
+HQ-SAM-2==1.0+kyven.2 ; sys_platform == "win32"
+HQ-SAM-2 @ https://codeload.github.com/SysCV/sam-hq/zip/e696978d60352dc9a26b12631cd91781502c6546#subdirectory=sam-hq2&sha256=77d1be7fc93cf7c0e3966a2d27f16393bbcfd4f302ac2914ddb089386fb579f5 ; sys_platform != "win32"

@@ -14,6 +14,7 @@ from kyven_nuke.tooltips import apply_tooltips, tooltip_for
 # Layout text and serialized internal state are not adjustable public controls.
 INTERNAL = {
     'kyven', 'kyven_title', 'kyven_uuid', 'kyven_job_id', 'kyven_trimap_preview_frame',
+    'kyven_previous_matte_file',
     'positive_point_count', 'negative_point_count', 'correction_frame_count',
     'correction_frames', 'key_frame_previous', 'roi_enabled', 'processing_size',
     'dlss_ui_version', 'legacy_mask_source', 'worker', 'max_dimension', 'reset_epoch',

@@ -41,38 +41,39 @@ def ensure_controls(node: Any, mage: bool) -> None:
     if "fill_color_mode" not in node.knobs():
         return
     old_mode = str(node["fill_color_mode"].value())
-    modes = ["Lab", "Off"] if mage else ["Auto", "Context", "Background", "Off"]
+    modes = ["Lab", "Off"]
     node["fill_color_mode"].setValues(modes)
     node["fill_color_mode"].setValue(old_mode if old_mode in modes else modes[0])
     node["fill_color_mode"].setTooltip(
-        "Lab matches clean context using Reinhard Lab statistics. Off shows the raw "
-        "generated patch. Mage changes update the cached patch immediately after one generation."
-        if mage else "Choose worker color matching for FLUX; generate again to apply.")
+        "Lab fits the patch to shared context outside the model mask. Match Luminance controls brightness "
+        "and contrast. Lower Match Chroma to retain more of a new object's generated color. "
+        "Adjust either after generation. Off disables the Lab fit.")
     for name, label in (("fill_match_luminance", "Match Luminance"),
                         ("fill_match_chroma", "Match Chroma")):
         _ensure_double_slider(node, name, label, 0, 1, 1)
-        node[name].setVisible(mage)
+        node[name].setVisible(True)
         node[name].setTooltip("0 preserves the generated value; 1 applies the fitted Lab "
-                              "match. Updates cached Mage pixels in Nuke without generation.")
+                              "match. Updates cached pixels in Nuke without generation.")
     _place_knob_after(node, "fill_match_luminance", "fill_color_match")
     _place_knob_after(node, "fill_match_chroma", "fill_match_luminance")
     if "fill_preview_blend_mask" not in node.knobs():
         preview = nuke.Boolean_Knob("fill_preview_blend_mask", "Preview Blend Mask")
-        preview.setTooltip("Show the final live blend alpha, after Grow / Erode and ordinary Gaussian Blur.")
         node.addKnob(preview)
-    node["fill_preview_blend_mask"].setVisible(mage)
+    node["fill_preview_blend_mask"].setVisible(True)
+    node["fill_preview_blend_mask"].setTooltip(
+        "Show the final blend alpha after Grow / Erode and Gaussian Blur.")
     _ensure_double_slider(node, "fill_blend_margin", "Grow / Erode (px)", -128, 128, 0)
-    node["fill_blend_margin"].setVisible(mage)
+    node["fill_blend_margin"].setVisible(True)
     node["fill_blend_margin"].setTooltip(
         "After generation only: positive grows the blend mask, negative shrinks it. "
-        "Source pixels; never changes the mask sent to Mage. Limited to the generated crop.")
-    node["edge_softness"].setLabel("Mask Blur (px)" if mage else "Edge Softness (px)")
-    node["edge_softness"].setRange(0, 128 if mage else 32)
+        "Source pixels; never changes the mask sent to the model. Limited to the generated crop.")
+    node["edge_softness"].setLabel("Mask Blur (px)")
+    node["edge_softness"].setRange(0, 128)
     node["edge_softness"].setFlag(nuke.STARTLINE)
     node["fill_preview_blend_mask"].setFlag(nuke.STARTLINE)
     if "fill_result_mask_section" not in node.knobs():
         _add_section(nuke, node, "fill_result_mask_section", "RESULT MASK / AFTER GENERATION")
-    node["fill_result_mask_section"].setVisible(mage)
+    node["fill_result_mask_section"].setVisible(True)
     # Relocate the whole block in either direction, preserving values and animation.
     block = ["fill_result_mask_section", "fill_blend_margin", "edge_softness",
              "fill_preview_blend_mask"]
@@ -90,13 +91,12 @@ def ensure_controls(node: Any, mage: bool) -> None:
             node.addKnob(knob)
     node["fill_color_match"].setTooltip(
         "Master amount of the cached Lab match. 0 keeps raw generated colors; 1 applies "
-        "the selected luminance/chroma amounts. Updates without inference."
-        if mage else "Amount of worker color matching. Generate again to apply FLUX changes.")
+        "the selected luminance/chroma amounts. Updates without inference.")
     node["fill_color_match"].setFlag(nuke.STARTLINE)
     for name in ("fill_color_match", "fill_match_luminance", "fill_match_chroma"):
         node[name].setEnabled(str(node["fill_color_mode"].value()) != "Off")
     if "fill_color_radius" in node.knobs():
-        node["fill_color_radius"].setVisible(not mage)
+        node["fill_color_radius"].setVisible(False)
     if "fill_native_ready" not in node.knobs():
         ready = nuke.Boolean_Knob("fill_native_ready", "Native Patch Available")
         ready.setVisible(False)
@@ -104,34 +104,29 @@ def ensure_controls(node: Any, mage: bool) -> None:
     node["fill_native_ready"].setExpression(
         '[python {kyven_nuke.generative_fill_post.native_ready(nuke.thisNode())}] + 0*frame')
     if "fill_crop_ready" not in node.knobs():
-        ready = nuke.Boolean_Knob("fill_crop_ready", "Mage Crop Available")
+        ready = nuke.Boolean_Knob("fill_crop_ready", "Generated Crop Available")
         ready.setVisible(False)
         node.addKnob(ready)
     node["fill_crop_ready"].setExpression(
         '[python {kyven_nuke.generative_fill_post.crop_ready(nuke.thisNode())}] + 0*frame')
-    if mage:
-        node["edge_softness"].setTooltip(
-            "Ordinary Gaussian Blur after Grow / Erode, in Source pixels. "
-            "0 disables blur. Updates cached pixels immediately; never changes the model mask.")
-        node["create_result_read"].setLabel("Create Base Result Read")
-        node["create_result_read"].setTooltip(
-            "Read the cached base result. Use a normal Write on this Group to save the live "
-            "Color Match and edge adjustments, Source alpha and auxiliary channels.")
-    else:
-        node["create_result_read"].setLabel("Create Result Read")
+    node["edge_softness"].setTooltip(
+        "Ordinary Gaussian Blur after Grow / Erode, in Source pixels. "
+        "0 disables blur. Updates cached pixels immediately; never changes the model mask.")
+    node["create_result_read"].setLabel("Create Base Result Read")
+    node["create_result_read"].setTooltip(
+        "Read the cached base result. Use a normal Write on this Group to save the live "
+        "Color Match and edge adjustments, Source alpha and auxiliary channels.")
 
 
 def crop_ready(node: Any) -> int:
-    """Mage RGBA patches carry crop coverage independently of Lab matching."""
-    if not str(node["model"].value()).startswith("Mage-Flow Edit Turbo"):
-        return 0
+    """RGBA patches carry edit coverage independently of Lab matching."""
     nuke = _nuke()
     raw = node.node("KyvenPatchRead")
     raw_path = nuke.filename(raw, nuke.REPLACE) if raw is not None and raw["file"].value() else None
     if not raw_path:
         return 0
     try:
-        # Native patches carry crop coverage in RGBA. Legacy/FLUX RGB patches
+        # Native patches carry edit coverage in RGBA. Legacy RGB patches
         # must not accidentally activate an older neighboring Lab sidecar.
         with open(raw_path, "rb") as stream:
             header = stream.read(26)

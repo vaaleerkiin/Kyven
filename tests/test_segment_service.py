@@ -6,8 +6,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
+from kyven.cache_manifest import manifest_path, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.segment.models import (
@@ -73,6 +75,33 @@ class CountingProvider(SyntheticProvider):
     def predict(self, request, cancellation):
         type(self).calls += 1
         return super().predict(request, cancellation)
+
+
+@pytest.mark.parametrize("role", ["logits", "trimap", "both"])
+@pytest.mark.parametrize("legacy_files", [False, True])
+def test_missing_provider_logits_cannot_certify_existing_outputs(tmp_path, role, legacy_files):
+    source, matte = tmp_path / "source.png", tmp_path / "matte.png"
+    Image.new("RGB", (2, 2)).save(source)
+    logits = tmp_path / "old.npz" if role in {"logits", "both"} else None
+    trimap = tmp_path / "old.png" if role in {"trimap", "both"} else None
+    base = SegmentRequest(source, matte, points=(PointPrompt(1, 1),), provider_id="synthetic")
+    outputs = [path for path in (matte, logits, trimap) if path is not None]
+    head = manifest_path(matte)
+    previous = {}
+    if legacy_files:
+        Image.new("L", (2, 2), 80).save(matte)
+        if logits is not None:
+            np.savez_compressed(logits, logits=np.ones((2, 2)))
+        if trimap is not None:
+            Image.new("L", (2, 2), 128).save(trimap)
+        write_manifest_atomic(matte, base.cache_key("1", "fixture"), {}, outputs)
+        previous = {path: path.read_bytes() for path in [*outputs, head]}
+    registry = ProviderRegistry()
+    registry.register("synthetic", SyntheticProvider)
+    with pytest.raises(KyvenError) as caught:
+        SegmentService(registry).run(replace(base, logits_output=logits, trimap_output=trimap))
+    assert caught.value.code is ErrorCode.INFERENCE_FAILED
+    assert {path: path.read_bytes() for path in [*outputs, head] if path.exists()} == previous
 
 
 class SegmentServiceTests(unittest.TestCase):

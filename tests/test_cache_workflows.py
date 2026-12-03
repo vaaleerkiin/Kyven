@@ -46,8 +46,13 @@ def test_sequence_reuse_repair_revision_restart_and_input_invalidation(tmp_path,
     assert provider.predict.call_count == 3
     timestamps = [r.output.stat().st_mtime_ns for r in requests]
     original = [r.output.read_bytes() for r in requests]
+    warm = Mock()
+    registry.register("other", lambda: warm)
+    registry.activate("other")
     for request in requests:
         assert service.run(request).metadata["cache_hit"]
+    warm.unload.assert_not_called()
+    assert registry.loaded_ids == ("other",)
     assert [r.output.stat().st_mtime_ns for r in requests] == timestamps
     assert provider.predict.call_count == 3
     requests[1].output.unlink()
@@ -57,6 +62,7 @@ def test_sequence_reuse_repair_revision_restart_and_input_invalidation(tmp_path,
     assert requests[2].output.stat().st_mtime_ns == timestamps[2]
     assert provider.predict.call_count == 3
     assert not service.run(replace(requests[0], **settings)).metadata["cache_hit"]
+    warm.unload.assert_called_once_with()
     assert provider.predict.call_count == 4
     assert service.run(requests[0]).metadata["cache_hit"]
     assert requests[0].output.read_bytes() == original[0]

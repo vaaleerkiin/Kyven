@@ -8,6 +8,8 @@ restarting when you need to report a reproducible failure.
 
 ## Symptom index
 
+- [Mage runs out of memory](#mage-reports-ram-graph-capacity-exceeded)
+- [Segment cannot replace a confidence trimap on Windows](#segment-cannot-replace-a-confidence-trimap-on-windows)
 - [Installer fails](#portable-installer-fails)
 - [WAFT is missing or fails](#waft-is-missing-or-fails)
 - [Server does not become ready](#server-does-not-become-ready)
@@ -126,8 +128,15 @@ Run these commands outside Nuke:
 Use SAM 2.1 Tiny or Small on an 8 GB GPU. If `torch.cuda.is_available()` is false, verify the NVIDIA
 driver and reinstall the runtime from `requirements/runtime-cu128.txt`.
 
-The optional SAM 2 compiled extension may emit a warning that mask-hole post-processing is skipped.
-Core segmentation and propagation still run, but that post-processing feature is unavailable.
+If SAM 2 reports that it skipped mask-hole post-processing on Windows, rerun
+`.\install.ps1 -Model none -RuntimeProfile full` in the Kyven folder. The installer
+repairs the shared SAM package and checks native hole filling against a known mask.
+To repeat both checks in the installed environment, run the following commands.
+
+```powershell
+.\.venv\Scripts\python.exe -I -c "from kyven.runtime_checks import check_sam2; check_sam2()"
+.\.venv\Scripts\python.exe -m pip check
+```
 
 ## Processing ROI fails
 
@@ -145,6 +154,12 @@ Enable `Fill Enclosed Holes` and reprocess the frame or range. Increase `Max Hol
 until the unwanted holes disappear; very large values may also fill intentional enclosed openings.
 This cleanup does not expand the exterior edge. A SAM 2 warning about the unavailable optional `_C`
 extension means upstream hole filling was skipped, but Kyven's own post-process still runs.
+
+## Segment cannot replace a confidence trimap on Windows
+
+If Status shows **Could not write mask output** and **WinError 5** while replacing `confidence_trimap.<frame>.png`, save the script and restart Nuke with the updated Kyven host. On reopen, Segment directs its internal Edge Guide Read to a display copy under `_kyven_work/trimap_display/`. Go to the failed frame and click **Process Current Frame** to verify the write.
+
+If it still fails, check whether another Nuke session or external viewer has the named work file open. Close that Read and check write access to the selected cache version. Use **Create Matte Read** to share the public matte sequence.
 
 ## Read or cache problems
 

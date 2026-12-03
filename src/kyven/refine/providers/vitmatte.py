@@ -156,7 +156,7 @@ class VitMatteProvider(RefinementProvider):
             cancellation.report_progress(0.18, "Loading ViTMatte model" if loading
                                          else "Reusing loaded ViTMatte model")
             self._load()
-        alpha = infer_tiles(image, trimap, plan, request.tile_overlap,
+        alpha = infer_tiles(image, trimap, plan,
                             lambda rgb, guide: self._infer(rgb, guide, cancellation), cancellation)
         return RefinePrediction(
             alpha=alpha,

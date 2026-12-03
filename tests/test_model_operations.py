@@ -13,6 +13,31 @@ from kyven.segment.providers.registry import ProviderRegistry
 
 
 class ModelOperationTests(unittest.TestCase):
+    def test_cancel_during_unload_keeps_installed_weights(self) -> None:
+        entered, release = threading.Event(), threading.Event()
+
+        def unload(model_id):
+            entered.set()
+            self.assertTrue(release.wait(5))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = ModelCatalog.builtin()
+            model = catalog.get("big-lama-native")
+            weights = model.path(root)
+            weights.write_bytes(b"temporary test weights")
+            operations = ModelOperationManager(catalog, root, ProviderRegistry(), unload)
+            try:
+                op = operations.submit("remove", model.model_id)
+                self.assertTrue(entered.wait(5))
+                operations.cancel(op)
+                release.set()
+                self.assertEqual(self._wait(operations, op)["status"], "cancelled")
+                self.assertEqual(weights.read_bytes(), b"temporary test weights")
+            finally:
+                release.set()
+                operations.shutdown()
+
     def test_identical_active_model_operations_are_single_flight(self) -> None:
         started = threading.Event()
         release = threading.Event()

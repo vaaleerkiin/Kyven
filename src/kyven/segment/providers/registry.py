@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from kyven.errors import ErrorCode, KyvenError
@@ -10,30 +11,53 @@ from kyven.errors import ErrorCode, KyvenError
 ProviderFactory = Callable[[], Any]
 
 
+@dataclass(frozen=True, slots=True)
+class _Registration:
+    factory: ProviderFactory
+    available: Callable[[], bool] | None
+
+
 class ProviderRegistry:
     """Register factories without constructing model providers."""
 
     def __init__(self) -> None:
-        self._factories: dict[str, ProviderFactory] = {}
+        self._registrations: dict[str, _Registration] = {}
         self._instances: dict[str, Any] = {}
 
-    def register(self, provider_id: str, factory: ProviderFactory) -> None:
-        """Register a provider factory under a stable identifier."""
+    def register(self, provider_id: str, factory: ProviderFactory, *,
+                 available: Callable[[], bool] | None = None) -> None:
+        """Register a factory and an optional installation check for provider selection."""
 
-        self._factories[provider_id] = factory
+        self._registrations[provider_id] = _Registration(factory, available)
 
-    def get(self, provider_id: str) -> Any:
-        """Construct a provider only when it is first selected."""
+    def is_available(self, provider_id: str) -> bool:
+        """Check whether an optional provider can be selected without evicting the active one."""
+        registration = self._registrations.get(provider_id)
+        return registration is not None and (
+            registration.available is None or registration.available()
+        )
 
-        if provider_id not in self._factories:
+    def _create(self, provider_id: str) -> Any:
+        if provider_id not in self._registrations:
             raise KyvenError(
                 code=ErrorCode.PROVIDER_UNAVAILABLE,
                 message=f"Model provider is not available: {provider_id}",
                 recoverable=True,
                 suggested_action="List installed providers and select an available one.",
             )
+        return self._registrations[provider_id].factory()
+
+    def capabilities(self, provider_id: str) -> Any:
+        """Read model identity without changing which providers are resident."""
+        provider = self._instances.get(provider_id)
+        if provider is None:
+            provider = self._create(provider_id)
+        return provider.capabilities
+
+    def get(self, provider_id: str) -> Any:
+        """Construct a provider only when it is first selected."""
         if provider_id not in self._instances:
-            self._instances[provider_id] = self._factories[provider_id]()
+            self._instances[provider_id] = self._create(provider_id)
         return self._instances[provider_id]
 
     def activate(self, provider_id: str) -> Any:
@@ -59,7 +83,7 @@ class ProviderRegistry:
 
     @property
     def registered_ids(self) -> tuple[str, ...]:
-        return tuple(sorted(self._factories))
+        return tuple(sorted(self._registrations))
 
     @property
     def loaded_ids(self) -> tuple[str, ...]:

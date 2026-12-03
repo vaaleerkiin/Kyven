@@ -206,7 +206,12 @@ class ModelCatalog:
         registry.register(BASE_PROVIDER_ID, lambda: KleinBaseProvider(models_dir, device=device))
         from kyven.generative_fill.mage_provider import MageProvider
         from kyven.generative_fill.models import MAGE_PROVIDER_ID
-        registry.register(MAGE_PROVIDER_ID, lambda: MageProvider(models_dir, device=device))
+
+        def mage_provider() -> MageProvider:
+            return MageProvider(models_dir, device=device)
+
+        registry.register(MAGE_PROVIDER_ID, mage_provider,
+                          available=lambda: mage_provider().is_installed())
         return registry
 
     def download(
@@ -338,7 +343,7 @@ class ModelCatalog:
         spec = self.get(model_id)
         models_root = models_dir.resolve()
         target = spec.path(models_root).resolve()
-        if target.parent != models_root:
+        if models_root not in target.parents:
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Model path is outside the models directory.")
         if not target.exists():
             return False

@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from kyven.cache_layout import copy_if_changed
 from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
@@ -194,8 +195,12 @@ class VideoSegmentRequest:
                 raise KyvenError(ErrorCode.INVALID_REQUEST,
                                  f"Tracking input cache is missing frame {missing.stem}.")
             return frames
-        return sorted(path for path in self.frames_dir.iterdir()
-                      if path.suffix.lower() in {".jpg", ".jpeg"})
+        frames = sorted(path for path in self.frames_dir.iterdir()
+                        if path.suffix.lower() in {".jpg", ".jpeg"})
+        try:
+            return sorted(frames, key=lambda path: int(path.stem))
+        except ValueError:
+            return frames  # Custom providers can accept non-numeric filenames.
 
     def cache_key(self, provider_version: str, model_checksum: str) -> str:
         frames = self.input_frames()
@@ -228,6 +233,10 @@ class VideoSegmentRequest:
         if len(self.output_frames()) != self.last_frame - self.first_frame + 1:
             # Older directional manifests may include stale files from unrelated passes.
             payload["output_range_version"] = 1
+        if self.logits_output_pattern is not None or self.trimap_output_pattern is not None:
+            payload["confidence_output_version"] = 1
+            if self.logits_output_pattern is None:
+                payload["confidence_width"] = self.confidence_width
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
@@ -260,6 +269,15 @@ class VideoSegmentResult:
     metadata: dict[str, Any]
 
 
+def _read_tracking_logits(path: Path, frame: int) -> np.ndarray:
+    try:
+        return read_logits_npz(path)
+    except KyvenError as exc:
+        raise KyvenError(ErrorCode.INFERENCE_FAILED,
+                         f"The provider did not produce valid tracking logits for frame {frame}.",
+                         technical_detail=exc.technical_detail) from exc
+
+
 class VideoSegmentService:
     def __init__(self, registry: ProviderRegistry) -> None:
         self._registry = registry
@@ -280,17 +298,13 @@ class VideoSegmentService:
                          for frame in output_frames)
         required = request.required_outputs()
         validate_output_paths(frames, required)
-        provider = self._registry.activate(request.provider_id)
-        capabilities = provider.capabilities
+        capabilities = self._registry.capabilities(request.provider_id)
         cache_key = request.cache_key(
             capabilities.provider_version,
             capabilities.model_checksum,
         )
         first_output = expected[0]
         cached = read_valid_manifest(first_output, cache_key, required)
-        trimap_only = request.trimap_output_pattern is not None and request.logits_output_pattern is None
-        if cached is not None and trimap_only and cached.get("confidence_width") != request.confidence_width:
-            cached = None
         if cached is not None:
             for frame in output_frames:
                 token.raise_if_cancelled()
@@ -320,17 +334,19 @@ class VideoSegmentService:
                 metadata=metadata,
             )
         token.report_progress(0.03, "Preparing video propagation")
+        provider = self._registry.activate(request.provider_id)
         propagate = getattr(provider, "propagate_video", None)
         if propagate is None:
             raise KyvenError(
                 code=ErrorCode.PROVIDER_UNAVAILABLE,
                 message=f"Provider does not support video propagation: {request.provider_id}",
             )
-        temporary_logits = (
-            tempfile.TemporaryDirectory(prefix="kyven-video-logits-") if trimap_only else nullcontext()
-        )
+        confidence_requested = request.logits_output_pattern is not None or request.trimap_output_pattern is not None
+        temporary_logits = (tempfile.TemporaryDirectory(prefix="kyven-video-logits-")
+                            if confidence_requested else nullcontext())
         with temporary_logits as directory:
-            prepared = (replace(request, logits_output_pattern=Path(directory) / "logits.%04d.npz")
+            prepared = (replace(request, logits_output_pattern=Path(directory) / "logits.%04d.npz",
+                                trimap_output_pattern=None)
                         if directory is not None else request)
             result = self._propagate(propagate, prepared, frames, token)
             if (result.outputs, result.first_frame, result.last_frame) != (
@@ -338,7 +354,23 @@ class VideoSegmentService:
             ):
                 raise KyvenError(ErrorCode.INFERENCE_FAILED,
                                  "Tracking did not produce the expected output frames.")
+            if directory is not None:
+                for frame in output_frames:
+                    token.raise_if_cancelled()
+                    logits = prepared.logits_output_for_frame(frame)
+                    values = _read_tracking_logits(logits, frame)
+                    if request.trimap_output_pattern is not None:
+                        write_mask_png_atomic(logits.with_suffix(".png"),
+                                              confidence_trimap(values, request.confidence_width))
             final = self._postprocess_outputs(result, prepared, token)
+            if directory is not None:
+                for frame in output_frames:
+                    token.raise_if_cancelled()
+                    logits = prepared.logits_output_for_frame(frame)
+                    if request.logits_output_pattern is not None:
+                        copy_if_changed(logits, request.logits_output_for_frame(frame))
+                    if request.trimap_output_pattern is not None:
+                        copy_if_changed(logits.with_suffix(".png"), request.trimap_output_for_frame(frame))
         metadata = dict(final.metadata)
         metadata["cache_hit"] = False
         final = replace(final, metadata=metadata)
@@ -385,13 +417,6 @@ class VideoSegmentService:
             if raw_output is not None:
                 with Image.open(output) as image:
                     write_mask_png_atomic(raw_output, np.asarray(image.convert("L")))
-            logits_output = request.logits_output_for_frame(frame)
-            trimap_output = request.trimap_output_for_frame(frame)
-            if logits_output is not None and trimap_output is not None and logits_output.is_file():
-                write_mask_png_atomic(
-                    trimap_output,
-                    confidence_trimap(read_logits_npz(logits_output), request.confidence_width),
-                )
         if not request.fill_holes:
             return result
         filled_holes = 0
@@ -419,11 +444,7 @@ class VideoSegmentService:
 
     @staticmethod
     def _run_with_roi(propagate, request, token: CancellationToken) -> VideoSegmentResult:
-        frames = sorted(
-            path
-            for path in request.frames_dir.iterdir()
-            if path.suffix.lower() in {".jpg", ".jpeg"}
-        )
+        frames = request.input_frames()
         if not frames:
             raise KyvenError(
                 code=ErrorCode.INVALID_REQUEST,
@@ -511,7 +532,8 @@ class VideoSegmentService:
                 request,
                 frames_dir=cropped_frames,
                 output_pattern=temporary_root / "matte.%04d.png",
-                logits_output_pattern=temporary_root / "logits.%04d.npz",
+                logits_output_pattern=(temporary_root / "logits.%04d.npz"
+                                       if request.logits_output_pattern is not None else None),
                 trimap_output_pattern=None,
                 corrections=corrections,
                 points=primary.points,
@@ -535,10 +557,10 @@ class VideoSegmentService:
                     mask = np.asarray(mask_image)
                 output = request.output_for_index(index)
                 write_mask_png_atomic(output, expand_mask(mask, region))
-                cropped_logits = prepared.logits_output_for_frame(request.frame_number(index))
-                logits_output = request.logits_output_for_frame(request.frame_number(index))
-                if cropped_logits is not None and logits_output is not None and cropped_logits.is_file():
-                    logits = read_logits_npz(cropped_logits)
+                cropped_logits = prepared.logits_output_for_frame(frame)
+                logits_output = request.logits_output_for_frame(frame)
+                if cropped_logits is not None and logits_output is not None:
+                    logits = _read_tracking_logits(cropped_logits, frame)
                     if logits.shape != (region.height, region.width):
                         logits = np.asarray(
                             Image.fromarray(logits, mode="F").resize(

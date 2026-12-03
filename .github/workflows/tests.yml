@@ -28,5 +28,15 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: python -m pip install -e ".[dev,dlss]"
+      - run: python -m pip install ".[tracking]" "pytest>=8,<10"
+      - name: Check FLUX postprocessing and background reconstruction in the installed package
+        run: >-
+          python -m pytest -q -p no:cacheprovider
+          tests/test_generative_fill.py::test_flux_native_removal_stitches_the_patch_on_the_server
+          tests/test_generative_fill.py::test_flux_background_conditioning_keeps_the_exterior_and_reduces_the_sampling_mask
       - run: python -m pytest -q -p no:cacheprovider tests/test_dlss_distribution.py
+      - name: Verify the shipped SAM 2 runtime on CPU
+        run: |
+          python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.10.0+cpu torchvision==0.25.0+cpu
+          python -I scripts/setup_sam2.py
+          python -m pytest -q -p no:cacheprovider tests/test_sam2_components.py tests/test_sam2_attention.py

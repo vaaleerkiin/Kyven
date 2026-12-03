@@ -104,7 +104,7 @@ def main():
                 result = track(request, ai)
     except ImportError as exc:
         raise RuntimeError("Install the tracking dependencies in Kyven Python: "
-                           "opencv-python-headless and OpenEXR.") from exc
+                           "opencv-python and OpenEXR.") from exc
     Path(sys.argv[2]).write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
 
 

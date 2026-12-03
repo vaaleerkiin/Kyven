@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -57,9 +58,10 @@ def write_mask_png_atomic(output: Path, mask: np.ndarray) -> None:
 def write_logits_npz_atomic(output: Path, logits: np.ndarray) -> None:
     """Persist SAM logits compactly as float16 without exposing them as an image output."""
 
-    pixels = np.asarray(logits, dtype=np.float16)
-    if pixels.ndim != 2:
-        raise KyvenError(ErrorCode.INFERENCE_FAILED, "SAM logits must be a two-dimensional array.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        pixels = np.asarray(logits, dtype=np.float16)
+    if pixels.ndim != 2 or not pixels.size or not np.isfinite(pixels).all():
+        raise KyvenError(ErrorCode.INFERENCE_FAILED, "SAM logits must be a finite two-dimensional array.")
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     try:
@@ -94,8 +96,11 @@ def confidence_trimap(logits: np.ndarray, width: float) -> np.ndarray:
 def read_logits_npz(path: Path) -> np.ndarray:
     try:
         with np.load(path, allow_pickle=False) as archive:
-            return np.asarray(archive["logits"], dtype=np.float32)
-    except (OSError, KeyError, ValueError) as exc:
+            values = np.asarray(archive["logits"], dtype=np.float32)
+        if values.ndim != 2 or not values.size or not np.isfinite(values).all():
+            raise ValueError("Expected a finite two-dimensional logits array.")
+        return values
+    except (OSError, EOFError, KeyError, TypeError, ValueError, zipfile.BadZipFile) as exc:
         raise KyvenError(
             ErrorCode.INVALID_REQUEST,
             f"Could not read cached SAM logits: {path}",

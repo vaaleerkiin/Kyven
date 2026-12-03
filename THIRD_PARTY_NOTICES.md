@@ -29,6 +29,14 @@ Built-in provider metadata currently references:
 | NumPy | Array processing | BSD-3-Clause | https://github.com/numpy/numpy |
 | OpenEXR Python module (optional) | Scene-linear DLSS EXR transport | BSD-3-Clause | https://github.com/AcademySoftwareFoundation/openexr |
 
+The Windows wheel under `requirements/wheels/` contains HQ-SAM 2 revision
+`e696978d60352dc9a26b12631cd91781502c6546`. Kyven's binding in
+`native/sam2_components/` runs OpenCV on CPU and uses the upstream SAM 2
+connected-components kernels on CUDA. Kyven's transformer patch delegates
+mask-decoder and video-memory attention dispatch to PyTorch. The wheel includes the upstream Apache-2.0
+license, the BSD-3-Clause connected-components notice, a modification notice
+and NVIDIA's license for the linked CUDA runtime.
+
 Optional DLSS transport targets the protocol of
 [KJzzzKJ/DLSS5-for-Nuke](https://github.com/KJzzzKJ/DLSS5-for-Nuke) at commit
 `d61307ef4543c8991668730a4cab8019b3cb0096`. Its project-authored worker/shim source is MIT-licensed

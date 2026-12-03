@@ -56,6 +56,7 @@ if not getattr(nuke, "_kyven_dlss_repair_callback_installed", False):
     nuke._kyven_dlss_repair_callback_installed = True
 kyven_nuke.repair_dlss_nodes()
 from kyven_nuke import frame_range
+
 if not getattr(nuke, "_kyven_range_callback_installed", False):
     nuke.addOnScriptLoad(frame_range.upgrade_loaded)
     nuke._kyven_range_callback_installed = True

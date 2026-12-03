@@ -56,6 +56,27 @@ try:
           all(not node[key].visible() for key in ("mask_section", "mask_help", "preview_model_mask"))
           and list(node.knobs()).index("advanced") < list(node.knobs()).index("invert_mask"))
     nuke.frame(1)
+    class QuietTimer:
+        def __init__(self, _delay, _callback):
+            pass
+
+        def start(self):
+            pass
+
+    timer, request = context.threading.Timer, context._request_preview
+    requested = []
+    name = node.fullName()
+    try:
+        context.threading.Timer = QuietTimer
+        context._request_preview = requested.append
+        node["show_fill_context"].setValue(True)
+        check("clicking Show Model Context defers export until after the knob callback", not requested)
+        context._apply_refresh(name, context._preview_updates[name])
+        check("a fresh node can dispatch its first preview", requested == [node])
+    finally:
+        context.threading.Timer, context._request_preview = timer, request
+        context.hide_preview(node)
+
     sample_channel = "rgba.red"
     viewer_input = nuke.nodes.NoOp(inputs=[node])
     real_active_viewer = nuke.activeViewer
@@ -98,17 +119,11 @@ try:
           abs(context_read.sample(sample_channel, 88.5, 28.5)
               - source.sample(sample_channel, 88.5, 28.5) * .25) < 1e-6)
     check("the overlay never changes the Group output",
-          node.node("Output").input(0) == node.node("KyvenOutputSwitch")
+          node.node("Output").input(0) == node.node("KyvenFillOutputBounds")
+          and node.node("KyvenFillOutputBounds").input(0) == node.node("KyvenOutputSwitch")
           and abs(node.sample(sample_channel, 88.5, 28.5)
                   - source.sample(sample_channel, 88.5, 28.5)) < 1e-6)
     context_write.setInput(0, None)
-    class QuietTimer:
-        def __init__(self, _delay, _callback):
-            pass
-
-        def start(self):
-            pass
-
     timer, request = context.threading.Timer, context._request_preview
     requested = []
     try:
@@ -138,6 +153,18 @@ try:
           not node["show_fill_context"].value() and viewer_input.input(0) == node)
     check("closing the Viewer preview preserves the detail pass", node["fill_mage_detail_pass"].value())
     node["crop_mode"].setValue(crop_mode)
+    node["fill_blend_margin"].setValue(128)
+    node["edge_softness"].setValue(104.5)
+    node["output_mode"].setValue(1)
+    for mode in ("Result + Mask Alpha", "Blend Mask Preview"):
+        node["fill_preview_blend_mask"].setValue(mode == "Blend Mask Preview")
+        bbox = node.bbox()
+        check(f"{mode} keeps the Source bounding box with large Grow and Blur",
+              (bbox.x(), bbox.y(), bbox.w(), bbox.h()) == (0, 0, 96, 64))
+    node["fill_preview_blend_mask"].setValue(False)
+    node["output_mode"].setValue(0)
+    node["edge_softness"].setValue(0)
+    node["fill_blend_margin"].setValue(0)
     def forbidden_server():
         raise AssertionError("A live look adjustment requested the inference server")
     fill.ensure_server = forbidden_server
@@ -280,6 +307,36 @@ try:
     node["model"].setValue(fill.MODEL_LABELS[0])
     check("FLUX dropdown stops at 1024", "2048" not in node["working_resolution"].values()
           and node["working_size"].value() <= 1024)
+    flux_before = fill._payload(*args)
+    check("FLUX protects context even with the legacy Overlap value saved",
+          not node["fill_expand_sampling"].value() and not node["fill_mask_overlap"].enabled()
+          and flux_before["fill"]["mask_overlap"] == 0 and flux_before["mask_grow"] == 0)
+    node["fill_expand_sampling"].setValue(True)
+    expanded_flux = fill._payload(*args)
+    check("FLUX only expands model context with the explicit opt-in",
+          node["fill_mask_overlap"].enabled()
+          and expanded_flux["fill"]["mask_overlap"] == node["fill_mask_overlap"].value()
+          and expanded_flux["mask_grow"] == node["mask_grow"].value())
+    node["fill_expand_sampling"].setValue(False)
+    node["edge_softness"].setValue(104.5)
+    node["fill_blend_margin"].setValue(128)
+    check("FLUX look controls do not submit 104.5 pixels of blur to the worker",
+          fill._payload(*args) == flux_before and flux_before["edge_softness"] == 0
+          and flux_before["fill"]["native_postprocess"])
+    check("FLUX protects float Source past the sampled edge even with maximum Grow and large Blur",
+          all(node.sample(channel, 39.5, 32.5) == source.sample(channel, 39.5, 32.5)
+              for channel in ("rgba.red", "rgba.green", "rgba.blue", "rgba.alpha")))
+    node["fill_preview_blend_mask"].setValue(True)
+    check("FLUX's public blend alpha ends at the sampled edge",
+          node.sample("rgba.red", 39.5, 32.5) == 0
+          and node.sample("rgba.red", 40.5, 32.5) > .9)
+    node["fill_preview_blend_mask"].setValue(False)
+    check("FLUX has the shared preview, Lab, and detail controls",
+          all(node[key].visible() for key in ("fill_preview_blend_mask", "fill_match_chroma",
+              "fill_blend_margin", "fill_mage_detail_pass")) and post.native_ready(node)
+          and flux_before["fill"]["flux_detail_pass"])
+    node["edge_softness"].setValue(3)
+    node["fill_blend_margin"].setValue(-7.5)
     node["model"].setValue(fill.MODEL_LABELS[1])
     script = destination.with_suffix(".nk")
     name = node.name()

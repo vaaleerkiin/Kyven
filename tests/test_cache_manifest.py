@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import tempfile
 import unittest
@@ -7,11 +9,47 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from kyven.atomic_io import replace_with_retry
-from kyven.cache_layout import publish_cached_output
+from kyven.cache_layout import publish_cached_output, work_root
 from kyven.cache_manifest import manifest_path, read_valid_manifest, write_manifest_atomic
+
+
+@pytest.mark.parametrize("failure", ["missing_record", "legacy_record", "missing_artifact",
+                                     "locked_file", "locked_manifest"])
+def test_failed_revision_restore_preserves_all_current_files(tmp_path, monkeypatch, failure):
+    matte, trimap = tmp_path / "matte.png", tmp_path / "trimap.png"
+    outputs = (matte, trimap)
+    for path, value in zip(outputs, (10, 20)):
+        Image.new("L", (3, 3), value).save(path)
+    digest = hashlib.sha256(trimap.read_bytes()).hexdigest()
+    if failure == "legacy_record":
+        write_manifest_atomic(matte, "A", {})
+    else:
+        write_manifest_atomic(matte, "A", {}, outputs[:1] if failure == "missing_record" else outputs)
+    for path, value in zip(outputs, (100, 200)):
+        Image.new("L", (3, 3), value).save(path)
+    write_manifest_atomic(matte, "B", {}, outputs)
+    head = manifest_path(matte)
+    before = [path.read_bytes() for path in (*outputs, head)]
+    if failure == "missing_artifact":
+        (work_root(matte) / "artifacts" / digest[:2] / (digest + ".png")).unlink()
+    if failure.startswith("locked"):
+        locked = trimap if failure == "locked_file" else head
+
+        def publish(source, target):
+            if target == locked:
+                raise PermissionError("Result is open in the host")
+            replace_with_retry(source, target)
+
+        monkeypatch.setattr("kyven.cache_manifest.replace_with_retry", publish)
+        with pytest.raises(PermissionError):
+            read_valid_manifest(matte, "A", outputs)
+    else:
+        assert read_valid_manifest(matte, "A", outputs) is None
+    assert [path.read_bytes() for path in (*outputs, head)] == before
 
 
 class CacheManifestTests(unittest.TestCase):
@@ -150,6 +188,10 @@ class CacheManifestTests(unittest.TestCase):
             write_manifest_atomic(output, "B", {})
             self.assertIsNotNone(read_valid_manifest(output, "A", (output,)))
             self.assertEqual(output.read_bytes(), original)
+            self.assertEqual(json.loads(manifest_path(output).read_text())["cache_key"], "A")
+            public = output.with_name("artist.1001.png")
+            publish_cached_output(output, public)
+            self.assertEqual(public.read_bytes(), original)
             self.assertIsNotNone(read_valid_manifest(output, "B", (output,)))
             manifest_path(output).unlink()
             self.assertIsNotNone(read_valid_manifest(output, "A", (output,)))

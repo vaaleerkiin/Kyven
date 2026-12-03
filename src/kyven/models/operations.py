@@ -36,6 +36,7 @@ class ModelOperation:
     error: dict[str, Any] | None = None
     source: str = ""
     license_accepted: bool = False
+    removal_committed: bool = False
     cancelled: threading.Event = field(default_factory=threading.Event)
 
     def snapshot(self) -> dict[str, Any]:
@@ -90,7 +91,8 @@ class ModelOperationManager:
             active_id = self._active.get(key)
             if active_id is not None:
                 active = self._operations.get(active_id)
-                if active is not None and active.status in {"queued", "running"}:
+                if (active is not None and active.status in {"queued", "running"}
+                        and not active.cancelled.is_set()):
                     return active_id
                 self._active.pop(key, None)
             finished = sorted(
@@ -119,6 +121,8 @@ class ModelOperationManager:
             operation = self._operations.get(operation_id)
             if operation is None:
                 raise KyvenError(ErrorCode.JOB_NOT_FOUND, f"Model operation was not found: {operation_id}")
+            if operation.removal_committed or operation.finished_at is not None:
+                return operation.snapshot()
             operation.cancelled.set()
             if operation.status == "queued":
                 operation.status = "cancelled"
@@ -206,6 +210,11 @@ class ModelOperationManager:
             operation.progress = 0.25
             operation.message = "Unloading model"
         self._unload_provider(operation.model_id)
+        with self._lock:
+            if operation.cancelled.is_set():
+                raise KyvenError(ErrorCode.CANCELLED, "Model removal cancelled.")
+            operation.removal_committed = True
+            operation.message = "Removing model files"
         if operation.model_id == MODEL_ID:
             unbind_runtime(runtime_root(self._models_dir))
             return

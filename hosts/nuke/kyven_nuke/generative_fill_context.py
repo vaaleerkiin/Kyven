@@ -18,7 +18,7 @@ from kyven_nuke.node import (
 )
 
 SETTINGS = ("inputChange", "model", "profile", "crop_mode", "processing_roi", "context_padding",
-            "invert_mask", "mask_grow", "mask_threshold", "fill_mask_overlap", "working_size",
+            "invert_mask", "mask_grow", "mask_threshold", "fill_mask_overlap", "fill_expand_sampling", "working_size",
             "working_resolution", "fill_mage_detail_pass", "in_colorspace", "prompt")
 
 
@@ -29,6 +29,7 @@ class _ViewerPreview:
     viewer: Any
     slot: int
     previous: Any
+    frame: int
 
 
 _preview: _ViewerPreview | None = None
@@ -53,7 +54,6 @@ def ensure_controls(node: Any) -> None:
 
 def ensure_graph(nuke: Any) -> None:
     """Disconnect the old renderable preview in saved Fill nodes."""
-    nuke.toNode("Output").setInput(0, nuke.toNode("KyvenOutputSwitch"))
     for name in ("KyvenFillDisplaySwitch", "KyvenFillContextOverlay"):
         old = nuke.toNode(name)
         if old is not None:
@@ -105,6 +105,21 @@ def hide_preview(node: Any | None = None) -> None:
         pass
 
 
+def _update_viewer_preview() -> None:
+    preview = _preview
+    if preview is None:
+        return
+    try:
+        if preview.viewer.input(preview.slot) != preview.overlay:
+            hide_preview()
+        elif preview.frame != int(_nuke().frame()):
+            node = preview.owner
+            if str(node.fullName()) not in _preview_updates and not node["kyven_busy"].value():
+                request_refresh(node)
+    except (RuntimeError, ValueError):
+        hide_preview()
+
+
 def _show_in_viewer(nuke: Any, node: Any, frame: int, box: tuple, detail: tuple | None) -> None:
     from kyven_nuke.inpaint_node import SOURCE_INPUT
 
@@ -116,7 +131,7 @@ def _show_in_viewer(nuke: Any, node: Any, frame: int, box: tuple, detail: tuple 
         hide_preview()
     viewer = window.node()
     slot = window.activeInput()
-    slot = 0 if slot is None else slot
+    slot = 0 if slot is None or slot < 0 else slot
     previous = viewer.input(slot)
     parent_name = node.fullName().rpartition(".")[0]
     parent = nuke.toNode(parent_name) if parent_name else nuke.root()
@@ -131,10 +146,12 @@ def _show_in_viewer(nuke: Any, node: Any, frame: int, box: tuple, detail: tuple 
             viewer.setInput(slot, previous)
         nuke.delete(overlay)
         raise
-    _preview = _ViewerPreview(node, overlay, viewer, slot, previous)
+    _preview = _ViewerPreview(node, overlay, viewer, slot, previous, frame)
     if not _cleanup_registered:
         nuke.addOnScriptSave(hide_preview)
         nuke.addOnScriptClose(hide_preview)
+        if nuke.GUI:
+            nuke.addUpdateUI(_update_viewer_preview)
         _cleanup_registered = True
 
 
@@ -156,7 +173,10 @@ def _finish(name: str, frame: int, signature: tuple, result: dict, error: str = 
         hide_preview(node)
         _set_status(name, "Context preview cancelled.")
         return
-    if signature != _signature(node) or frame != int(_nuke().frame()):
+    if frame != int(_nuke().frame()):
+        request_refresh(node)
+        return
+    if signature != _signature(node):
         if name in _preview_updates:
             return
         hide_preview(node)
@@ -230,10 +250,11 @@ def _apply_refresh(name: str, ticket: object) -> None:
     if _preview_updates.get(name) is not ticket:
         return
     del _preview_updates[name]
-    node = _operation_node(name)
+    nuke = _nuke()
+    node = nuke.toNode(name)
     if node is None or not node["show_fill_context"].value():
         return
-    if _nuke().executing() or node["kyven_busy"].value():
+    if nuke.executing() or node["kyven_busy"].value():
         request_refresh(node)
         return
     _request_preview(node)
@@ -242,7 +263,9 @@ def _apply_refresh(name: str, ticket: object) -> None:
 def toggle_preview() -> None:
     node = _nuke().thisNode()
     if node["show_fill_context"].value():
-        _request_preview(node)
+        # A knob callback cannot execute a Write. Wait until Nuke has
+        # returned to its event loop, just as when Context Padding changes.
+        request_refresh(node)
     else:
         hide_preview(node)
 

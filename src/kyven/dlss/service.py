@@ -162,7 +162,7 @@ class DlssService:
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Source exceeds DLSS float16 range.")
         small[..., :3], inverse_gain = prepare(source, enabled=request.hdr_rolloff,
                                               knee=request.rolloff_knee)
-        provider = self.registry.activate("dlss-external")
+        provider = self.registry.activate("dlss-external") if request.temporal else None
         config = digest({"version": 7, "settings": request.settings(), "runtime": runtime,
                          "size": size, "source_size": (width, height),
                          "has_motion": motion is not None, "has_depth": depth is not None})
@@ -214,6 +214,8 @@ class DlssService:
                     "metadata": {**cached["metadata"], "cache_hit": True}}
         token.raise_if_cancelled()
         token.report_progress(0.25, "DLSS reconstruction with external guides")
+        if provider is None:
+            provider = self.registry.activate("dlss-external")
         predicted = provider.predict(
             request, small, motion,
             mask if request.mask_source != "none" else None,

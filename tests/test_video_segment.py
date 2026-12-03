@@ -6,10 +6,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
+from kyven.cache_manifest import manifest_path
 from kyven.cancellation import CancellationToken
-from kyven.errors import KyvenError
+from kyven.errors import ErrorCode, KyvenError
 from kyven.segment.models import BoxPrompt, ExecutionProfile, PointPrompt, ProviderCapabilities
 from kyven.segment.output import write_mask_png_atomic
 from kyven.segment.providers.base import SegmentationProvider
@@ -22,6 +24,99 @@ from kyven.segment.video import (
     VideoSegmentResult,
     VideoSegmentService,
 )
+
+
+class ThresholdVideoProvider:
+    capabilities = ProviderCapabilities(
+        "threshold", "Threshold", "1", "test", "test", "fixture", "CC0", "", True, True, True, 0, (),
+    )
+
+    def __init__(self, last_logits="valid"):
+        self.last_logits = last_logits
+
+    def propagate_video(self, request, token):
+        outputs = []
+        for index, source in enumerate(sorted(request.frames_dir.glob("*.jpg"), key=lambda p: int(p.stem))):
+            with Image.open(source) as image:
+                mask = np.asarray(image.convert("L")) > 127
+            output = request.output_for_index(index)
+            write_mask_png_atomic(output, mask)
+            outputs.append(output)
+            frame = request.frame_number(index)
+            logits = request.logits_output_for_frame(frame)
+            if logits is not None:
+                mode = self.last_logits if frame == request.last_frame else "valid"
+                if mode == "valid":
+                    np.savez_compressed(logits, logits=np.where(mask, 2.0, -0.5))
+                elif mode == "nonfinite":
+                    np.savez_compressed(logits, logits=np.full(mask.shape, np.nan))
+        return VideoSegmentResult(tuple(outputs), request.first_frame, request.last_frame,
+                                  request.key_frame, request.direction, {})
+
+
+def test_animated_roi_uses_the_same_numeric_frame_order_as_sam(tmp_path):
+    source = Image.new("RGB", (32, 16))
+    source.paste("white", (16, 0, 32, 16))
+    rois = []
+    for frame in range(1, 11):
+        source.save(tmp_path / f"{frame}.jpg")
+        rois.append((frame, BoxPrompt(16, 0, 32, 16) if frame == 2 else BoxPrompt(0, 0, 16, 16)))
+    registry = ProviderRegistry()
+    registry.register("threshold", ThresholdVideoProvider)
+    request = VideoSegmentRequest(tmp_path, tmp_path / "mask.%d.png", 1, 10, 1, VideoDirection.BOTH,
+                                  provider_id="threshold", points=(PointPrompt(3, 3),), rois=tuple(rois))
+    result = VideoSegmentService(registry).run(request)
+    assert [int(path.stem) for path in request.input_frames()] == list(range(1, 11))
+    with Image.open(result.outputs[1]) as second, Image.open(result.outputs[9]) as tenth:
+        assert np.all(np.asarray(second)[:, :16] == 0)
+        assert np.all(np.asarray(second)[:, 16:] == 255)
+        assert not np.any(np.asarray(tenth))
+
+
+@pytest.mark.parametrize("role", ["logits", "trimap", "both"])
+@pytest.mark.parametrize("last_logits", ["missing", "nonfinite", "valid"])
+def test_tracking_confidence_outputs_must_come_from_this_run(tmp_path, role, last_logits):
+    for frame in (1, 2):
+        Image.new("RGB", (4, 4), "black").save(tmp_path / f"{frame}.jpg")
+    request = VideoSegmentRequest(
+        tmp_path, tmp_path / "mask.%d.png", 1, 2, 1, VideoDirection.BOTH,
+        provider_id="threshold", points=(PointPrompt(1, 1),),
+        logits_output_pattern=tmp_path / "logits.%d.npz" if role in {"logits", "both"} else None,
+        trimap_output_pattern=tmp_path / "trimap.%d.png" if role in {"trimap", "both"} else None,
+    )
+    existing = {}
+    for frame in request.output_frames():
+        logits, trimap = request.logits_output_for_frame(frame), request.trimap_output_for_frame(frame)
+        if logits is not None:
+            np.savez_compressed(logits, logits=np.ones((4, 4)))
+            existing[logits] = logits.read_bytes()
+        if trimap is not None:
+            Image.new("L", (4, 4), 255).save(trimap)
+            existing[trimap] = trimap.read_bytes()
+    registry = ProviderRegistry()
+    registry.register("threshold", lambda: ThresholdVideoProvider(last_logits))
+    service = VideoSegmentService(registry)
+    if last_logits != "valid":
+        with pytest.raises(KyvenError, match="frame 2") as caught:
+            service.run(request)
+        assert caught.value.code is ErrorCode.INFERENCE_FAILED
+        assert not manifest_path(request.output_for_index(0)).exists()
+        assert all(path.read_bytes() == previous for path, previous in existing.items())
+        return
+    assert not service.run(request).metadata["cache_hit"]
+    assert service.run(request).metadata["cache_hit"]
+    for path in existing:
+        if path.suffix == ".npz":
+            with np.load(path) as archive:
+                assert np.all(archive["logits"] == -0.5)
+        else:
+            with Image.open(path) as image:
+                assert np.all(np.asarray(image) == 128)
+    if request.trimap_output_pattern is not None:
+        changed = service.run(replace(request, confidence_width=0.25))
+        assert changed.metadata["cache_hit"] == (request.logits_output_pattern is not None)
+        with Image.open(request.trimap_output_for_frame(2)) as image:
+            assert not np.any(np.asarray(image))
 
 
 class VideoSegmentRequestTests(unittest.TestCase):

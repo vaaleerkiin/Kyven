@@ -41,6 +41,7 @@ dlss_node._schedule_live = lambda *args, **kwargs: None
 
 # Editorial descriptions for native controls that have no tooltip.
 CONTROL_HELP = {
+    "context_padding": "Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail.",
     "tracking_manager": "Open Model Manager to install the tracking weights.",
     "set_reference": "Use the playhead frame as the reference for this solve.",
     "go_reference": "Move the playhead to the reference frame.",
@@ -108,7 +109,7 @@ def capture(current, standard: set[str]) -> dict:
         controls.append({"name": knob.name(), "label": label,
                          "value": value, "choices": choices, "help": plain(knob.tooltip()) or CONTROL_HELP.get(knob.name(), "")})
     conditional = []
-    if "planar" in current.knobs() and "range_mode" in current.knobs():
+    if "range_mode" in current.knobs():
         range_mode = current["range_mode"].value()
         scope = current.knob("input_cache_scope")
         scope_value = scope.value() if scope else None
@@ -159,11 +160,10 @@ def main() -> None:
         current = create()
         records.append((title, guide, capture(current, standard)))
         if title == "Generative Fill / Mage":
-            for label in generative_fill_node.MODEL_LABELS[:1]:
-                current["model"].setValue(label)
-                generative_fill_node._ensure_model_control(current)
-                current["steps"].setValue(20 if "Base" in label else 4)
-                records.append((f"Generative Fill / {label}", guide, capture(current, standard)))
+            current["model"].setValue(generative_fill_node.MODEL_LABELS[0])
+            generative_fill_node._ensure_model_control(current)
+            records.append((f"Generative Fill / {current['model'].value()}", guide,
+                            capture(current, standard)))
 
     for title, factory in (("Point Tracker", tracking_node.create_point_tracker),
                            ("Planar Tracker", tracking_node.create_planar_tracker)):

@@ -9,7 +9,7 @@ for raw images, settings, display transforms and scope. Quality depends on the s
 
 | I need… | Node | What comes out | Sequence behavior |
 | --- | --- | --- | --- |
-| A mask of an object | [Segment](#segment) | Binary alpha or three-state Edge Guide | SAM 2 tracking or independent frames |
+| A mask of an object | [Segment](#segment) | Binary alpha or three-state Edge Guide | SAM 2 tracking |
 | A better soft edge on an existing mask | [Refine](#refine) | Soft refined alpha | Independent frames |
 | To remove an object without a prompt | [Inpaint](#inpaint) | Reconstructed RGB | Independent frames |
 | To add, replace, change or remove content using text | [Generative Fill](#generative-fill) | Generated RGB within the result permission mask | Independent frames |
@@ -39,8 +39,7 @@ multiplies RGB by alpha. **Edge Guide** is confidence guidance for Refine, not a
 solved soft matte.
 
 **For a shot:** set a key, add correction frames, then run Forward / Backward /
-Both Directions. **Process Frame Range** segments frames independently. One
-Segment node tracks one object.
+Both Directions. One Segment node tracks one object.
 
 [Full guide](SEGMENT.md) · [Controls](NODE_CONTROLS.md#segment)
 
@@ -193,8 +192,7 @@ and NVIDIA RTX.
 **First frame:** set Cache Folder / Name / Version, then **Process Current Frame**.
 Compare **Result** with **Source**, adjusting Intensity and Preserve Source Color.
 Processing Size scales the working image; output retains Source resolution.
-The actual example compares a still-frame render with matching Source detail.
-Look at the fire, smoke and car silhouette on frame 570.
+The burning-car wipe compares the original composite and the DLSS result on the same frame at native resolution.
 
 **Result:** float EXR RGB reconstruction; the connected Group preserves Source
 alpha and auxiliary channels. A mask guides changes rather than replacing output

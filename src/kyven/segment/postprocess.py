@@ -1,4 +1,4 @@
-"""Dependency-free binary mask post-processing."""
+"""Binary mask post-processing for full-resolution mattes."""
 
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ class HoleFillResult:
 def fill_enclosed_holes(mask: np.ndarray, max_area: int = 2_048) -> HoleFillResult:
     """Fill enclosed background components without changing the exterior mask edge.
 
-    A max_area of zero fills every enclosed component. The run-length connected-component
-    implementation avoids optional SciPy/OpenCV dependencies and remains efficient on large frames.
+    A max_area of zero fills every enclosed four-connected component. The shared
+    Windows runtime uses the native SAM 2 extension. Lightweight installations
+    can also process a cached matte using the run-length implementation.
     """
 
     pixels = np.asarray(mask)
@@ -31,6 +32,20 @@ def fill_enclosed_holes(mask: np.ndarray, max_area: int = 2_048) -> HoleFillResu
     if height == 0 or width == 0:
         return HoleFillResult(foreground.copy(), 0, 0)
 
+    try:
+        from sam2._C import connected_components_cpu
+    except ImportError:
+        return _fill_runs(foreground, max_area)
+    labels, areas = connected_components_cpu((~foreground).view(np.uint8), connectivity=4)
+    fillable = (areas > 0) if max_area == 0 else (areas > 0) & (areas <= max_area)
+    for edge in (labels[0], labels[-1], labels[:, 0], labels[:, -1]):
+        fillable[edge] = False
+    return HoleFillResult(foreground | fillable[labels], int(areas[fillable].sum()),
+                          int(np.count_nonzero(fillable)))
+
+
+def _fill_runs(foreground: np.ndarray, max_area: int) -> HoleFillResult:
+    height, width = foreground.shape
     parents: list[int] = []
     areas: list[int] = []
     touches_border: list[bool] = []

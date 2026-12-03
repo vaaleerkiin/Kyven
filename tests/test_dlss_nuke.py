@@ -140,7 +140,7 @@ class Node:
 
 
 class FakeNuke:
-    READ_ONLY, STARTLINE = 1, 2
+    READ_ONLY, STARTLINE, ENDLINE = 1, 2, 4
 
     def __init__(self):
         self.stack, self.top = [], {}

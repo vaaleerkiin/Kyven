@@ -87,12 +87,19 @@ def adapter_context(request, tmp_path, monkeypatch):
     if kind == "segment":
         monkeypatch.setattr(segment, "_has_prompts", lambda node: True)
         monkeypatch.setattr(segment, "_range_cancelled", lambda name: False)
-        monkeypatch.setattr(segment, "_cache_patterns", lambda node: patterns()[:3])
         monkeypatch.setattr(segment, "_cache_paths", lambda node, frame:
                             tuple(Path(str(p) % frame) for p in patterns()[:3]))
         monkeypatch.setattr(segment, "_video_cache_paths", lambda node, first, last:
                             (tmp_path / "video", tmp_path / "video/%05d.jpg", *patterns()[1:3]))
         monkeypatch.setattr(segment, "_payload_for_paths", lambda *args: {"points": [{"x": 1, "y": 1}]})
+        node.values.update({"key_frame": Knob(1001), "box_enabled": Knob(False),
+                            "profile": Knob("low_memory"), "model": Knob(0)})
+        node["model"].getValue = lambda: 0
+        monkeypatch.setattr(segment, "_correction_frames", lambda node: set())
+        monkeypatch.setattr(segment, "_collect_points", lambda node, kind, frame:
+                            [(1, 1)] if kind == "positive" else [])
+        monkeypatch.setattr(segment, "_bbox_at", lambda *args: (0, 0, 2, 2))
+        monkeypatch.setattr(segment, "_cache_work_root", lambda node: tmp_path)
     elif kind == "refine":
         monkeypatch.setattr(refine, "_cache_patterns", lambda node: patterns())
         monkeypatch.setattr(refine, "_cache_paths", lambda node, frame:
@@ -133,6 +140,8 @@ def adapter_context(request, tmp_path, monkeypatch):
             function(node, payload_builder=lambda *args, **kwargs: {})
         elif current:
             module.process_current_frame(node)
+        elif kind == "segment":
+            segment.propagate_video("both")
         else:
             module.process_frame_range()
     return node, nuke, starts, process, tmp_path
@@ -215,16 +224,8 @@ def tracking_context(tmp_path, monkeypatch):
     return adapter_context.__wrapped__(SimpleNamespace(param="segment"), tmp_path, monkeypatch)
 
 
-def test_tracking_reuses_ready_jpegs_and_prepares_missing_frame(tracking_context, monkeypatch):
-    node, nuke, starts, _process, root = tracking_context
-    node.values.update({"key_frame": Knob(1001), "box_enabled": Knob(False),
-                        "profile": Knob("low_memory"), "model": Knob(0)})
-    node["model"].getValue = lambda: 0
-    monkeypatch.setattr(segment, "_correction_frames", lambda node: set())
-    monkeypatch.setattr(segment, "_collect_points", lambda node, kind, frame: [(1, 1)] if kind == "positive" else [])
-    monkeypatch.setattr(segment, "_bbox_at", lambda *args: (0, 0, 2, 2))
-    monkeypatch.setattr(segment, "_cache_work_root", lambda node: root)
-    monkeypatch.setattr(segment, "segment_video_payload", lambda **kwargs: {})
+def test_tracking_reuses_ready_jpegs_and_prepares_missing_frame(tracking_context):
+    _node, nuke, starts, _process, root = tracking_context
     input_cache.cache_frames()
     nuke.execute.reset_mock()
     segment.propagate_video("forward")
@@ -358,3 +359,24 @@ def test_manual_processing_disables_live_and_completion_does_not_reenable_live_m
     segment._set_operation_controls(node, False)
     assert node["live_mode"].enabled is True
     assert node["live_mode"].value() is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows read handles block atomic replacement")
+def test_segment_can_publish_changed_trimap_while_previous_display_is_open(tmp_path):
+    import numpy as np
+    from PIL import Image
+
+    from kyven.segment.output import write_mask_png_atomic
+
+    frame = tmp_path / "confidence_trimap.0079.png"
+    pattern = tmp_path / "confidence_trimap.%04d.png"
+    pixels = np.zeros((2, 2), dtype=np.uint8)
+    write_mask_png_atomic(frame, pixels)
+    display = segment._trimap_display_path(pattern, 79, 79)
+    with (display.parent / frame.name).open("rb") as held:
+        write_mask_png_atomic(frame, 255 - pixels)
+        updated = segment._trimap_display_path(pattern, 79, 79)
+        assert updated != display
+        with Image.open(held) as old, Image.open(updated.parent / frame.name) as new:
+            assert old.getextrema() == (0, 0)
+            assert new.getextrema() == (255, 255)

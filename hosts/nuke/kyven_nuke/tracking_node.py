@@ -16,9 +16,9 @@ from pathlib import Path
 
 import nuke
 
-from kyven_nuke import frame_range
 from kyven import input_index
 from kyven.atomic_io import replace_with_retry
+from kyven_nuke import frame_range
 
 from . import config, input_cache
 from .branding import add_node_branding, compact_header
@@ -175,7 +175,7 @@ def _ensure_refine_button(node):
         anchor = "refresh_frames" if names[start:start + 2] == ["cache_frames", "refresh_frames"] else "analyze_forward"
         _place_knob_after(node, "refine_track", anchor)
     if "apply_refine" not in node.knobs():
-        knob = _knob(node, nuke.Boolean_Knob("apply_refine", "Apply Refine"), True)
+        _knob(node, nuke.Boolean_Knob("apply_refine", "Apply Refine"), True)
         _place_knob_after(node, "apply_refine", "refine_track")
     node["apply_refine"].setTooltip("Apply the saved refinement for the selected point.")
     anchor = "apply_refine"
@@ -1032,7 +1032,8 @@ def set_preview_point(node, index, *, refresh_tracks=False):
         if solved and (refresh_tracks or not other.isAnimated()):
             other.clearAnimated()
             other.setAnimated()
-            for key in track.animation(0).keys():
+            keyframes = track.animation(0).keys()
+            for key in keyframes:
                 frame = key.x
                 x, y = _xy_at(track, frame)
                 for axis, value in enumerate((x-w/2, y-h/2, x+w/2, y+h/2)):

@@ -123,6 +123,21 @@ def test_mage_drafts_only_for_broad_explicit_removals():
     assert mage_edit_operation("Recolor the cup and add a plate") == "edit"
 
 
+def test_furnishing_briefs_keep_requested_objects():
+    from kyven.generative_fill.prompts import mage_edit_operation
+
+    for prompt in (
+        "Remove the person and add a sofa and a painting.",
+        "Remove the person. Hang a framed landscape above the sofa.",
+        "Убери человека, поставь диван и повесь картину.",
+        "Пожалуйста, удали человека и затем добавь диван.",
+    ):
+        assert mage_edit_operation(prompt) == "replace"
+    assert mage_edit_operation("Повесь картину над диваном") == "add"
+    assert mage_edit_operation("Remove the person and the sofa") == "remove"
+    assert mage_edit_operation("Remove the person. Do not add furniture.") == "remove"
+
+
 def test_mage_copy_repeating_texture_requires_a_verified_surround():
     from PIL import Image
 

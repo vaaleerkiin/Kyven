@@ -16,7 +16,7 @@ MOSS_PROVIDER_ID = "moss-sft-int8-edit-lanpaint"
 BASE_PROVIDER_ID = "flux2-klein-base-4b-q4-lanpaint"
 MAGE_PROVIDER_ID = "mage-flow-edit-turbo-q6"
 FILL_PROVIDERS = (PROVIDER_ID, MOSS_PROVIDER_ID, BASE_PROVIDER_ID, MAGE_PROVIDER_ID)
-from kyven.generative_fill.prompts import DEFAULT_SYSTEM_PROMPT
+from kyven.generative_fill.prompts import DEFAULT_SYSTEM_PROMPT, removal_with_addition
 
 
 def _invalid(message: str) -> None:
@@ -50,6 +50,9 @@ class FillSettings:
     native_postprocess: bool = False
     mage_detail_pass: bool = True
     mage_detail_strength: float = .35
+    flux_detail_pass: bool = False
+    flux_detail_strength: float = .35
+    flux_background_guide: bool = False
 
     def validate(self) -> None:
         if not isinstance(self.prompt, str) or not self.prompt.strip() or len(self.prompt) > 16000:
@@ -68,6 +71,7 @@ class FillSettings:
                 _invalid(f"{name} must be an integer between {low} and {high}.")
         for name, low, high in (
             ("mage_detail_strength", .10, .65),
+            ("flux_detail_strength", .10, .65),
             ("moss_guidance", 1.0, 10.0),
             ("color_match", 0.0, 1.0),
             ("step_size", 0.001, 1.0), ("friction", 0.1, 50.0),
@@ -84,6 +88,10 @@ class FillSettings:
             _invalid("Native postprocessing must be a boolean.")
         if type(self.mage_detail_pass) is not bool:
             _invalid("Mage detail pass must be a boolean.")
+        if type(self.flux_detail_pass) is not bool:
+            _invalid("FLUX detail pass must be a boolean.")
+        if type(self.flux_background_guide) is not bool:
+            _invalid("FLUX background guide must be a boolean.")
         if self.color_match_mode not in {"auto", "context", "background", "off"}:
             _invalid("Color matching must be auto, context, background or off.")
         if self.seamless_blend not in {"auto", "on", "off"}:
@@ -122,9 +130,8 @@ class GenerativeFillRequest(InpaintRequest):
             _invalid("Generative Fill model mask grow cannot be negative.")
         if not self.preprocess_mask:
             _invalid("Generative Fill requires mask preprocessing; grow remains independent of compositing.")
-        if self.fill.native_postprocess and (
-                self.provider_id != MAGE_PROVIDER_ID or self.patch_output is None):
-            _invalid("Native postprocessing requires Mage and a patch output path.")
+        if self.fill.native_postprocess and self.patch_output is None:
+            _invalid("Native postprocessing requires a patch output path.")
         if self.lab_output is not None:
             validate_output_paths(
                 (self.source, self.mask, self.model_mask, self.output, self.mask_output, self.patch_output),
@@ -140,15 +147,27 @@ class GenerativeFillRequest(InpaintRequest):
     def canonical(self) -> dict[str, Any]:
         common = InpaintRequest.canonical(self)
         settings = asdict(self.fill)
+        if removal_with_addition(self.fill.prompt):
+            common["fill_compound_edit_version"] = 1
+        if self.provider_id == MAGE_PROVIDER_ID or not self.fill.flux_background_guide:
+            settings.pop("flux_background_guide")
         if not self.fill.native_postprocess:
             settings.pop("native_postprocess")
         else:
-            common.update(edge_softness=0, edge_color_match=0, mask_grow=0, mask_threshold=0)
-            settings.update(blend_margin=0, mask_overlap=0, color_match=1.0, color_match_mode="off",
+            common.update(edge_softness=0, edge_color_match=0)
+            settings.update(blend_margin=0, color_match=1.0, color_match_mode="off",
                             color_match_radius=64, seamless_blend="off", seam_repair="off", seam_width=24)
+            if self.provider_id == MAGE_PROVIDER_ID:
+                common.update(mask_grow=0, mask_threshold=0)
+                settings["mask_overlap"] = 0
+            else:
+                common["fill_native_stitch_version"] = 3
         if self.provider_id != MAGE_PROVIDER_ID:
             settings.pop("mage_detail_pass")
             settings.pop("mage_detail_strength")
+        if self.provider_id == MAGE_PROVIDER_ID or not self.fill.flux_detail_pass:
+            settings.pop("flux_detail_pass")
+            settings.pop("flux_detail_strength")
         if self.provider_id == PROVIDER_ID:
             settings.pop("moss_guidance")
         return {**common, "fill": settings,
@@ -170,9 +189,8 @@ class EnhancePromptRequest:
     def validate(self) -> None:
         if self.provider_id not in FILL_PROVIDERS:
             _invalid("Choose a supported prompt enhancement model.")
-        if self.context is not None and (
-                self.provider_id != MAGE_PROVIDER_ID or self.context.provider_id != MAGE_PROVIDER_ID):
-            _invalid("Image-aware prompt improvement requires Mage.")
+        if self.context is not None and self.context.provider_id != self.provider_id:
+            _invalid("Prompt context must use the selected Generative Fill model.")
         if not isinstance(self.prompt, str) or not self.prompt.strip() or len(self.prompt) > 16000:
             _invalid("Enter a prompt of 1 to 16000 characters.")
         if not isinstance(self.system_prompt, str) or len(self.system_prompt) > 16000:

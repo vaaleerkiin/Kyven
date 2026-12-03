@@ -35,6 +35,7 @@ from kyven_nuke.node import (
     _inside,
     _job_error_text,
     _job_timing_text,
+    _knob_setting_at,
     _knob_value_at,
     _missing_sequence_frames,
     _nuke,
@@ -289,45 +290,25 @@ def _apply_inpaint_cache_fields(node_name: str) -> None:
 
 def _payload(node: Any, source: Any, source_path: Path, mask_path: Path, model_mask_path: Path, output_path: Path, processed_mask_path: Path, patch_path: Path, mask_channel: str, *, model_id: str | None = None, frame: int | None = None) -> dict[str, Any]:
     frame = int(_nuke().frame()) if frame is None else frame
+    knobs = node.knobs()
+
+    def value(name: str, default: Any = None) -> Any:
+        return _knob_setting_at(knobs[name], frame) if name in knobs else default
+
     return inpaint_payload(
         source=str(source_path.resolve()), mask=str(mask_path.resolve()), model_mask=str(model_mask_path.resolve()), output=str(output_path.resolve()), mask_output=str(processed_mask_path.resolve()), patch_output=str(patch_path.resolve()),
-        model_index=int(node["model"].getValue()), model_id=model_id, profile=str(node["profile"].value()),
+        model_index=int(node["model"].getValueAt(frame)), model_id=model_id, profile=str(value("profile")),
         image_width=int(source.width()), image_height=int(source.height()),
-        crop_mode=str(node["crop_mode"].value()), roi=tuple(_knob_value_at(node["processing_roi"], frame, dimensions=4)),
-        context_padding=int(node["context_padding"].value()), mask_grow=int(node["mask_grow"].value()),
-        edge_color_match=(
-            float(node["edge_color_match"].value())
-            if "edge_color_match" in node.knobs()
-            else 1.0
-        ),
-        edge_softness=(
-            float(node["edge_softness"].value())
-            if "edge_softness" in node.knobs()
-            else 6.0
-        ),
-        mask_threshold=float(node["mask_threshold"].value()),
-        invert_mask=bool(node["invert_mask"].value()), mask_channel=mask_channel, processing_size=0,
-        preprocess_mask=bool(node["preprocess_mask"].value()),
-        quality_mode=(
-            "refined"
-            if "quality_mode" in node.knobs() and int(node["quality_mode"].getValue()) == 1
-            else "standard"
-        ),
-        refinement_steps=(
-            int(node["refinement_steps"].value())
-            if "refinement_steps" in node.knobs()
-            else 15
-        ),
-        refinement_strength=(
-            float(node["refinement_strength"].value())
-            if "refinement_strength" in node.knobs()
-            else 1.0
-        ),
-        refinement_scales=(
-            int(node["refinement_scales"].value())
-            if "refinement_scales" in node.knobs()
-            else 3
-        ),
+        crop_mode=str(value("crop_mode")), roi=tuple(_knob_value_at(node["processing_roi"], frame, dimensions=4)),
+        context_padding=int(value("context_padding")), mask_grow=int(value("mask_grow")),
+        edge_color_match=float(value("edge_color_match", 1.0)), edge_softness=float(value("edge_softness", 6.0)),
+        mask_threshold=float(value("mask_threshold")),
+        invert_mask=bool(value("invert_mask")), mask_channel=mask_channel, processing_size=0,
+        preprocess_mask=bool(value("preprocess_mask")),
+        quality_mode="refined" if value("quality_mode") == "Refined" else "standard",
+        refinement_steps=int(value("refinement_steps", 15)),
+        refinement_strength=float(value("refinement_strength", 1.0)),
+        refinement_scales=int(value("refinement_scales", 3)),
     )
 
 
@@ -641,7 +622,10 @@ def _prepare_input_export_graph(node: Any) -> None:
     if _inside(node, "KyvenInpaintModelMaskWrite") is None:
         _ensure_inpaint_preview_graph(node)
     elif "qwen_system_prompt" in node.knobs() and (
-        _inside(node, "KyvenFillModelMaskFormat") is None or "fill_mage_detail_strength" not in node.knobs()
+        node.node("KyvenFillOutputBounds") is None or node.node("KyvenFillModelMaskFormat") is None
+        or "fill_mage_detail_strength" not in node.knobs()
+        or node.knob("fill_expand_sampling") is None
+        or node.knob("flux_background_guide") is None
         or node["mask_section"].visible()
     ):
         from kyven_nuke.generative_fill_node import _ensure_fill_graph
@@ -844,10 +828,21 @@ def process_frame_range_for_node(
         if missing:
             _finish_progress(node_name); _set_busy(node_name, False); _set_status(node_name, f"Missing exported inpaint {kind} at frame {missing[0]}."); return
 
-    payloads = [
-        payload_builder(node, source, Path(str(source_pattern) % frame), Path(str(mask_pattern) % frame), Path(str(model_mask_pattern) % frame), Path(str(output_pattern) % frame), Path(str(processed_mask_pattern) % frame), Path(str(patch_pattern) % frame), "alpha" if combined else "luminance", frame=frame)
-        for frame in range(first, last + 1)
-    ]
+    payloads = []
+    try:
+        for frame in range(first, last + 1):
+            payloads.append(payload_builder(
+                node, source, Path(str(source_pattern) % frame), Path(str(mask_pattern) % frame),
+                Path(str(model_mask_pattern) % frame), Path(str(output_pattern) % frame),
+                Path(str(processed_mask_pattern) % frame), Path(str(patch_pattern) % frame),
+                "alpha" if combined else "luminance", frame=frame,
+            ))
+    except Exception as exc:  # noqa: BLE001
+        _finish_progress(node_name)
+        _set_busy(node_name, False)
+        _set_status(node_name, f"{display_name} settings failed at frame {frame}: {exc}")
+        return
+
     def work() -> None:
         try:
             client = ensure_server(progress_callback=_server_progress(node_name)); total = len(payloads)

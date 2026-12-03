@@ -1,6 +1,8 @@
 """Reference-based tracking in top-left pixel-center coordinates."""
 from __future__ import annotations
 
+from itertools import pairwise
+
 import cv2
 import numpy as np
 
@@ -300,7 +302,7 @@ def bridge_point_gaps(solved, measured, request, read, patterns, searches, roi):
 
     for row in range(measured.shape[1]):
         keys = np.flatnonzero(measured[:, row])
-        for left, right in zip(keys[:-1], keys[1:]):
+        for left, right in pairwise(keys):
             if right == left + 1:
                 continue
             anchors = []

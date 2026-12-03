@@ -157,7 +157,8 @@ class Runtime:
         contract = output_contract or (
             "Return only the final English editing brief. Preserve the requested action: "
             "removal must remain removal, adding must remain adding, and replacement must "
-            "retain its new subject. Do not turn a removal request into a description of a person.")
+            "retain its new subject. When removal and addition are both requested, keep every "
+            "requested object and placement. Do not turn a removal request into a description of a person.")
         messages = [{"role": "system", "content": settings["system_prompt"] +
                      "\nYour final answer must be entirely in English. Never switch languages. "
                      + contract},
@@ -258,15 +259,28 @@ class Runtime:
         from lanpaint_pipeline.adapters.flux_klein import FluxKleinAdapter
         from PIL import Image
 
+        from kyven.generative_fill.canvas import (
+            FLUX_DRAFT_SIZE,
+            fill_canvases,
+            mage_detail_region,
+            mage_uses_draft,
+            resize_mask_coverage,
+        )
+        from kyven.generative_fill.prompts import mage_edit_operation, removal_with_addition
+        from kyven.generative_fill.texture import refine_texture
+
         torch = self.torch
         settings = dict(payload["settings"])
         original_prompt = settings["prompt"]
         settings["prompt"], translated = self.image_prompt(original_prompt, settings["seed"])
-        operation = (self.edit_operation(settings["prompt"])
-                     if (settings.get("color_match_mode") == "auto"
-                         or settings.get("seamless_blend") == "auto") else "edit")
+        operation = mage_edit_operation(original_prompt)
+        if not settings.get("native_postprocess") and not removal_with_addition(original_prompt) and (
+            settings.get("color_match_mode") == "auto" or settings.get("seamless_blend") == "auto"
+        ):
+            operation = self.edit_operation(settings["prompt"])
         self.pipeline()
         runtime = self
+        prompt_encodings = {}
 
         class StagedAdapter(FluxKleinAdapter):
             @property
@@ -278,18 +292,21 @@ class Runtime:
                 return runtime.dtype
 
             def encode_prompt(self, prompt, negative_prompt, device):
-                self.pipe.transformer.to("cpu")
-                self.pipe.vae.to("cpu")
-                runtime.cleanup()
-                emit("progress", progress=0.22, message="Encoding prompt with Qwen3-4B on CPU")
-                with torch.inference_mode():
-                    positive, _ = self.pipe.encode_prompt(
-                        prompt=prompt, device=torch.device("cpu"),
-                        max_sequence_length=512,
-                    )
-                    negative = None
-                    if runtime.is_base:
-                        negative, _ = self.pipe.encode_prompt(prompt=negative_prompt or "", device=torch.device("cpu"), max_sequence_length=512)
+                key = (prompt, negative_prompt)
+                if key not in prompt_encodings:
+                    self.pipe.transformer.to("cpu")
+                    self.pipe.vae.to("cpu")
+                    runtime.cleanup()
+                    emit("progress", progress=0.22, message="Encoding prompt with Qwen3-4B on CPU")
+                    with torch.inference_mode():
+                        positive, _ = self.pipe.encode_prompt(
+                            prompt=prompt, device=torch.device("cpu"), max_sequence_length=512)
+                        negative = None
+                        if runtime.is_base:
+                            negative, _ = self.pipe.encode_prompt(
+                                prompt=negative_prompt or "", device=torch.device("cpu"), max_sequence_length=512)
+                    prompt_encodings[key] = positive, negative
+                positive, negative = prompt_encodings[key]
                 self.set_conditioning(positive.to(device=device, dtype=runtime.dtype),
                     negative.to(device=device, dtype=runtime.dtype) if negative is not None else None)
                 return self._prompt_bundle
@@ -350,18 +367,28 @@ class Runtime:
             original = image.convert("RGB")
         with Image.open(payload["mask"]) as image:
             edit_mask = image.convert("L")
-        from kyven.generative_fill.canvas import fill_canvases, resize_mask_coverage
+        background_used = False
 
-        maximum = min(settings["working_size"], 512) if payload.get("low_memory") else settings["working_size"]
-        attempts = list(fill_canvases(original.size, maximum, settings["oom_retry"]))
-        retried = False
-        for attempt, (content, canvas) in enumerate(attempts):
+        def render(source, selection, content, canvas, guide=None):
+            nonlocal background_used
             # Preserve aspect ratio; pad to the latent grid instead of stretching.
-            resized = original.resize(content, Image.Resampling.LANCZOS)
+            resized = source.resize(content, Image.Resampling.LANCZOS)
+            original_selection = resize_mask_coverage(selection, content)
+            selected = original_selection
+            background = None
+            if guide is not None:
+                resized = Image.composite(guide.resize(content, Image.Resampling.LANCZOS), resized,
+                                          Image.fromarray(selected.astype(np.uint8) * 255))
+            elif settings.get("flux_background_guide") and operation == "remove":
+                from kyven.generative_fill.background import background_guide
+
+                emit("progress", progress=0.23, message="Reconstructing the background with Big-LaMa on CPU")
+                background = background_guide(resized, selected, self.root.parent)
+                if background is not None:
+                    resized, selected, weight = background
+                    background_used = True
             source = Image.fromarray(np.pad(np.asarray(resized),
                 ((0, canvas[1] - content[1]), (0, canvas[0] - content[0]), (0, 0)), mode="edge"))
-            # Keep any thin selected feature alive when reducing resolution.
-            selected = resize_mask_coverage(edit_mask, content)
             mask = Image.new("L", canvas, 255)  # upstream: white = keep, black = edit
             mask.paste(Image.fromarray(np.where(selected, 0, 255).astype(np.uint8)), (0, 0))
             self.pipe.vae.tile_sample_min_size = settings["vae_tile_size"]
@@ -372,33 +399,76 @@ class Runtime:
                 chara_lambda=settings["strength"], beta=settings["beta"],
                 early_stop=settings["early_stop"], cfg_big=1.0, blend_overlap=0)
             self.forwards = 0
+
+            result = LanPaintInpaintPipeline(adapter, config)(
+                prompt=settings["prompt"], image=source, mask_image=mask,
+                width=canvas[0], height=canvas[1],
+                guidance_scale=settings.get("moss_guidance", 4.0) if self.is_base else 1.0,
+                num_inference_steps=settings["steps"], seed=settings["seed"],
+            ).images[0]
+            result = result.crop((0, 0, *content))
+            if background is not None:
+                # Keep the decoded exterior for the normal Lab context estimate.
+                pixels = np.array(result)
+                mix = weight[original_selection, None]
+                pixels[original_selection] = np.rint(
+                    np.asarray(resized)[original_selection] * (1 - mix) + pixels[original_selection] * mix)
+                result = Image.fromarray(pixels)
+            return result
+
+        maximum = min(settings["working_size"], 512) if payload.get("low_memory") else settings["working_size"]
+        attempts = list(fill_canvases(original.size, maximum, settings["oom_retry"]))
+        for attempt, (content, canvas) in enumerate(attempts):
+            draft = draft_size = detail = None
+            detail_fallback = False
             if self.device == "cuda":
                 torch.cuda.reset_peak_memory_stats()
             try:
-                result = LanPaintInpaintPipeline(adapter, config)(
-                    prompt=settings["prompt"], image=source, mask_image=mask,
-                    width=canvas[0], height=canvas[1], guidance_scale=settings.get("moss_guidance", 4.0) if self.is_base else 1.0,
-                    num_inference_steps=settings["steps"], seed=settings["seed"],
-                ).images[0]
-                result.crop((0, 0, *content)).resize(original.size, Image.Resampling.LANCZOS).save(payload["output"])
-                peak = torch.cuda.max_memory_allocated() if self.device == "cuda" else 0
-                return {"metadata": {"working_size": list(canvas), "oom_retried": retried,
-                    "peak_vram_bytes": peak, "device": self.device, "seed": settings["seed"],
-                    "steps": settings["steps"], "thinking_steps": settings["thinking_steps"],
-                    "original_prompt": original_prompt, "effective_prompt": settings["prompt"],
-                    "auto_translated": translated,
-                    "edit_operation": operation,
-                    "text_encoder_device": "cpu", "quantization": "Q4_K_M",
-                    "base_model": self.is_base, "guidance": settings.get("moss_guidance", 4.0) if self.is_base else 1.0}}
+                if mage_uses_draft(edit_mask, canvas, mage_edit_operation(original_prompt),
+                                   settings.get("flux_detail_pass", False), threshold=FLUX_DRAFT_SIZE):
+                    draft_content, draft_size = next(fill_canvases(original.size, FLUX_DRAFT_SIZE, False))
+                    emit("progress", progress=0.25, message="FLUX is establishing the edit at draft resolution")
+                    draft = render(original, edit_mask, draft_content, draft_size)
+                    detail = mage_detail_region(edit_mask)
+                if draft is None:
+                    result = render(original, edit_mask, content, canvas)
+                else:
+                    emit("progress", progress=0.55, message="FLUX is refining texture on the edited draft")
+                    box = detail or (0, 0, *original.size)
+                    plate, mask = original.crop(box), edit_mask.crop(box)
+                    content, canvas = next(fill_canvases(plate.size, max(canvas), False))
+                    guide_bounds = tuple(value * draft.size[index % 2] / original.size[index % 2]
+                                         for index, value in enumerate(box))
+                    guide = draft.transform(content, Image.Transform.EXTENT, guide_bounds, Image.Resampling.BICUBIC)
+                    refined = render(plate, mask, content, canvas, guide)
+                    local = refine_texture(guide, refined, settings.get("flux_detail_strength", .35))
+                    result = draft.resize(original.size, Image.Resampling.LANCZOS)
+                    result.paste(local.resize(plate.size, Image.Resampling.LANCZOS), box[:2])
             except torch.cuda.OutOfMemoryError:
                 self.pipe.transformer.to("cpu")
                 self.pipe.vae.to("cpu")
-                adapter = None
                 self.cleanup()
-                if attempt + 1 == len(attempts):
+                if draft is not None and settings["oom_retry"]:
+                    result, canvas, detail, detail_fallback = draft, draft_size, None, True
+                    emit("progress", progress=0.9, message="VRAM limit reached; keeping the completed draft")
+                elif attempt + 1 == len(attempts):
                     raise RuntimeError("Not enough VRAM for Generative Fill, even at the reduced size.") from None
-                retried = True
-                emit("progress", progress=0.3, message="VRAM limit reached; retrying a smaller crop")
+                else:
+                    emit("progress", progress=0.3, message="VRAM limit reached; retrying a smaller crop")
+                    continue
+            result.resize(original.size, Image.Resampling.LANCZOS).save(payload["output"])
+            peak = torch.cuda.max_memory_allocated() if self.device == "cuda" else 0
+            return {"metadata": {"working_size": list(canvas), "oom_retried": bool(attempt) or detail_fallback,
+                "draft_size": list(draft_size) if draft is not None else None,
+                "detail_roi": list(detail) if detail is not None else None,
+                "detail_fallback": detail_fallback,
+                "peak_vram_bytes": peak, "device": self.device, "seed": settings["seed"],
+                "steps": settings["steps"], "thinking_steps": settings["thinking_steps"],
+                "original_prompt": original_prompt, "effective_prompt": settings["prompt"],
+                "auto_translated": translated, "edit_operation": operation,
+                "flux_background_guide_used": background_used,
+                "text_encoder_device": "cpu", "quantization": "Q4_K_M",
+                "base_model": self.is_base, "guidance": settings.get("moss_guidance", 4.0) if self.is_base else 1.0}}
         raise RuntimeError("No generation attempt completed.")
 
 

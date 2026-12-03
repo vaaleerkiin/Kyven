@@ -126,9 +126,20 @@ class ServerTests(unittest.TestCase):
                 self.assertTrue(started.wait(timeout=2))
                 second = manager.submit_segment(dict(payload))
                 self.assertEqual(first, second)
+                manager.cancel(first)
+                retry = manager.submit_segment(dict(payload))
+                self.assertNotEqual(first, retry)
+                manager.cancel(first)
+                self.assertEqual(manager.submit_segment(dict(payload)), retry)
                 Image.new("RGB", (4, 4), "black").save(source)
                 changed_source = manager.submit_segment(dict(payload))
-                self.assertNotEqual(first, changed_source)
+                self.assertNotEqual(retry, changed_source)
+                release.set()
+                deadline = time.monotonic() + 5
+                while manager.get(retry)["status"] in {"running", "queued"} and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(manager.get(first)["status"], "cancelled")
+                self.assertEqual(manager.get(retry)["status"], "succeeded")
             finally:
                 release.set()
                 manager.shutdown()
