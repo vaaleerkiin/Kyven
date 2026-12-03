@@ -31,6 +31,7 @@ menu.addCommand("Generative Fill", kyven_nuke.create_generative_fill_node, icon=
 menu.addCommand("DLSS (Optional RTX)", kyven_nuke.create_dlss_node, icon=LOGO_ICON)
 ltx = menu.addMenu("LTX", icon=LOGO_ICON)
 ltx.addCommand("Alpha Gen", kyven_nuke.create_ltx_alpha_node, icon=LOGO_ICON)
+ltx.addCommand("Clean Plate", kyven_nuke.create_ltx_clean_plate_node, icon=LOGO_ICON)
 trackers = menu.addMenu("Tracking", icon=LOGO_ICON)
 trackers.addCommand("Point Tracker", tracking_node.create_point_tracker, icon=LOGO_ICON)
 trackers.addCommand("Planar Tracker", tracking_node.create_planar_tracker, icon=LOGO_ICON)

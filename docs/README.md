@@ -11,6 +11,7 @@ For a first shot, follow [Installation](INSTALLATION.md), then use the table bel
 | --- | --- | --- |
 | An object matte | [Segment](SEGMENT.md) | Place a positive point and inspect **Alpha** on one frame. Use SAM 2 tracking to follow the object through the shot. |
 | A soft matte from RGB video | [LTX Alpha Gen](LTX_ALPHA.md) | Process a shot range and inspect the automatically selected subject in **Alpha**. |
+| A clean background behind a moving mask | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Connect the plate and a soft edit mask, then process the shot. |
 | A soft edge from an existing matte | [Refine](REFINE.md) | Inspect **Trimap**. Gray should cover the uncertain edge. If Segment already supplies an Edge Guide, turn off **Generate Trimap from Mask**. |
 | A clean plate | [Inpaint](INPAINT.md) | Supply the removal region in Mask alpha. Compare **Result** with Source along the boundary. |
 | An edit described in words | [Generative Fill](GENERATIVE_FILL.md) | Enter the prompt and mask the permitted area. Generate one frame and inspect **Difference**. |

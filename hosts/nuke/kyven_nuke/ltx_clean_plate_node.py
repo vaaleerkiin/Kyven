@@ -1,0 +1,139 @@
+"""Nuke adapter for masked temporal RGB reconstruction on Kyven Server."""
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+from kyven.ltx_clean_plate.request import DEFAULT_PROMPT
+from kyven_nuke import config, frame_range
+from kyven_nuke import node as host
+from kyven_nuke.branding import add_node_branding
+from kyven_nuke.color_management import configure_ocio, project_rgb, set_data_io
+from kyven_nuke.ltx_alpha_node import manager_control, mask_pattern, source_pattern
+
+
+def configure_color(nuke, node):
+    pair = project_rgb(nuke)
+    configure_ocio(node.node("CleanWorkingTo709"), pair)
+    configure_ocio(node.node("Clean709ToWorking"), pair, inverse=True)
+
+
+def input_specs(node, frame):
+    configure_color(host._nuke(), node)
+    writer = node.node("CleanMaskWrite")
+    guide = node.node("CleanExternalMask" if node.input(1) is not None else "Source")
+    if writer.input(0) != guide:
+        writer.setInput(0, guide)
+    return [(node.node("CleanSourceWrite"), Path(str(source_pattern(node)) % frame)),
+            (writer, Path(str(mask_pattern(node)) % frame))]
+
+
+def attach(node, result):
+    for name, key in (("CleanRGBRead", "output_pattern"), ("CleanSupportRead", "support_pattern")):
+        read = node.node(name)
+        read["file"].setValue(Path(result[key]).as_posix())
+        for field in ("first", "origfirst"):
+            read[field].setValue(result["first_frame"])
+        for field in ("last", "origlast"):
+            read[field].setValue(result["last_frame"])
+        set_data_io(read)
+        read["reload"].execute()
+    node["clean_first"].setValue(result["first_frame"])
+    node["clean_last"].setValue(result["last_frame"])
+    node["clean_ready"].setValue(True)
+    host._refresh_node_output(node, clear_cache=False)
+
+
+def _graph(nuke, node):
+    with node:
+        src = nuke.nodes.Input(name="Source", number=0)
+        mask = nuke.nodes.Input(name="Mask", number=1)
+        external = nuke.nodes.Copy(name="CleanExternalMask", inputs=[src, mask])
+        external["from0"].setValue("rgba.alpha")
+        external["to0"].setValue("rgba.alpha")
+        enter = nuke.nodes.OCIOColorSpace(name="CleanWorkingTo709", inputs=[src], disable=True)
+        for name, inp, channels in (("CleanSourceWrite", enter, "rgba"), ("CleanMaskWrite", src, "alpha")):
+            writer = nuke.nodes.Write(name=name, inputs=[inp], channels=channels, file_type="exr")
+            writer["datatype"].setValue("32 bit float")
+            writer["compression"].setValue("Zip (16 scanlines)")
+            if "autocrop" in writer.knobs():
+                writer["autocrop"].setValue(False)
+            set_data_io(writer)
+        rgb = nuke.nodes.Read(name="CleanRGBRead", before="black", after="black", on_error="black")
+        support = nuke.nodes.Read(name="CleanSupportRead", before="black", after="black", on_error="black")
+        for read in (rgb, support):
+            set_data_io(read)
+        working = nuke.nodes.OCIOColorSpace(name="Clean709ToWorking", inputs=[rgb], disable=True)
+        # The server already blended fractional coverage. Only switch the edited pixels back into Nuke.
+        result = nuke.nodes.Copy(name="CleanCoveredRGB", inputs=[src, working, support])
+        result["maskChannelInput"].setValue("rgba.alpha")
+        for i, channel in enumerate(("red", "green", "blue")):
+            result[f"from{i}"].setValue(f"rgba.{channel}")
+            result[f"to{i}"].setValue(f"rgba.{channel}")
+        switch = nuke.nodes.Switch(inputs=[src, result])
+        switch["which"].setExpression("parent.clean_ready && parent.output_mode == 0 && frame >= parent.clean_first && frame <= parent.clean_last")
+        nuke.nodes.Output(inputs=[switch])
+    configure_color(nuke, node)
+
+
+def create_ltx_clean_plate_node():
+    nuke = host._nuke()
+    source = next(iter(nuke.selectedNodes()), None)
+    node = nuke.nodes.Group()
+    node.setName("KyvenLTXCleanPlate", uncollide=True)
+    node["tile_color"].setValue(0x26374BFF)
+    node.addKnob(nuke.Tab_Knob("kyven", "LTX Clean Plate"))
+    add_node_branding(node, nuke)
+    manager_control(node, "ltx-2.5-clean-plate")
+
+    def add(knob, value, hidden=False):
+        node.addKnob(knob)
+        knob.setValue(value)
+        if hidden:
+            knob.setVisible(False)
+        return knob
+
+    for key, value in (("kyven_kind", "ltx_clean_plate"), ("kyven_uuid", uuid.uuid4().hex), ("kyven_job_id", "")):
+        add(nuke.String_Knob(key), value, True)
+    for key in ("kyven_busy", "clean_ready"):
+        add(nuke.Boolean_Knob(key), False, True)
+    for key in ("clean_first", "clean_last"):
+        add(nuke.Int_Knob(key), 0, True)
+    add(nuke.Enumeration_Knob("input_cache_scope", "", ["Frame Range"]), "Frame Range", True)
+    add(nuke.Enumeration_Knob("output_mode", "Output", ["Clean Plate", "Source"]), "Clean Plate")
+    add(nuke.Multiline_Eval_String_Knob("prompt", "Empty Scene"), DEFAULT_PROMPT).setTooltip(
+        "Describe the background that should be visible inside the mask.")
+    add(nuke.Boolean_Knob("crop_to_alpha", "Crop to Input Alpha"), False).setTooltip(
+        "Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha.")
+    host._ensure_double_slider(node, "context_padding", "Context Padding (px)", 0, 1024, 128).setEnabled(False)
+    add(nuke.Enumeration_Knob("working_size", "Working Long Edge", ["384", "640", "960", "1280", "1920"]), "1920")
+    add(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ["9", "17", "25", "33", "41", "49", "57"]), "49")
+    add(nuke.Enumeration_Knob("temporal_overlap", "Temporal Overlap", ["50%", "25%"]), "50%")
+    add(nuke.Int_Knob("seed", "Seed"), 42)
+    frame_range.add(nuke, node)
+    for key, label, root_knob in (("range_first", "First", "first_frame"), ("range_last", "Last", "last_frame")):
+        add(nuke.Int_Knob(key, label), int(nuke.root()[root_knob].value()))
+    frame_range.update(node)
+    frame_range.install_map_callback(node)
+    cb = node["knobChanged"]
+    cb.setValue(cb.value() + "\nif nuke.thisKnob().name() == 'crop_to_alpha':\n"
+                "    nuke.thisNode()['context_padding'].setEnabled(bool(nuke.thisKnob().value()))")
+    add(nuke.File_Knob("cache_root", "Cache Folder"), (config.cache_dir() / "ltx-clean-plate").as_posix())
+    add(nuke.String_Knob("alpha_name", "Plate Name"), node.name())
+    add(nuke.String_Knob("cache_version", "Version"), "v001")
+    for key, label, module, action in (
+        ("cache_frames", "Cache Frames", "input_cache", "cache_frames()"),
+        ("refresh_frames", "Refresh Frames", "input_cache", "cache_frames(refresh=True)"),
+        ("process_frame", "Process Current Frame", "ltx_alpha_node", "process(current=True)"),
+        ("process_range", "Process Frame Range", "ltx_alpha_node", "process()"),
+        ("cancel", "Cancel", "node", "cancel_current_job()"),
+    ):
+        node.addKnob(nuke.PyScript_Knob(key, label, f"__import__('kyven_nuke.{module}', fromlist=['{module}']).{action}"))
+    node["cancel"].setEnabled(False)
+    node.addKnob(nuke.Text_Knob("kyven_status", "Status", "Ready"))
+    host._ensure_server_controls(node)
+    _graph(nuke, node)
+    node.setInput(0, source)
+    if nuke.GUI:
+        nuke.show(node)
+    return node

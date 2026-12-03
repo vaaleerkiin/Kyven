@@ -76,6 +76,7 @@ nav:
       - Segment: SEGMENT.md
       - Refine: REFINE.md
       - LTX Alpha Gen: LTX_ALPHA.md
+      - LTX Clean Plate: LTX_CLEAN_PLATE.md
       - Inpaint: INPAINT.md
       - Generative Fill: GENERATIVE_FILL.md
       - Mage: MAGE_FILL.md

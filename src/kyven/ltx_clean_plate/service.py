@@ -1,0 +1,145 @@
+"""Publish a complete masked, native-resolution clean plate through the shared queue."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import tempfile
+import uuid
+from pathlib import Path
+
+import numpy as np
+
+from kyven.atomic_io import replace_with_retry
+from kyven.errors import ErrorCode, KyvenError
+from kyven.hashing import cached_file_sha256
+from kyven.ltx_alpha import runtime
+from kyven.ltx_alpha.provider import WORKER as ALPHA_WORKER
+from kyven.ltx_alpha.service import _digest, _input_hashes
+from kyven.ltx_clean_plate import images
+from kyven.ltx_clean_plate.provider import CleanPlateProvider
+from kyven.refine.regions import full_region, with_context
+from kyven.segment.roi import ResolvedRegion
+
+RESULT = "clean.%04d.exr"
+SUPPORT = "support.%04d.exr"
+
+
+def _frame(request, number):
+    try:
+        path = Path(str(request.source_pattern) % number)
+        header, channels = images.read_exr(path)
+        images.color(channels)
+        mask = images.mask_frame(str(request.mask_pattern) % number if request.mask_pattern else None, header, channels)
+        return header, channels, mask
+    except (ValueError, KeyError, OSError, RuntimeError) as exc:
+        raise KyvenError(ErrorCode.INVALID_REQUEST, f"Could not use Clean Plate frame {number}.",
+                         str(exc), True, "Check the linear Source EXR and the mask in Source coordinates.") from exc
+
+
+def _geometry(request, token):
+    window = None
+    bounds = None
+    for frame in range(request.first_frame, request.last_frame+1):
+        token.raise_if_cancelled()
+        header, _, mask = _frame(request, frame)
+        if window is not None and not np.array_equal(window, header["dataWindow"]):
+            raise KyvenError(ErrorCode.INVALID_REQUEST, f"Source format or origin changed at frame {frame}.")
+        window = header["dataWindow"]
+        rows = np.flatnonzero(mask.any(axis=1))
+        if rows.size:
+            cols = np.flatnonzero(mask.any(axis=0))
+            box = (int(cols[0]), int(rows[0]), int(cols[-1])+1, int(rows[-1])+1)
+            bounds = box if bounds is None else (min(box[0], bounds[0]), min(box[1], bounds[1]),
+                                                 max(box[2], bounds[2]), max(box[3], bounds[3]))
+    height, width = mask.shape
+    region = full_region(width, height)
+    if bounds and request.crop_mode == "auto":
+        region = with_context(ResolvedRegion(*bounds, width, height), request.context_padding)
+    content, canvas = request.working_sizes((region.width, region.height))
+    return {"source_size": [width, height], "processing_roi": [region.x0, region.y0, region.x1, region.y1],
+            "content_size": list(content), "canvas": list(canvas), "empty_mask": bounds is None}
+
+
+def _output_hashes(folder, request, token):
+    hashes = []
+    for frame in range(request.first_frame, request.last_frame+1):
+        token.raise_if_cancelled()
+        hashes.extend(cached_file_sha256(folder / (pattern % frame)) for pattern in (RESULT, SUPPORT))
+    return hashes
+
+
+class CleanPlateService:
+    def __init__(self, registry, models_dir):
+        self.registry = registry
+        self.models_dir = models_dir
+
+    def run(self, request, token):
+        token.report_progress(.01, "Checking Source and edit coverage")
+        input_hashes = _input_hashes(request, token)
+        geom = _geometry(request, token)
+        overlap, windows = request.temporal_plan(request.overlap_percent)
+        config = None
+        recipe = [1, input_hashes, request.first_frame, request.last_frame,
+                  cached_file_sha256(Path(images.__file__)), request.mask_pattern is not None]
+        if not geom["empty_mask"]:
+            config = runtime.configuration(self.models_dir, model_id=runtime.CLEAN_ID)
+            recipe.extend([config["library_key"], {k: v["sha256"] for k, v in config["assets"].items()},
+                           config["conditioning_key"], cached_file_sha256(CleanPlateProvider.worker),
+                           cached_file_sha256(ALPHA_WORKER), request.prompt, request.seed, request.fps,
+                           request.window, windows, geom["processing_roi"], geom["content_size"], geom["canvas"]])
+        key = _digest(recipe)
+        root = request.output_dir / key
+        current = root / "current.json"
+        result = {**geom, "first_frame": request.first_frame, "last_frame": request.last_frame, "cache_key": key,
+                  "output_count": request.last_frame-request.first_frame+1, "temporal_windows": windows if config else 0}
+        try:
+            saved = json.loads(current.read_text(encoding="utf-8"))
+            version = saved["version"]
+            if re.fullmatch("[0-9a-f]{32}", version) and _output_hashes(root / version, request, token) == saved["hashes"]:
+                token.report_progress(1, "Reused the complete clean plate")
+                return {**result, "cached": True, "output_pattern": str(root/version/RESULT),
+                        "support_pattern": str(root/version/SUPPORT)}
+        except (ValueError, KeyError, TypeError, OSError):
+            pass
+        root.mkdir(parents=True, exist_ok=True)
+        version = uuid.uuid4().hex
+        metrics = {}
+        with tempfile.TemporaryDirectory(dir=root, prefix=".job-") as work:
+            scratch = Path(work)
+            stage = scratch / "final"
+            stage.mkdir()
+            if config:
+                cache = runtime.directory(self.models_dir)
+                text_key = _digest([1, config["conditioning_key"], request.prompt])
+                job = {**geom, "core": config["core"], "models": {k: str(v) for k, v in runtime.weight_paths(config).items()},
+                       "conditioning_cache": str(cache/f"scene-{text_key}.safetensors"),
+                       "bytecode": str(runtime.bytecode_directory(cache, config)), "scratch": work, "stage": work,
+                       "first_frame": request.first_frame, "last_frame": request.last_frame, "fps": request.fps,
+                       "source_pattern": str(request.source_pattern), "prompt": request.prompt, "seed": request.seed,
+                       "window": request.window, "temporal_overlap": overlap}
+                token.report_progress(.05, "Preparing the Clean Plate reference video")
+                metrics = self.registry.activate(runtime.CLEAN_ID).generate(config["python"], job, token)
+            token.report_progress(.90, "Compositing RGB inside the original alpha")
+            for frame in range(request.first_frame, request.last_frame+1):
+                token.raise_if_cancelled()
+                header, channels, mask = _frame(request, frame)
+                if mask.any():
+                    prediction = np.load(scratch / f"rgb.{frame:04d}.npy", allow_pickle=False)
+                    images.composite(channels, mask, prediction, geom["processing_roi"], geom["content_size"])
+                    images.write_result(stage / (RESULT % frame), header, channels)
+                else:
+                    shutil.copyfile(str(request.source_pattern) % frame, stage / (RESULT % frame))
+                images.write_result(stage / (SUPPORT % frame), header, {"A": (mask > 0).astype(np.float16)})
+            hashes = _output_hashes(stage, request, token)
+            if _input_hashes(request, token) != input_hashes or (config and config != runtime.configuration(
+                    self.models_dir, model_id=runtime.CLEAN_ID)):
+                raise KyvenError(ErrorCode.INVALID_REQUEST, "Clean Plate inputs or weights changed during processing.")
+            temporary = scratch / "current.json"
+            temporary.write_text(json.dumps({"version": version, "hashes": hashes}), encoding="utf-8")
+            token.raise_if_cancelled()
+            stage.rename(root/version)
+            replace_with_retry(temporary, current)
+        token.report_progress(1, "Clean plate ready")
+        return {**result, **metrics, "cached": False, "output_pattern": str(root/version/RESULT),
+                "support_pattern": str(root/version/SUPPORT)}

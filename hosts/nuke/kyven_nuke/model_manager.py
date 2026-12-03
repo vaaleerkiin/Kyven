@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from pathlib import Path
 
 from kyven_nuke import config
 from kyven_nuke.preferences import default_model_id, set_default_model
@@ -57,6 +58,9 @@ def install_required_runtime(model_id):
     model = next((item for item in models if item["model_id"] == model_id), None)
     if model is None:
         _nuke().message("The selected model is not in the trusted catalog.")
+        return
+    if model.get("download_type") == "ltx_library":
+        _ltx_install(model)
         return
     _start_operation("runtime", model)
 
@@ -116,6 +120,9 @@ def show_model_manager(model_id=None):
                          "then reopen Model Manager to load the updated catalog.")
             return
         models.sort(key=lambda model: model["model_id"] != model_id)
+        if models[0].get("download_type") == "ltx_library":
+            _ltx_install(models[0])
+            return
     labels = [_choice_label(model) for model in models]
     if not labels:
         nuke.message("The Kyven trusted model catalog is empty.")
@@ -144,11 +151,6 @@ def show_model_manager(model_id=None):
     if not panel.show():
         return
     action = str(panel.value("Action"))
-    if action == "Open Models Folder":
-        path = config.models_dir()
-        path.mkdir(parents=True, exist_ok=True)
-        os.startfile(str(path))  # type: ignore[attr-defined]
-        return
     selected_label = str(panel.value("Model"))
     try:
         index = labels.index(selected_label)
@@ -156,6 +158,31 @@ def show_model_manager(model_id=None):
         nuke.message("The selected catalog model could not be resolved.")
         return
     model = models[index]
+    if model.get("download_type") == "ltx_library":
+        if action == "Open Models Folder":
+            from kyven.ltx_alpha.assets import managed_models, preferred_source
+
+            models_dir = config.models_dir()
+            folder = Path(model.get("library_folder") or preferred_source(models_dir, model["model_id"]))
+            if not folder.is_dir():
+                folder = managed_models(models_dir)
+                folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(folder))  # type: ignore[attr-defined]
+        elif action == "Remove Selected":
+            if model.get("installed") and nuke.ask(f"Unlink {model['display_name']} from Kyven? The weights stay on disk."):
+                _start_operation("remove", model)
+        elif action == "Set as Default":
+            nuke.message("Each LTX node selects its own adapter.")
+        elif action == "Import NVIDIA Component":
+            nuke.message("Import NVIDIA Component applies to the DLSS entry.")
+        else:
+            _ltx_install(model)
+        return
+    if action == "Open Models Folder":
+        path = config.models_dir()
+        path.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(path))  # type: ignore[attr-defined]
+        return
     if model.get("core_runtime"):
         if action in {"Install Selected", "Install Required Components"}:
             _start_operation("runtime", model)
@@ -224,7 +251,14 @@ def show_model_manager(model_id=None):
     _start_operation("remove", model)
 
 
-def _start_operation(action, model, source=None):
+def _ltx_install(model):
+    from kyven_nuke.ltx_models import choose_install
+    setup = choose_install(model)
+    if setup:
+        _start_operation("download", model, ltx_setup=setup)
+
+
+def _start_operation(action, model, source=None, ltx_setup=None):
     nuke = _nuke()
     key = str(model["model_id"])
     with _tasks_lock:
@@ -251,10 +285,10 @@ def _start_operation(action, model, source=None):
             runtime_changed = False
             if action in {"download", "runtime"}:
                 if model.get("needs_core"):
-                    ensure_model_runtime("base" if model.get("runtime") in {None, "", "mage-fill"} else "core", progress_callback=lambda message:
+                    ensure_model_runtime("base" if model.get("runtime") in {None, "", "mage-fill", "ltx"} else "core", progress_callback=lambda message:
                         nuke.executeInMainThread(_update_task, args=(key, 2, message)),
                         cancel_requested=lambda: nuke.executeInMainThreadWithResult(_task_cancelled, args=(key,)))
-                runtime_changed = ensure_model_runtime(
+                runtime_changed = not ltx_setup and ensure_model_runtime(
                     str(model.get("runtime") or ""),
                     progress_callback=lambda message: nuke.executeInMainThread(
                         _update_task, args=(key, 5, message)
@@ -274,13 +308,19 @@ def _start_operation(action, model, source=None):
             if nuke.executeInMainThreadWithResult(_task_cancelled, args=(key,)):
                 raise RuntimeInstallCancelled("Installation cancelled before downloading model weights.")
             client = ensure_server()
-            operation_id = (
-                (client.start_model_download(key, source=source) if source else
-                 client.start_model_download(key, license_accepted=True) if model.get("local_runtime") else
-                 client.start_model_download(key))
-                if action == "download"
-                else client.start_model_remove(key)
-            )
+            if ltx_setup:
+                try:
+                    operation_id = client.start_model_download(key, **ltx_setup)
+                finally:
+                    ltx_setup.clear()
+            else:
+                operation_id = (
+                    (client.start_model_download(key, source=source) if source else
+                     client.start_model_download(key, license_accepted=True) if model.get("local_runtime") else
+                     client.start_model_download(key))
+                    if action == "download"
+                    else client.start_model_remove(key)
+                )
             while True:
                 operation = client.model_operation(operation_id)
                 nuke.executeInMainThread(
@@ -338,6 +378,8 @@ def _finish_operation(key, model, operation, runtime_changed=False):
     if operation["status"] == "succeeded":
         _refresh_all_nodes()
         verb = "installed" if operation["action"] == "download" else "removed"
+        if model.get("download_type") == "ltx_library" and operation["action"] == "remove":
+            verb = "unlinked"
         runtime_note = "\nRequired runtime was installed automatically." if runtime_changed else ""
         nuke.message(f"{model['display_name']} was {verb} successfully.{runtime_note}")
         return

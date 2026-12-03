@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar
 
 from kyven.errors import ErrorCode, KyvenError
 
@@ -21,6 +22,9 @@ def _sequence(value: str | Path, suffixes: set[str]) -> Path:
 
 @dataclass(frozen=True)
 class AlphaRequest:
+    source_suffixes: ClassVar = {".png", ".tif", ".tiff", ".jpg", ".jpeg"}
+    mask_suffixes: ClassVar = {".png", ".tif", ".tiff"}
+    task_name: ClassVar = "Alpha Gen"
     source_pattern: Path
     output_dir: Path
     first_frame: int
@@ -38,9 +42,8 @@ class AlphaRequest:
     def from_payload(cls, payload: dict) -> AlphaRequest:
         try:
             masks = payload.get("mask_pattern")
-            lossless = {".png", ".tif", ".tiff"}
-            request = cls(**{**payload, "source_pattern": _sequence(payload["source_pattern"], lossless | {".jpg", ".jpeg"}),
-                             "mask_pattern": _sequence(masks, lossless) if masks is not None else None,
+            request = cls(**{**payload, "source_pattern": _sequence(payload["source_pattern"], cls.source_suffixes),
+                             "mask_pattern": _sequence(masks, cls.mask_suffixes) if masks is not None else None,
                              "output_dir": Path(payload["output_dir"])})
             if not request.output_dir.is_absolute():
                 raise ValueError("Use an absolute output path")
@@ -63,7 +66,7 @@ class AlphaRequest:
                 raise ValueError("Working size must be 64–1920 pixels and seed must be a nonnegative 63-bit integer")
             return request
         except (TypeError, KeyError, ValueError) as exc:
-            raise KyvenError(ErrorCode.INVALID_REQUEST, "Invalid Alpha Gen request.", str(exc), True,
+            raise KyvenError(ErrorCode.INVALID_REQUEST, f"Invalid {cls.task_name} request.", str(exc), True,
                              "Check the frame range, sequence path and inference settings.") from exc
 
     def sources(self, pattern: Path | None = None) -> Iterator[Path]:

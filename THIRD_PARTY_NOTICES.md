@@ -109,15 +109,17 @@ into or embedded in Kyven releases. Preserve all applicable notices and terms
 when redistributing a prepared environment. The Mage worker and boundary solver
 are separate from the GPL LanPaint worker and do not import it.
 
-## Optional LTX Alpha Gen
+## Optional LTX Alpha Gen and Clean Plate
 
-The LTX-2.5 models and Alpha Gen 0.9 adapter are supplied by the workstation owner.
-The [Alpha Gen model card](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen)
-links the LTX-2.x Community License. The worker uses the locally installed Gemma 4 LTX
-text encoder and the existing INT8 ConvRot conversions. Their upstream terms apply.
+Kyven links the workstation's LTX-2.5 INT8 ConvRot weights, Gemma 4 LTX encoder and
+the adapter selected for each node. Model Manager can download missing weights from
+the publishers at the user's request. The model cards identify the applicable terms
+and access requirements. [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) ·
+[Alpha Gen](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen) ·
+[Clean Plate](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Clean-Plate)
 
-Offline setup retains the ComfyUI core license (GPL-3.0) and the Lightricks
-ComfyUI-LTXVideo license alongside their local compute sources. Installed Python
-distributions retain their own licenses. The public Kyven package ships the worker
-adapter and setup code. Models, compute sources and the prepared interpreter live
-on the workstation.
+Model Manager downloads selected compute modules from pinned upstream source archives
+and retains both licenses alongside the installed code. The private Python interpreter,
+PyTorch CUDA build and Python packages retain their upstream licenses. Kyven publishes
+the setup code and SHA-256 download manifest. [ComfyUI core](https://github.com/Comfy-Org/ComfyUI/tree/dc9ffe6adde25671bf535e99556ca9f8085c7d0f) ·
+[Lightricks compute modules](https://github.com/Lightricks/ComfyUI-LTXVideo/tree/ced6bad92b82f90028e1e1fd5a37527302550fc5)

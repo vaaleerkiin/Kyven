@@ -6,7 +6,7 @@
 
 **Status:** active pre-alpha, developed primarily for Nuke on Windows. Inference
 stays on your workstation. The shared local server also runs optional
-[LTX Alpha Gen](docs/LTX_ALPHA.md) for temporal mattes. Standalone WAFT runs through Nuke's native Inference nodes.
+[LTX Alpha Gen](docs/LTX_ALPHA.md) for temporal mattes and [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) for masked background reconstruction. Standalone WAFT runs through Nuke's native Inference nodes.
 
 ## Real examples
 

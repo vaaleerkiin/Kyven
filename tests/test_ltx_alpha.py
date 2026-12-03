@@ -138,7 +138,7 @@ def test_local_link_validates_assets_without_copying(linked):
     assert not (source.parent / "__pycache__").exists()
     assert len(config["assets"]["adapter"]["sha256"]) == 64
     (source / runtime.FILES["adapter"]).write_bytes(b"replacement adapter")
-    with pytest.raises(KyvenError, match="Link the local"):
+    with pytest.raises(KyvenError, match="Install or repair LTX"):
         runtime.configuration(models)
 
 
@@ -215,7 +215,7 @@ def test_prompt_key_tracks_text_implementation_and_encoder_only(linked, monkeypa
     second = runtime.link(models, source, Path(first["core"]), Path(first["python"]))
     assert second["conditioning_key"] == first["conditioning_key"]
     monkeypatch.setattr(runtime, "text_library_fingerprint", lambda *_: "changed-tokenizer")
-    with pytest.raises(KyvenError, match="Link the local LTX"):
+    with pytest.raises(KyvenError, match="Install or repair LTX"):
         runtime.configuration(models)
     assert runtime.prepare_if_installed(models)
     third = runtime.configuration(models)

@@ -28,6 +28,8 @@ from kyven.inpaint.models import InpaintRequest
 from kyven.inpaint.service import InpaintService
 from kyven.ltx_alpha.request import AlphaRequest
 from kyven.ltx_alpha.service import AlphaService
+from kyven.ltx_clean_plate.request import CleanPlateRequest
+from kyven.ltx_clean_plate.service import CleanPlateService
 from kyven.refine.models import RefineRequest
 from kyven.refine.service import RefineService
 from kyven.segment.models import (
@@ -103,6 +105,7 @@ class JobManager:
         inpaint_service: InpaintService | None = None,
         dlss_service: DlssService | None = None,
         alpha_service: AlphaService | None = None,
+        clean_plate_service: CleanPlateService | None = None,
     ) -> None:
         self._service = service
         self._video_service = video_service
@@ -110,6 +113,7 @@ class JobManager:
         self._inpaint_service = inpaint_service
         self._dlss_service = dlss_service
         self._alpha_service = alpha_service
+        self._clean_plate_service = clean_plate_service
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyven-gpu")
         self._jobs: dict[str, JobRecord] = {}
         self._active_fingerprints: dict[str, str] = {}
@@ -567,21 +571,31 @@ class JobManager:
     def submit_ltx_alpha(self, payload: dict[str, Any]) -> str:
         if self._alpha_service is None:
             raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "Alpha Gen service is unavailable.")
-        request = AlphaRequest.from_payload(payload)
+        return self._enqueue_ltx("ltx_alpha", payload, AlphaRequest.from_payload(payload))
+
+    def submit_ltx_clean_plate(self, payload: dict[str, Any]) -> str:
+        if self._clean_plate_service is None:
+            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "Clean Plate service is unavailable.")
+        return self._enqueue_ltx("ltx_clean_plate", payload, CleanPlateRequest.from_payload(payload))
+
+    def _enqueue_ltx(self, kind, payload, request):
         try:
             revision = []
             for path in request.inputs():
                 state = path.stat()
                 revision.append((state.st_size, state.st_mtime_ns, state.st_ctime_ns))
         except OSError as exc:
-            raise KyvenError(ErrorCode.INVALID_REQUEST, "An Alpha Gen input frame is missing.",
+            raise KyvenError(ErrorCode.INVALID_REQUEST, f"A {request.task_name} input frame is missing.",
                              str(exc), True, "Prepare the full Source and Mask range and retry.") from exc
-        return self._enqueue("ltx_alpha", {**payload, "source_revision": revision}, request, self._run_external)
+        return self._enqueue(kind, {**payload, "source_revision": revision}, request, self._run_external)
 
     def _run_external(self, record: JobRecord) -> None:
-        alpha = isinstance(record.request, AlphaRequest)
-        service = self._alpha_service if alpha else self._dlss_service
-        label = "Alpha Gen" if alpha else "DLSS"
+        if isinstance(record.request, CleanPlateRequest):
+            service, label = self._clean_plate_service, "Clean Plate"
+        elif isinstance(record.request, AlphaRequest):
+            service, label = self._alpha_service, "Alpha Gen"
+        else:
+            service, label = self._dlss_service, "DLSS"
         with self._lock:
             if record.cancellation.is_cancelled:
                 record.status = JobStatus.CANCELLED

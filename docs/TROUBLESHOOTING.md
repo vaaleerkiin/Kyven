@@ -80,7 +80,7 @@ The Nuke adapter launches `python.exe -I -m kyven.server.bootstrap`. On Windows 
 the DLL directory inherited from Nuke before importing PyTorch; this prevents the common
 `c10.dll` / `WinError 1114` startup failure.
 
-Kyven API 58 uses port `18788`. The adapter asks authenticated older servers on 8765-8769 or
+Kyven API 60 uses port `18788`. The adapter asks authenticated older servers on 8765-8769 or
 18768-18787 to unload their models before starting the current server.
 The Windows launcher now checks `netstat` once and contacts only ports that are actually listening;
 it no longer waits through every historical port. While starting, the node Status shows the current

@@ -6,6 +6,15 @@
 Kyven's server-backed tools treat model implementations and model sizes as selectable providers. A server-backed node stores a
 stable `model_id`, not a hard-coded Python class or checkpoint path.
 
+## LTX video models
+
+Open **Model Manager…** on an LTX node, paste your Hugging Face read token and click
+**Install**. Kyven installs the private runtime and verified weights. Select **Existing
+weights folder** to reuse matching files in place. The dialog shows the source and
+destination of each file. Alpha Gen and Clean Plate share the transformer, encoder
+and VAE. Each has a separate adapter.
+[Alpha Gen](LTX_ALPHA.md) · [Clean Plate](LTX_CLEAN_PLATE.md)
+
 ## Embedded WAFT models
 
 Standalone [WAFT SmartVector](WAFT.md) uses files in `plugins/Cattery/WAFT/`,

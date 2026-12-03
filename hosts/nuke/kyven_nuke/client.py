@@ -58,18 +58,25 @@ class NukeKyvenClient:
     def submit_ltx_alpha(self, payload):
         return str(self._request("POST", "/v1/jobs/ltx-alpha", payload)["job_id"])
 
+    def submit_ltx_clean_plate(self, payload):
+        return str(self._request("POST", "/v1/jobs/ltx-clean-plate", payload)["job_id"])
+
     def health(self):
         return self._request("GET", "/v1/health")
 
     def models(self):
         return list(self._request("GET", "/v1/models")["models"])
 
-    def start_model_download(self, model_id, source=None, license_accepted=False):
+    def start_model_download(self, model_id, source=None, license_accepted=False, download_missing=False, hf_token=None):
         payload = {"model_id": model_id}
         if source is not None:
             payload["source"] = source
         if license_accepted:
             payload["license_accepted"] = True
+        if download_missing:
+            payload["download_missing"] = True
+        if hf_token:
+            payload["hf_token"] = hf_token
         response = self._request("POST", "/v1/models/download", payload)
         return str(response["operation_id"])
 

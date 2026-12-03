@@ -46,14 +46,16 @@ On a separate nine-frame 853 × 479 plate, processing through the Nuke button to
 
 ## Local worker setup
 
-For a Windows portable installation, run the following from the Kyven repository. Replace the example path with the existing models folder.
+Open **Model Manager…**, enter a Hugging Face read token for an account with access to the base model and Alpha Gen adapter, then click **Install**. Kyven installs its private Windows worker and downloads missing weights into its own storage. [LTX Model Manager](LTX_CLEAN_PLATE.md#model-manager)
+
+To use weights already on disk, choose **Existing weights folder** in the dialog or run the following from Kyven with the path to your library.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/setup_ltx_alpha.py --models 'D:\path\to\ComfyUI\models'
 .\.venv\Scripts\kyven.exe ltx-alpha --status
 ```
 
-Setup prepares a private inference Python and the required compute modules under `.runtime/ltx-alpha` from the local installation. It uses filesystem hard links for installed packages where supported and copies them across volumes. It records SHA-256 digests for four existing weight files and reads those files in place. The node only contacts Kyven Server. The worker imports inference libraries directly and runs offline.
+Setup installs pinned Python, CUDA PyTorch and compute modules under `.runtime/ltx-alpha`. It verifies existing weights by SHA-256 and reads them in place. The node only contacts Kyven Server. The worker imports inference libraries directly and runs offline.
 
 Setup compiles the Python modules used by the render worker into a Kyven-owned bytecode cache and encodes the empty prompt once with the local Gemma encoder. The first shot reads both caches. The embedding is shared across shots, crop settings, and temporal windows. Replacing the encoder or updating its tokenizer or text libraries selects a new embedding on the next setup.
 

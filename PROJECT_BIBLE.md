@@ -50,9 +50,10 @@ local FLUX.2 Klein 4B Q4/LanPaint worker with shared Qwen3-4B prompt improvement
 It retains the existing lower-memory tools and has no ComfyUI dependency. See
 [Generative Fill](docs/GENERATIVE_FILL.md).
 
-The owner requested an optional LTX node group starting with [Alpha Gen](docs/LTX_ALPHA.md).
-Kyven Server schedules the video-only worker. The initial local setup uses existing INT8
-weights and the 57-frame temporal fusion workflow as its reference.
+Kyven Server schedules the optional video-only [Alpha Gen](docs/LTX_ALPHA.md) and
+[Clean Plate](docs/LTX_CLEAN_PLATE.md) nodes. The two workers share local INT8 weights.
+Alpha Gen follows the 57-frame temporal fusion reference. Clean Plate defaults to
+49-frame windows and composites RGB through the original per-frame alpha.
 
 The owner also authorized an experimental MOSS SFT INT8 + Edit backend on
 2026-11-25. It has a separate pinned runtime and quantized model bundle, keeps

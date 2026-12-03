@@ -73,6 +73,9 @@ class KyvenClient:
     def submit_ltx_alpha(self, payload: dict[str, Any]) -> str:
         return str(self._request("POST", "/v1/jobs/ltx-alpha", payload)["job_id"])
 
+    def submit_ltx_clean_plate(self, payload: dict[str, Any]) -> str:
+        return str(self._request("POST", "/v1/jobs/ltx-clean-plate", payload)["job_id"])
+
     def submit_generative_fill(self, payload: dict[str, Any]) -> str:
         return str(self._request("POST", "/v1/jobs/generative-fill", payload)["job_id"])
 
@@ -87,12 +90,17 @@ class KyvenClient:
         return list(response["models"])
 
     def start_model_download(self, model_id: str, *, source: str | None = None,
-                             license_accepted: bool = False) -> str:
+                             license_accepted: bool = False, download_missing: bool = False,
+                             hf_token: str | None = None) -> str:
         payload: dict[str, Any] = {"model_id": model_id}
         if source is not None:
             payload["source"] = source
         if license_accepted:
             payload["license_accepted"] = True
+        if download_missing:
+            payload["download_missing"] = True
+        if hf_token:
+            payload["hf_token"] = hf_token
         response = self._request("POST", "/v1/models/download", payload)
         return str(response["operation_id"])
 

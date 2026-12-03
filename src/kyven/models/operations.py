@@ -19,6 +19,7 @@ from kyven.dlss.runtime import (
     unbind_runtime,
 )
 from kyven.errors import ErrorCode, KyvenError
+from kyven.ltx_alpha import assets as ltx_assets
 from kyven.models.catalog import ModelCatalog
 from kyven.segment.providers.registry import ProviderRegistry
 
@@ -36,6 +37,7 @@ class ModelOperation:
     error: dict[str, Any] | None = None
     source: str = ""
     license_accepted: bool = False
+    download_missing: bool = False
     removal_committed: bool = False
     cancelled: threading.Event = field(default_factory=threading.Event)
 
@@ -74,12 +76,21 @@ class ModelOperationManager:
         self._lock = threading.RLock()
 
     def submit(self, action: str, model_id: str, source: str | None = None,
-               license_accepted: bool = False) -> str:
+               license_accepted: bool = False, *, download_missing: bool = False, hf_token: str | None = None) -> str:
         if model_id != MODEL_ID:
             self._catalog.get(model_id)
-        if source is not None and (model_id != MODEL_ID or not isinstance(source, str)
+        is_ltx = model_id in ltx_assets.IDS
+        if source is not None and ((model_id != MODEL_ID and not is_ltx) or not isinstance(source, str)
                                    or not Path(source).is_absolute()):
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Local runtime source must be an absolute path.")
+        if is_ltx and action == "download" and source is None:
+            source = ltx_assets.preferred_source(self._models_dir, model_id)
+        if (type(download_missing) is not bool or hf_token is not None and (
+                not isinstance(hf_token, str) or len(hf_token) > 1024 or
+                any(not 33 <= ord(c) <= 126 for c in hf_token))
+                or (download_missing or hf_token) and (not is_ltx or action != "download")
+                or download_missing and license_accepted is not True):
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "Review the LTX sources and download options in Model Manager.")
         if (model_id == MODEL_ID and action == "download" and source is None
                 and license_accepted is not True and not bundled_vendor_available()):
             raise KyvenError(ErrorCode.INVALID_REQUEST,
@@ -93,6 +104,11 @@ class ModelOperationManager:
                 active = self._operations.get(active_id)
                 if (active is not None and active.status in {"queued", "running"}
                         and not active.cancelled.is_set()):
+                    if is_ltx and action == "download" and (
+                        active.download_missing != download_missing or Path(active.source) != Path(source or "")
+                    ):
+                        raise KyvenError(ErrorCode.INVALID_REQUEST,
+                                         "An installation for this LTX model is running with different options.")
                     return active_id
                 self._active.pop(key, None)
             finished = sorted(
@@ -104,9 +120,10 @@ class ModelOperationManager:
             operation = ModelOperation(uuid.uuid4().hex, action, model_id)
             operation.source = source or ""
             operation.license_accepted = license_accepted
+            operation.download_missing = download_missing
             self._operations[operation.operation_id] = operation
             self._active[key] = operation.operation_id
-        self._executor.submit(self._run, operation)
+        self._executor.submit(self._run, operation, hf_token)
         return operation.operation_id
 
     def get(self, operation_id: str) -> dict[str, Any]:
@@ -131,14 +148,25 @@ class ModelOperationManager:
                 self._active.pop((operation.action, operation.model_id), None)
             return operation.snapshot()
 
-    def _run(self, operation: ModelOperation) -> None:
+    def _run(self, operation: ModelOperation, hf_token=None) -> None:
         with self._lock:
             if operation.cancelled.is_set():
                 return
             operation.status = "running"
             operation.message = "Preparing model operation"
         try:
-            if operation.action == "download":
+            if operation.action == "download" and operation.model_id in ltx_assets.IDS:
+                def report(fraction, message):
+                    with self._lock:
+                        operation.progress, operation.message = fraction, message
+
+                ltx_assets.install_bundle(
+                    self._models_dir, operation.model_id,
+                    operation.source or ltx_assets.preferred_source(self._models_dir, operation.model_id),
+                    download_missing=operation.download_missing, token=hf_token, report=report,
+                    cancelled=operation.cancelled.is_set,
+                )
+            elif operation.action == "download":
                 self._download(operation)
             else:
                 self._remove(operation)

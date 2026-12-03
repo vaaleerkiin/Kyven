@@ -7,7 +7,10 @@ param(
     [ValidateSet("auto", "base", "full")]
     [string]$RuntimeProfile = "auto",
 
-    [string]$LtxModels = ""
+    [string]$LtxModels = "",
+
+    [ValidateSet("alpha", "clean-plate")]
+    [string]$LtxVariant = "alpha"
 )
 
 $ErrorActionPreference = "Stop"
@@ -261,8 +264,8 @@ try {
 
     $LtxSetup = Join-Path $KyvenRoot "scripts\setup_ltx_alpha.py"
     if ($LtxModels) {
-        Write-Step "Preparing LTX Alpha Gen from the local model library"
-        Invoke-Native $VenvPython @("-I", $LtxSetup, "--models", $LtxModels, "--models-dir", $ModelsRoot)
+        Write-Step "Preparing LTX $LtxVariant from the local model library"
+        Invoke-Native $VenvPython @("-I", $LtxSetup, "--models", $LtxModels, "--models-dir", $ModelsRoot, "--variant", $LtxVariant)
     } else {
         Invoke-Native $VenvPython @("-I", $LtxSetup, "--if-installed", "--models-dir", $ModelsRoot)
     }

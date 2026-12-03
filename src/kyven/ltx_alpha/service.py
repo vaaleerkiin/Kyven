@@ -18,12 +18,12 @@ from kyven.hashing import cached_file_sha256
 from kyven.ltx_alpha.provider import WORKER
 from kyven.ltx_alpha.request import AlphaRequest
 from kyven.ltx_alpha.runtime import (
-    FILES,
     PROVIDER_ID,
     bytecode_directory,
     conditioning_target,
     configuration,
     directory,
+    weight_paths,
 )
 from kyven.refine.regions import full_region, with_context
 from kyven.segment.providers.registry import ProviderRegistry
@@ -43,7 +43,7 @@ def _input_hashes(request: AlphaRequest, token: CancellationToken) -> list[str]:
         try:
             hashes.append(cached_file_sha256(path))
         except OSError as exc:
-            raise KyvenError(ErrorCode.INVALID_REQUEST, f"Could not read Alpha Gen input {path.name}.",
+            raise KyvenError(ErrorCode.INVALID_REQUEST, f"Could not read {request.task_name} input {path.name}.",
                              str(exc), True, "Refresh the source frames and check their format.") from exc
     return hashes
 
@@ -176,7 +176,7 @@ class AlphaService:
                    "temporal_overlap": overlap,
                    "fps": request.fps, **geometry, "core": config["core"],
                    "bytecode": str(bytecode_directory(folder, config)) if "conditioning_key" in config else None,
-                   "models": {k: str(Path(config["source"]) / name) for k, name in FILES.items()},
+                   "models": {k: str(path) for k, path in weight_paths(config).items()},
                    "scratch": work, "stage": str(stage)}
             provider = self.registry.activate(PROVIDER_ID)
             with conditioning_target(prompt, prompt_hash) as target:

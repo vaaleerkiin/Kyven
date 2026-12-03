@@ -1392,6 +1392,11 @@ def create_new_cache_version() -> None:
 
 def _disconnect_cached_matte(node: Any) -> None:
     """Disconnect every cached Read type used by any Kyven Group."""
+    if "clean_ready" in node.knobs():
+        node["clean_ready"].setValue(False)
+        for read in ("CleanRGBRead", "CleanSupportRead"):
+            node.node(read)["file"].setValue("")
+        return
     if "ltx_matte_ready" in node.knobs():
         node["ltx_matte_ready"].setValue(False)
         node.node("LTXAlphaRead")["file"].setValue("")

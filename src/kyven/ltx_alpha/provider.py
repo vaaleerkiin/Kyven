@@ -21,6 +21,8 @@ WORKER = Path(__file__).with_name("worker.py")
 
 
 class AlphaProvider:
+    worker = None
+    task_name = "Alpha Gen"
     capabilities = ProviderCapabilities(
         PROVIDER_ID, "LTX 2.5 Alpha Gen (Beta)", "1", "LTX-2.5", "22B INT8 + Alpha Gen 0.9",
         "local-sha256", LICENSE_NAME, LICENSE_URL, False, False, False, 8_000,
@@ -35,7 +37,7 @@ class AlphaProvider:
 
     def generate(self, python: str, job: dict, cancellation: CancellationToken) -> dict:
         if self.device == "cpu":
-            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "LTX Alpha Gen requires CUDA.",
+            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, f"LTX {self.task_name} requires CUDA.",
                              recoverable=True, suggested_action="Start Kyven Server with auto or cuda.")
         scratch = Path(job["scratch"])
         request = scratch / "job.json"
@@ -49,7 +51,7 @@ class AlphaProvider:
         metrics = {}
         with log.open("wb") as writer, log.open("r", encoding="utf-8", errors="replace") as reader:
             process = subprocess.Popen(
-                [*command, str(WORKER), str(request)],
+                [*command, str(self.worker or WORKER), str(request)],
                 cwd=scratch, env=env, stdin=subprocess.DEVNULL, stdout=writer,
                 stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
@@ -93,7 +95,7 @@ class AlphaProvider:
                                                          "paging file", "allocate memory"))
             raise KyvenError(
                 ErrorCode.INFERENCE_FAILED,
-                "LTX Alpha Gen ran out of memory." if oom else "The local Alpha Gen worker failed.",
+                f"LTX {self.task_name} ran out of memory." if oom else f"The local {self.task_name} worker failed.",
                 detail or f"Worker exit code {process.returncode}", True,
                 "Reduce Working Long Edge or Temporal Window and retry." if oom
                 else "Check the linked runtime, CUDA and the worker error details.",

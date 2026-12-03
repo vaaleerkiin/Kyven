@@ -46,7 +46,7 @@ def _state(node: Any, frame: int) -> dict:
     if "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "dlss":
         from kyven_nuke.dlss_inputs import snapshot_state
         state["dlss_input"] = snapshot_state(node, frame)
-    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "ltx_alpha":
+    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate"}:
         source = node.input(0)
         state["ltx_source"] = source.fullName() if source is not None else ""
     return state
@@ -257,6 +257,9 @@ def _specs(node: Any, frame: int, first: int, last: int) -> list:
     inside = segment._inside
     if kind == "ltx_alpha":
         from kyven_nuke.ltx_alpha_node import input_specs
+        return input_specs(node, frame)
+    if kind == "ltx_clean_plate":
+        from kyven_nuke.ltx_clean_plate_node import input_specs
         return input_specs(node, frame)
     if kind == "refine":
         from kyven_nuke import refine_node as adapter

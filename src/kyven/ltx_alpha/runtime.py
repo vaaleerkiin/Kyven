@@ -14,8 +14,11 @@ from pathlib import Path
 from kyven.atomic_io import replace_with_retry
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
+from kyven.ltx_alpha.downloads import check_cancelled
 
 PROVIDER_ID = "ltx-2.5-alpha-gen"
+CLEAN_ID = "ltx-2.5-clean-plate"
+CLEAN_ADAPTER = "loras/ltx-2.5-22b-ic-lora-clean-plate-1.0.safetensors"
 LICENSE_NAME = "LTX-2.x Community License"
 LICENSE_URL = "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen"
 PREPARE_WORKER = Path(__file__).with_name("prepare_worker.py")
@@ -32,6 +35,35 @@ LTX_MODULES = ("iclora", "latents", "iclora_attention", "nodes_registry",
 def directory(models_dir: Path) -> Path:
     root = Path(os.environ.get("KYVEN_RUNTIME_DIR", models_dir.resolve().parent / ".runtime")).resolve()
     return root / "ltx-alpha"
+
+
+def files_for(model_id: str) -> dict[str, str]:
+    if model_id == PROVIDER_ID:
+        return FILES
+    if model_id == CLEAN_ID:
+        return {**FILES, "adapter": CLEAN_ADAPTER}
+    raise ValueError(f"Unknown LTX model {model_id}")
+
+
+def manifest(models_dir: Path, model_id: str) -> Path:
+    return directory(models_dir) / {PROVIDER_ID: "local.json", CLEAN_ID: "clean-plate.json"}[model_id]
+
+
+def local_paths(source: Path, model_id: str) -> dict[str, Path]:
+    paths = {role: source / name for role, name in files_for(model_id).items()}
+    encoder = paths["encoder"]
+    official = encoder.with_name(encoder.name.replace("-v2.safetensors", ".safetensors"))
+    if not encoder.exists():
+        paths["encoder"] = official
+    return paths
+
+
+def weight_paths(config: dict) -> dict[str, Path]:
+    paths = {}
+    for role, name in files_for(config.get("provider_id", PROVIDER_ID)).items():
+        asset = config["assets"][role]
+        paths[role] = Path(asset["path"]) if "path" in asset else Path(config["source"]) / asset.get("filename", name)
+    return paths
 
 
 def library_fingerprint(core: Path, python: Path) -> str:
@@ -81,9 +113,15 @@ def worker_command(python: str, bytecode: str | None, *, prepare: bool = False) 
     return command
 
 
+def _offline_environment(base):
+    env = {k: v for k, v in base.items() if k.upper() not in {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}}
+    env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+    return env
+
+
 def worker_environment(folder: Path, overlap: float = 0.5) -> dict[str, str]:
-    return {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
-            "HF_HUB_DISABLE_TELEMETRY": "1", "HF_HOME": str(folder / "huggingface"),
+    return {**_offline_environment(os.environ),
+            "HF_HOME": str(folder / "huggingface"),
             "HF_HUB_CACHE": str(folder / "huggingface/hub"), "TRITON_CACHE_DIR": str(folder / "triton"),
             "TORCH_HOME": str(folder / "torch"), "LTXV_TILED_FUSION_T_OVERLAP": str(overlap),
             "LTXV_TILED_FUSION_SKIP_W0_LAT": "1"}
@@ -107,37 +145,65 @@ def conditioning_target(prompt: Path, expected_hash: str | None) -> Iterator[Pat
         replacement.unlink(missing_ok=True)
 
 
-def _prepare_caches(folder: Path, config: dict) -> None:
+def run_setup(command, cwd, cancelled=None, *, env=None, error="Could not prepare the Kyven LTX runtime."):
+    """Run an offline install step. Terminate it before returning on cancellation."""
+    env = _offline_environment(os.environ if env is None else env)
+    check_cancelled(cancelled)
+    with tempfile.TemporaryFile() as log:
+        proc = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            while proc.poll() is None:
+                check_cancelled(cancelled)
+                try:
+                    proc.wait(timeout=.25)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        if proc.returncode:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - 4000))
+            raise KyvenError(ErrorCode.DEPENDENCY_MISSING, error,
+                             log.read().decode("utf-8", "replace"), True,
+                             "Retry Install in Model Manager. Kyven reuses verified downloads.")
+
+
+def _prepare_caches(folder: Path, config: dict, cancelled=None) -> None:
     key = _conditioning_key(config)
     prompt = folder / f"empty-{key}.safetensors"
     try:
-        previous = json.loads((folder / "local.json").read_text(encoding="utf-8"))
+        name = "clean-plate.json" if config.get("provider_id") == CLEAN_ID else "local.json"
+        previous = json.loads((folder / name).read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         previous = {}
     expected = None
     if isinstance(previous, dict) and previous.get("conditioning_key") == key:
         expected = previous.get("conditioning_sha256")
     command = worker_command(config["python"], str(bytecode_directory(folder, config)), prepare=True)
-    encoder = Path(config["source"]) / FILES["encoder"]
+    encoder = weight_paths(config)["encoder"]
     with (tempfile.TemporaryDirectory(dir=folder, prefix=".prepare-") as work,
           conditioning_target(prompt, expected) as target):
         command.extend([str(PREPARE_WORKER), config["core"], str(encoder), str(target)])
-        result = subprocess.run(
-            command, cwd=work, env=worker_environment(folder), stdin=subprocess.DEVNULL, check=False,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
-        if result.returncode:
-            raise KyvenError(ErrorCode.DEPENDENCY_MISSING, "Could not prepare the local Alpha Gen caches.",
-                             result.stdout[-4000:] or f"Worker exit code {result.returncode}", True,
-                             "Check the linked Python, CUDA GPU and empty-prompt encoder, then run setup again.")
+        name = "Clean Plate" if config.get("provider_id") == CLEAN_ID else "Alpha Gen"
+        run_setup(command, work, cancelled, env=worker_environment(folder),
+                  error=f"Could not prepare the local {name} caches.")
     config["conditioning_key"] = key
     config["conditioning_sha256"] = cached_file_sha256(prompt)
 
 
-def _prepare_and_publish(models_dir: Path, config: dict) -> dict:
+def _prepare_and_publish(models_dir: Path, config: dict, *, prepared: dict | None = None,
+                         cancelled=None) -> dict:
     folder = directory(models_dir)
     folder.mkdir(parents=True, exist_ok=True)
     try:
-        _prepare_caches(folder, config)
+        if prepared is None:
+            _prepare_caches(folder, config, cancelled)
+        else:
+            config.update({k: prepared[k] for k in ("conditioning_key", "conditioning_sha256")})
         _validate_link(config)
     except (OSError, ValueError) as exc:
         raise KyvenError(ErrorCode.DEPENDENCY_MISSING, "Could not prepare the local Alpha Gen caches.",
@@ -146,14 +212,20 @@ def _prepare_and_publish(models_dir: Path, config: dict) -> dict:
         json.dump(config, stream, indent=2)
     temporary = Path(stream.name)
     try:
-        replace_with_retry(temporary, folder / "local.json")
+        if cancelled and cancelled():
+            raise KyvenError(ErrorCode.CANCELLED, "LTX installation cancelled.")
+        replace_with_retry(temporary, manifest(models_dir, config.get("provider_id", PROVIDER_ID)))
     finally:
         temporary.unlink(missing_ok=True)
     return config
 
 
 def link(models_dir: Path, source: Path, core: Path | None = None,
-         python: Path | None = None) -> dict:
+         python: Path | None = None, *, model_id: str = PROVIDER_ID, shared: dict | None = None,
+         expected: dict | None = None, paths: dict | None = None, cancelled=None) -> dict:
+    if core is None and python is None:
+        from kyven.ltx_alpha.assets import install_bundle
+        return install_bundle(models_dir, model_id, source, cancelled=cancelled)
     source = source.expanduser().resolve()
     core = (core or source.parent).resolve()
     python = (python or core.parent / "python_embeded" / "python.exe").expanduser()
@@ -161,45 +233,73 @@ def link(models_dir: Path, source: Path, core: Path | None = None,
     try:
         library_key = library_fingerprint(core, python)
         assets = {}
-        for role, name in FILES.items():
-            path = source / name
+        previous_paths = weight_paths(shared) if shared else {}
+        for role, path in (paths or local_paths(source, model_id)).items():
             stat = path.stat()
+            prior = shared["assets"][role] if shared and previous_paths[role] == path else {}
+            sha = (prior["sha256"] if (prior.get("size"), prior.get("mtime_ns")) == (stat.st_size, stat.st_mtime_ns)
+                   else cached_file_sha256(path))
+            if expected and (stat.st_size, sha) != expected[role]:
+                raise KyvenError(ErrorCode.MODEL_NOT_FOUND, f"Size or SHA-256 mismatch for {path.name}.",
+                                 suggested_action="Open Model Manager to see the pinned Hugging Face file.")
             assets[role] = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
-                            "sha256": cached_file_sha256(path)}
+                            "sha256": sha}
+            if not path.is_relative_to(source):
+                assets[role]["path"] = str(path)
+            elif path != source / files_for(model_id)[role]:
+                assets[role]["filename"] = path.relative_to(source).as_posix()
     except OSError as exc:
         raise KyvenError(ErrorCode.MODEL_NOT_FOUND, "Local LTX runtime or weights are missing.",
                          str(exc), True, "Check the selected models, compute library and Python paths.") from exc
     config = {"source": str(source), "core": str(core), "python": str(python),
               "library_key": library_key, "assets": assets}
-    return _prepare_and_publish(models_dir, config)
+    if (core.parent / "ready.sha256").is_file() and python == core.parent / "python/python.exe":
+        config["managed_runtime"] = True
+    if model_id != PROVIDER_ID:
+        config["provider_id"] = model_id
+    prepared = None
+    if shared and shared.get("conditioning_key") == _conditioning_key(config) and shared["python"] == str(python):
+        folder = directory(models_dir)
+        prompt = folder / f"empty-{shared['conditioning_key']}.safetensors"
+        if (shared["core"] == str(core) and bytecode_directory(folder, config).is_dir() and prompt.is_file()
+                and cached_file_sha256(prompt) == shared.get("conditioning_sha256")):
+            prepared = shared
+    return _prepare_and_publish(models_dir, config, prepared=prepared, cancelled=cancelled)
 
 
 def _validate_link(config: dict, *, check_conditioning: bool = True) -> None:
-    for role, name in FILES.items():
-        path = Path(config["source"]) / name
+    for role, path in weight_paths(config).items():
         stat = path.stat()
         asset = config["assets"][role]
         if (stat.st_size, stat.st_mtime_ns) != (asset["size"], asset["mtime_ns"]):
             raise ValueError(f"{path.name} changed after linking")
     if library_fingerprint(Path(config["core"]), Path(config["python"])) != config["library_key"]:
         raise ValueError("The linked compute libraries changed")
+    if config.get("managed_runtime"):
+        root = Path(config["core"]).parent
+        if ((root / "ready.sha256").read_text(encoding="ascii") != config["library_key"]
+                or not (root / "python/Lib/site-packages/torch/lib/torch_cuda.dll").is_file()):
+            raise ValueError("The managed CUDA runtime needs repair")
     if check_conditioning and "conditioning_key" in config and _conditioning_key(config) != config["conditioning_key"]:
         raise ValueError("The linked text encoder libraries changed")
 
 
-def configuration(models_dir: Path, *, check_conditioning: bool = True) -> dict:
+def configuration(models_dir: Path, *, check_conditioning: bool = True, model_id: str = PROVIDER_ID) -> dict:
     try:
-        config = json.loads((directory(models_dir) / "local.json").read_text(encoding="utf-8"))
+        config = json.loads(manifest(models_dir, model_id).read_text(encoding="utf-8"))
+        if config.get("provider_id", PROVIDER_ID) != model_id:
+            raise ValueError("The linked LTX adapter is for a different task")
         _validate_link(config, check_conditioning=check_conditioning)
         return config
     except (OSError, KeyError, TypeError, ValueError) as exc:
-        raise KyvenError(ErrorCode.DEPENDENCY_MISSING, "Link the local LTX Alpha Gen files.",
-                         str(exc), True, "Run kyven ltx-alpha --link-models PATH using the local models folder.") from exc
+        name = "Alpha Gen" if model_id == PROVIDER_ID else "Clean Plate"
+        raise KyvenError(ErrorCode.DEPENDENCY_MISSING, f"Install or repair LTX {name} in Kyven Model Manager.",
+                         str(exc), True, "Open Kyven Model Manager and click Install for this LTX model.") from exc
 
 
-def prepare_if_installed(models_dir: Path) -> bool:
-    if not (directory(models_dir) / "local.json").exists():
+def prepare_if_installed(models_dir: Path, model_id: str = PROVIDER_ID) -> bool:
+    if not manifest(models_dir, model_id).exists():
         return False
-    config = configuration(models_dir, check_conditioning=False)
+    config = configuration(models_dir, check_conditioning=False, model_id=model_id)
     _prepare_and_publish(models_dir, config)
     return True

@@ -27,7 +27,7 @@ from kyven.segment.providers.registry import ProviderRegistry
 from kyven.server.jobs import JobManager
 
 MAX_REQUEST_BYTES = 1024 * 1024
-SERVER_API_VERSION = 58
+SERVER_API_VERSION = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +171,10 @@ def _handler_type(
                     job_id = manager.submit_ltx_alpha(payload)
                     self._send(HTTPStatus.ACCEPTED, {"job_id": job_id, "status": manager.get(job_id)["status"]})
                     return
+                if path == "/v1/jobs/ltx-clean-plate":
+                    job_id = manager.submit_ltx_clean_plate(payload)
+                    self._send(HTTPStatus.ACCEPTED, {"job_id": job_id, "status": manager.get(job_id)["status"]})
+                    return
                 if path in {"/v1/jobs/generative-fill", "/v1/jobs/prompt-enhance"}:
                     job_id = (manager.submit_generative_fill(payload)
                               if path.endswith("generative-fill")
@@ -227,7 +231,8 @@ def _handler_type(
                 if path == "/v1/models/download":
                     operation_id = model_operations.submit(
                         "download", str(payload.get("model_id", "")), source=payload.get("source"),
-                        license_accepted=payload.get("license_accepted", False))
+                        license_accepted=payload.get("license_accepted", False),
+                        download_missing=payload.get("download_missing", False), hf_token=payload.get("hf_token"))
                     self._send(HTTPStatus.ACCEPTED, {"operation_id": operation_id})
                     return
                 if path == "/v1/models/remove":

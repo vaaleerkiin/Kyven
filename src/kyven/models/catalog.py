@@ -56,16 +56,28 @@ class ModelSpec:
 
     def snapshot(self, models_dir: Path, available_vram_mb: int | None = None) -> dict[str, Any]:
         path = self.path(models_dir)
-        installed = (
-            (path / "model_index.json").is_file()
-            if self.download_type == "huggingface_snapshot"
-            else path.is_file() and path.stat().st_size == self.size_bytes
-            and cached_file_sha256(path) == self.sha256
-        )
-        if self.download_type == "verified_bundle":
+        extra = {}
+        if self.download_type == "ltx_library":
+            from kyven.ltx_alpha import assets, runtime
+            source = assets.preferred_source(models_dir, self.model_id)
+            extra.update(download_type="ltx_library", library_folder=source)
+            try:
+                runtime.configuration(models_dir, model_id=self.model_id)
+                installed = True
+            except KyvenError:
+                installed = False
+        elif self.download_type == "verified_bundle":
             from kyven.generative_fill.assets import bundle_ready
             installed = bundle_ready(path, model_id=self.model_id)
+        else:
+            installed = (
+                (path / "model_index.json").is_file()
+                if self.download_type == "huggingface_snapshot"
+                else path.is_file() and path.stat().st_size == self.size_bytes
+                and cached_file_sha256(path) == self.sha256
+            )
         return {
+            **extra,
             "model_id": self.model_id,
             "task": self.task,
             "display_name": self.display_name,
@@ -218,6 +230,10 @@ class ModelCatalog:
 
         registry.register(ALPHA_ID, lambda: AlphaProvider(device),
                           available=lambda: (alpha_directory(models_dir) / "local.json").is_file())
+        from kyven.ltx_alpha.runtime import CLEAN_ID, manifest
+        from kyven.ltx_clean_plate.provider import CleanPlateProvider
+        registry.register(CLEAN_ID, lambda: CleanPlateProvider(device),
+                          available=lambda: manifest(models_dir, CLEAN_ID).is_file())
         return registry
 
     def download(
@@ -228,6 +244,10 @@ class ModelCatalog:
         cancelled: Callable[[], bool] | None = None,
     ) -> Path:
         spec = self.get(model_id)
+        if spec.download_type == "ltx_library":
+            from kyven.ltx_alpha import assets, runtime
+            assets.install_bundle(models_dir, model_id, download_missing=True, cancelled=cancelled)
+            return runtime.manifest(models_dir, model_id)
         models_dir.mkdir(parents=True, exist_ok=True)
         target = spec.path(models_dir)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -347,6 +367,12 @@ class ModelCatalog:
 
     def remove(self, model_id: str, models_dir: Path) -> bool:
         spec = self.get(model_id)
+        if spec.download_type == "ltx_library":
+            from kyven.ltx_alpha.runtime import manifest
+            link = manifest(models_dir, model_id)
+            present = link.exists()
+            link.unlink(missing_ok=True)
+            return present
         models_root = models_dir.resolve()
         target = spec.path(models_root).resolve()
         if models_root not in target.parents:
