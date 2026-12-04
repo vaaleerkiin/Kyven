@@ -7,8 +7,9 @@ from PySide6 import QtCore, QtWidgets
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
-from kyven.ltx_alpha import assets, runtime
 from kyven_nuke import ltx_models
+
+from kyven.ltx_alpha import assets, runtime
 
 
 def check_dialog(models, precision, manual=False, recovery=False):
@@ -35,7 +36,7 @@ def check_dialog(models, precision, manual=False, recovery=False):
             assert "folder:transformer" in browser.toHtml() and Path(weight.file).name in browser.toPlainText()
             action = "Verify Local Files" if manual else "Install"
             next(b for b in dialog.findChildren(QtWidgets.QPushButton) if b.text() == action).click()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - close the Qt dialog and re-raise in the test
             errors.append(error)
             if dialog is not None:
                 dialog.reject()
