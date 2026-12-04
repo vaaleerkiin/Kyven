@@ -29,7 +29,7 @@ You can see the current source resolution beside **Show Area**. Turn it on to se
 
 **Temporal Window** defaults to 49 frames with 50% overlap. Choices include 105, 145 and 193 frames. **Custom** supports 9 to 993 frames in steps of eight. Longer windows need more GPU memory.
 
-**Match Source Plate** defaults to **1**. Kyven restores photographed texture where aligned observations agree. If something moves behind the mask, Kyven checks the visible part against nearby frames and keeps the LTX fill where the motion differs. On a single frame, it uses spatial edge matching. Set the control to **0** to see the underlying generation. Changing this strength reuses the LTX generation from cache.
+**Match Source Plate** defaults to **1**. On a range, Kyven follows the camera and builds a shared background from the selected frames. It uses exposed footage where available and the LTX fill where the background stays hidden. This helps doors, lettering and pavement hold still as the mask moves. If a car or another surface moves behind the mask, Kyven tracks its visible part separately and uses it where at least two uncovered frames agree. Areas without a reliable match keep their frame's fill. On a single frame, Kyven matches the edges spatially. Set the control to **0** to see the original LTX generation. Changing the strength reuses that generation from cache.
 
 The standard Windows installer supplies OpenCV for registration. If OpenCV is unavailable, Kyven uses spatial edge matching.
 

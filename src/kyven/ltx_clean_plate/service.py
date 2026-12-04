@@ -104,8 +104,13 @@ class CleanPlateService:
             token.report_progress(1, "The original plate is ready")
             return base
         cv = plate_match.opencv()
-        key = _digest([base["cache_key"], "source-plate-match", request.plate_match,
-                       cached_file_sha256(Path(plate_match.__file__)), None if cv is None else cv.__version__])
+        recipe = [base["cache_key"], "source-plate-match", request.plate_match,
+                  cached_file_sha256(Path(plate_match.__file__)), None if cv is None else cv.__version__]
+        temporal = self.model_id == runtime.CLEAN_ID and base["output_count"] >= 3 and cv is not None
+        if temporal:
+            from kyven.ltx_clean_plate.temporal_plate import RECIPE_FILES, TemporalPlate
+            recipe.extend(cached_file_sha256(path) for path in RECIPE_FILES)
+        key = _digest(recipe)
         root = request.output_dir / key
         result = {**base, "cache_key": key, "generation_cache_key": base["cache_key"],
                   "generation_cached": base["cached"], "generation_output_pattern": base["output_pattern"],
@@ -125,6 +130,8 @@ class CleanPlateService:
                     return _frame(request, number)
 
                 matcher = plate_match.PlateMatcher(read, request.first_frame, request.last_frame, base["source_size"], token)
+                if temporal:
+                    matcher = TemporalPlate(matcher, base, scratch)
                 for frame in range(request.first_frame, request.last_frame + 1):
                     token.raise_if_cancelled()
                     header, source, mask = read(frame)
