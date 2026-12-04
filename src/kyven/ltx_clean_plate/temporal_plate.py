@@ -135,30 +135,79 @@ class TemporalPlate:
         self.motion.move_to_end(frame)
         return self.motion[frame]
 
-    def _reconstruct_layer(self, observations, small_to_output, current, mask, source, output):
+    def _reconstruct_layer(self, observations, small_to_output, current, mask, source, output, reference):
         cv = self.cv
         chosen = np.zeros_like(output)
         seen = np.zeros(mask.shape, bool)
         agreed = np.zeros_like(seen)
+        attenuation_sum = np.zeros_like(output)
+        shadow_weight = np.zeros_like(mask)
+        edge_error = np.zeros_like(mask)
+        exposed = cv.erode((mask == 0).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
         for number, (dx, dy), layer in observations:
             self.matcher.token.raise_if_cancelled()
             move = small_to_output @ _shift(-dx, -dy)
-            moving = cv.warpPerspective(layer.astype(np.float32), move, self.size) > .999
+            # Keep the low-contrast penumbra around a tracked surface. The two
+            # independent observations below still have to confirm its color.
+            surround = cv.dilate(layer, cv.getStructuringElement(cv.MORPH_ELLIPSE, (45, 45)))
+            moving = cv.warpPerspective(surround.astype(np.float32), move, self.size) > .999
             if not np.any(moving & (mask > 0)):
                 continue
             rgb, safe = self.matcher._donor(number)
             transform = move @ self.reduce @ self._to_anchor(number)
-            moving &= cv.warpPerspective(safe, transform, self.size) == 255
+            safe = cv.warpPerspective(safe, transform, self.size) == 255
+            moving &= safe
             projected = cv.warpPerspective(rgb, transform, self.size)
             projected += current.offset - self._motion_frame(number).offset
+            background = cv.warpPerspective(self.reference, move @ self.reduce, self.size) + current.offset
+            bg_valid = cv.warpPerspective(self.valid.astype(np.float32), move @ self.reduce, self.size) > .999
+            illumination, weight = moving_plate.shadow_observation(cv, projected, background, reference, moving, bg_valid)
+            attenuation_sum += illumination * weight[..., None]
+            shadow_weight += weight
+            core = cv.warpPerspective(layer.astype(np.float32), move, self.size) > .999
+            moving &= core
+            x, y, w, h = cv.boundingRect((moving & (mask > 0)).astype(np.uint8))
+            if not w:
+                continue
+            # Bound dense motion estimation to the edit and its exposed neighbors.
+            area = np.s_[max(0, y-96):y+h+96, max(0, x-96):x+w+96]
+            witnessed = (exposed & moving & ~seen)[area] & np.isfinite(source[area]).all(axis=2)
+            delta = np.max(np.abs(_tone(projected[area]) - _tone(source[area])), axis=2)
+            edge_error[area][witnessed] = delta[witnessed]
+            aligned = moving_plate.align_detail(cv, projected[area], source[area], exposed[area] & moving[area], moving[area])
+            projected[area] = moving_plate.match_boundary(cv, aligned, source[area], exposed[area], moving[area])
             overlap = seen & moving & ~agreed
             agreed[overlap] = np.max(np.abs(_tone(projected[overlap]) - _tone(chosen[overlap])), axis=1) < .055
             first = moving & ~seen
             chosen[first] = projected[first]
             seen |= moving
         if np.any(agreed & (mask > 0)):
-            confidence = np.minimum(cv.distanceTransform(agreed.astype(np.uint8), cv.DIST_L2, 5) / 6, 1)
+            # Rotating details can disagree on individual pixels inside a well
+            # supported surface. Use the nearest photo when its neighborhood agrees.
+            support = cv.GaussianBlur(agreed.astype(np.float32), (0, 0), 5)
+            confidence = np.clip((support - .18) / .56, 0, 1)
+            margin = cv.distanceTransform(seen.astype(np.uint8), cv.DIST_L2, 5)
+            confidence *= np.minimum(margin / 8, 1)
             self._blend(output, source, chosen, mask, confidence)
+            # Smooth the illumination field, never the underlying plate texture.
+            kernel = moving_plate.penumbra_kernel(cv, small_to_output, observations[0][1], current.gray.shape)
+            density = cv.filter2D(shadow_weight, -1, kernel)
+            illumination = cv.filter2D(attenuation_sum, -1, kernel) / np.maximum(density[..., None], .001)
+            shadow_plate = reference * illumination
+            certainty = np.clip(density / .65, 0, 1)
+            # Require a neighborhood of consistent dimming. This excludes small
+            # dark marks on patterned, opaque objects such as a moving grille.
+            interior = cv.filter2D((shadow_weight > .5).astype(np.float32), -1, kernel)
+            certainty *= np.clip((interior - .42) / .38, 0, 1)
+            confirmed = cv.GaussianBlur((shadow_weight > 1.25).astype(np.float32), (0, 0), 4) > .5
+            distance = cv.distanceTransform((~confirmed).astype(np.uint8), cv.DIST_L2, 5)
+            certainty *= np.clip(1 - distance / 160, 0, 1)
+            certainty *= np.clip(1 - cv.filter2D(confidence, -1, kernel), 0, 1)
+            self._blend(output, source, shadow_plate, mask, certainty)
+            witnessed = (exposed & seen).astype(np.float32)
+            density = cv.GaussianBlur(witnessed, (0, 0), 8)
+            mismatch = cv.GaussianBlur(edge_error, (0, 0), 8) / np.maximum(density, .02)
+            moving_plate.join_detail(cv, output, mask, confidence * np.clip((mismatch - .008) / .025, 0, 1))
 
     @staticmethod
     def _blend(output, source, plate, mask, confidence):
@@ -184,7 +233,13 @@ class TemporalPlate:
         to_output = self.crop @ np.linalg.inv(to_anchor)
         small_to_output = to_output @ np.linalg.inv(self.reduce)
         current = self._motion_frame(frame)
-        reference = cv.warpPerspective(self.reference, to_output, self.size) + current.offset
+        # A changing amount of exposed background can perturb the exposure
+        # estimate. Smooth small deviations while retaining a real exposure cut.
+        nearby = [self._motion_frame(n).offset for n in (frame-1, frame, frame+1) if n in self.members]
+        exposure = np.median(nearby, axis=0)
+        if np.max(np.abs(current.offset - exposure)) > .008:
+            exposure = current.offset
+        reference = cv.warpPerspective(self.reference, to_output, self.size) + exposure
         valid = cv.warpPerspective(self.valid.astype(np.float32), to_output, self.size) > .999
         trust = cv.warpPerspective(current.trust, small_to_output, self.size) * valid
         # A large coherent change inside a fully hidden area can be genuine motion.
@@ -194,7 +249,7 @@ class TemporalPlate:
         self._blend(output, plate, reference, mask, trust)
         small_edit = cv.warpPerspective((mask > 0).astype(np.uint8), np.linalg.inv(small_to_output), self.small)
         for observations in moving_plate.moving_layers(cv, frame, self.members, self._motion_frame, small_edit):
-            self._reconstruct_layer(observations, small_to_output, current, mask, plate, output)
+            self._reconstruct_layer(observations, small_to_output, current, mask, plate, output, reference)
         edit = mask > 0
         value = output[edit] if strength == 1 else raw[edit] + strength * (output[edit] - raw[edit])
         for i, key in enumerate("RGB"):

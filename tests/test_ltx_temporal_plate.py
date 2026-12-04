@@ -116,3 +116,54 @@ def test_one_clear_frame_supplies_texture_even_between_regular_samples(tmp_path)
     target = scene[27:49, 42:82]
     assert np.abs(actual - target).mean() < .002
     assert np.corrcoef(actual.ravel(), target.ravel())[0, 1] > .98
+
+
+def test_local_motion_continues_detail_under_a_moving_mask_edge():
+    from kyven.ltx_clean_plate.moving_plate import align_detail, match_boundary
+
+    y, x = np.indices((120, 196), dtype=np.float32)
+    pattern = .3 + .048 * np.sin(.31*x + .20*y) + .04 * np.sin(.15*x - .24*y)
+    donor = np.repeat(pattern[..., None], 3, axis=2)
+    valid = np.ones(x.shape, bool)
+    before, after = [], []
+    for frame in range(13):
+        shift = np.float32(2.5 + 2 * np.cos(frame*1.6))
+        target = cv.remap(donor, x + shift, y, cv.INTER_LINEAR, borderMode=cv.BORDER_REFLECT)
+        edge = 90 + frame
+        known = x < edge
+        source = target.copy()
+        source[~known] = [.8, .03, .16]
+        repaired = match_boundary(cv, align_detail(cv, donor, source, known, valid), source, known, valid)
+        strip = np.s_[20:100, edge:edge+7]
+        before.append((donor - target)[strip])
+        after.append((repaired - target)[strip])
+    assert np.abs(after).mean() < .75 * np.abs(before).mean()
+    assert np.abs(np.diff(after, axis=0)).mean() < .75 * np.abs(np.diff(before, axis=0)).mean()
+
+
+def test_moving_shadow_crosses_a_textured_receiver(tmp_path):
+    rng = np.random.default_rng(116)
+    y, x = np.indices((140, 320), dtype=np.float32)
+    base = cv.GaussianBlur(rng.uniform(.25, .48, (*x.shape, 3)).astype(np.float32), (3, 3), .6)
+    panel = rng.uniform(.0, .15, (43, 74, 3)).astype(np.float32) + np.float32([.08, .27, .58])
+    footage, masks, truth = [], [], []
+    for frame in range(15):
+        left = frame * 12
+        shade = np.exp(-((x-left-63)/42)**2 - ((y-90)/9)**2)
+        scene = base * (1 - shade[..., None] * np.float32([.78, .73, .62]))
+        scene[43:86, left:left+74] = panel
+        mask = np.zeros_like(x)
+        mask[35:105, 150:174] = 1
+        masked = scene.copy()
+        masked[mask > 0] = [.81, .10, .06]
+        footage.append(masked)
+        masks.append(mask)
+        truth.append(scene)
+    temporal, raw = temporal_shot(tmp_path, footage, masks, [base] * len(footage))
+    for frame in (8, 9):
+        out = channels(raw[frame])
+        temporal.apply(frame, channels(footage[frame]), out, masks[frame], 1)
+        actual = np.stack(list(out.values()), axis=2)
+        shadow = np.s_[88:94, 151:173]
+        assert np.abs(actual[shadow] - truth[frame][shadow]).mean() < .035
+        np.testing.assert_array_equal(actual[masks[frame] == 0], footage[frame][masks[frame] == 0])

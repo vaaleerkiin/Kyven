@@ -148,3 +148,108 @@ def moving_layers(cv, frame, frames, get_motion, edit):
                         for sample in _track(cv, frame, component, direction, frames, get_motion)]
         if len(observations) >= 2:
             yield sorted(observations, key=lambda row: abs(row[0] - frame))
+
+
+def match_boundary(cv, donor, source, exposed, valid):
+    """Continue the observed plate-to-donor residual across the edge at several scales."""
+    known = exposed & valid & np.isfinite(source).all(axis=2)
+    if not known.any():
+        return donor
+    fields = [np.where(known[..., None], source - donor, 0).astype(np.float32)]
+    weights = [known.astype(np.float32)]
+    for _ in range(5):
+        if min(weights[-1].shape) < 4:
+            break
+        fields.append(cv.pyrDown(fields[-1]))
+        weights.append(cv.pyrDown(weights[-1]))
+    correction = np.zeros_like(fields[-1])
+    for field, weight in zip(reversed(fields), reversed(weights)):
+        if correction.shape != field.shape:
+            correction = cv.pyrUp(correction, dstsize=field.shape[1::-1])
+        # Fine detail travels only a few pixels. Low-frequency illumination can
+        # extend farther, while unsupported interiors keep their photographed color.
+        blend = np.minimum(weight * 4, 1)
+        correction += blend[..., None] * (field / np.maximum(weight[..., None], .001) - correction)
+    return donor + correction
+
+
+def align_detail(cv, donor, source, known, valid):
+    """Extend measured local motion from exposed detail just inside the occlusion."""
+    if not known.any():
+        return donor
+    gray = _gray(donor)
+    target = np.where(known, _gray(source), gray)
+    flow = cv.calcOpticalFlowFarneback(target, gray, None, .5, 3, 21, 4, 7, 1.5, 0)
+    y, x = np.indices(gray.shape, dtype=np.float32)
+    def warp(plane, shift):
+        return cv.remap(plane, x + shift[..., 0], y + shift[..., 1], cv.INTER_LINEAR)
+    aligned = warp(gray, flow).astype(np.float32)
+    improvement = np.abs(target.astype(np.float32) - gray) - np.abs(target - aligned)
+    weight = known.astype(np.float32) * np.clip(cv.blur(improvement, (9, 9)) / 2, 0, 1)
+    weight *= np.linalg.norm(flow, axis=2) < 16
+    density = cv.GaussianBlur(weight, (0, 0), 9)
+    extended = cv.GaussianBlur(flow * weight[..., None], (0, 0), 9) / np.maximum(density[..., None], .035)
+    aligned = warp(donor, extended)
+    return np.where((warp(valid.astype(np.float32), extended) > .999)[..., None], aligned, donor)
+
+
+def join_detail(cv, output, mask, confidence):
+    """Interpolate a narrow exposed-to-recovered join on independently moving detail."""
+    inside = mask > 0
+    dist = cv.distanceTransform(inside.astype(np.uint8), cv.DIST_L2, 5)
+    band = inside & (dist < 18) & (confidence > .25)
+    if not band.any():
+        return
+    rows, cols = np.nonzero(band)
+    dx = cv.Sobel(dist, cv.CV_32F, 1, 0)[band]
+    dy = cv.Sobel(dist, cv.CV_32F, 0, 1)[band]
+    norm = np.maximum(np.hypot(dx, dy), .001)
+    dx, dy = dx / norm, dy / norm
+    depth = dist[band]
+    # Sample two exposed pixels along the matte normal. Continue their slope
+    # only a few pixels, then hand over to the tracked detail on the inside.
+    def exterior(step):
+        xx = np.rint(cols - dx * (depth + step)).astype(int).clip(0, mask.shape[1]-1)
+        yy = np.rint(rows - dy * (depth + step)).astype(int).clip(0, mask.shape[0]-1)
+        return output[yy, xx], ~inside[yy, xx]
+
+    near, safe_near = exterior(1)
+    far, safe_far = exterior(5)
+    safe = safe_near & safe_far & np.isfinite(near).all(axis=1) & np.isfinite(far).all(axis=1)
+    original = output[band]
+    gradient = (near - far) / 4
+    continuation = near + gradient * np.minimum(depth + 1, 4)[:, None]
+    continuation = np.clip(continuation, np.minimum(near, original), np.maximum(near, original))
+    fade = np.clip(depth / 18, 0, 1)
+    fade = 1 - fade * fade * (3 - 2*fade)
+    weight = mask[band] * confidence[band] * fade
+    output[rows[safe], cols[safe]] += weight[safe, None] * (continuation[safe] - original[safe])
+
+
+def shadow_observation(cv, projected, background, reference, moving, bg_valid):
+    ratio = np.sum(projected * background, axis=2) / np.maximum(np.sum(background**2, axis=2), 1e-6)
+    # Estimate illumination separately from the opaque moving surface.
+    # Taper each observation at its own matte before combining the donors.
+    illumination = np.clip(projected / np.maximum(background, .01), .04, 1)
+    # Shade under skylight can be appreciably bluer than the sunlit
+    # receiver. Keep this smooth tint in the attenuation estimate.
+    neutral = illumination.max(axis=2) < 1.85 * illumination.min(axis=2)
+    smooth = np.abs(ratio - cv.GaussianBlur(ratio, (0, 0), 3)) < .07
+    receiver = np.max(np.abs(_tone(background) - _tone(reference)), axis=2) < .065
+    shadow = moving & bg_valid & receiver & neutral & smooth & (ratio < 1.02) & (ratio > .04)
+    weight = shadow * np.minimum(cv.distanceTransform(moving.astype(np.uint8), cv.DIST_L2, 5) / 16, 1)
+    return illumination, weight
+
+
+def penumbra_kernel(cv, transform, shift, shape):
+    """Blend coverage along measured travel without spreading a narrow shadow sideways."""
+    center = np.float32(shape[::-1]) * .5
+    pair = cv.perspectiveTransform(np.float32([[center, center + shift]]), transform)[0]
+    step = pair[1] - pair[0]
+    length = max(float(np.linalg.norm(step)), .001)
+    dx, dy = step / length
+    sigma = np.clip(length / 3, 4, 28)
+    radius = int(np.ceil(sigma * 2.5))
+    y, x = np.mgrid[-radius:radius+1, -radius:radius+1]
+    kernel = np.exp(-.5 * (((x*dx+y*dy)/sigma)**2 + ((y*dx-x*dy)/3)**2)).astype(np.float32)
+    return kernel / kernel.sum()
