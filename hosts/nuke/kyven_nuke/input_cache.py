@@ -295,6 +295,10 @@ def prepare_range(nuke: Any, node: Any, first: int, last: int,
     from kyven_nuke.node import _set_status
     if last < first or last - first >= 100000:
         raise RuntimeError("Input cache range must contain 1 to 100000 frames.")
+    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint"}:
+        from kyven_nuke.ltx_input_cache import prepare
+        with input_index.batch():
+            return prepare(nuke, node, first, last, refresh, cancelled)
     name = str(node.fullName())
     with input_index.batch():
         pending = []

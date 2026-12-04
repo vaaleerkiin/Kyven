@@ -1,12 +1,16 @@
 """Nuke adapter for the server-owned LTX Alpha Gen sequence job."""
 from __future__ import annotations
 
+import json
+import logging
 import threading
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from kyven_nuke import config, frame_range, input_cache
+from kyven.atomic_io import replace_with_retry
+from kyven_nuke import config, frame_range, input_cache, ltx_controls
 from kyven_nuke import node as host
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import configure_source_exports, set_data_io
@@ -38,15 +42,19 @@ def mask_pattern(node: Any) -> Path:
     return source.with_name("crop-alpha.%04d" + source.suffix)
 
 
-def input_specs(node: Any, frame: int) -> list:
-    specs = [(node.node("KyvenSourceWrite"), Path(str(source_pattern(node)) % frame))]
+def input_patterns(node: Any) -> list:
+    specs = [(node.node("KyvenSourceWrite"), source_pattern(node))]
     if "crop_to_alpha" in node.knobs() and node["crop_to_alpha"].value():
         guide = node.node("LTXMaskOnSource" if node.input(1) is not None else "Source")
         support = node.node("LTXCropSupport")
         if support.input(0) != guide:
             support.setInput(0, guide)
-        specs.append((node.node("LTXCropAlphaWrite"), Path(str(mask_pattern(node)) % frame)))
+        specs.append((node.node("LTXCropAlphaWrite"), mask_pattern(node)))
     return specs
+
+
+def input_specs(node: Any, frame: int) -> list:
+    return [(writer, Path(str(pattern) % frame)) for writer, pattern in input_patterns(node)]
 
 
 def ensure_crop_controls(node: Any) -> None:
@@ -93,6 +101,7 @@ def ensure_controls(node: Any) -> None:
                            "A range that fits in one window is processed once at either setting.")
         host._add_knob(nuke, node, overlap)
         host._place_knob_after(node, "temporal_overlap", "temporal_window")
+    ltx_controls.ensure(node)
 
 
 def manager_control(node, model_id):
@@ -103,25 +112,57 @@ def manager_control(node, model_id):
         host._place_knob_after(node, "ltx_model_manager", "kyven_logo")
 
 
+def bind_output_reads(node, result, reads):
+    first, last = result["first_frame"], result["last_frame"]
+    # Check every sequence before changing any Read so a missing support frame
+    # leaves the previous complete result available in the Viewer.
+    for _, key in reads:
+        for frame in range(first, last + 1):
+            path = Path(str(result[key]) % frame)
+            if not path.is_file() or path.stat().st_size == 0:
+                raise RuntimeError(f"Missing or empty output for frame {frame}: {path}")
+    for name, key in reads:
+        read = node.node(name)
+        for field in ("first", "origfirst"):
+            read[field].setValue(first)
+        for field in ("last", "origlast"):
+            read[field].setValue(last)
+        read["file"].setValue(Path(result[key]).as_posix())
+        set_data_io(read)
+        read["reload"].execute()
+
+
 def _attach(node: Any, result: dict) -> None:
-    read = node.node("LTXAlphaRead")
-    read["file"].setValue(Path(result["output_pattern"]).as_posix())
-    for key in ("first", "origfirst"):
-        read[key].setValue(result["first_frame"])
-    for key in ("last", "origlast"):
-        read[key].setValue(result["last_frame"])
-    set_data_io(read)
-    read["reload"].execute()
+    bind_output_reads(node, result, (("LTXAlphaRead", "output_pattern"),))
     node["ltx_matte_ready"].setValue(True)
     host._refresh_node_output(node, clear_cache=False)
+
+
+def _write_job_log(path: Path, record: dict) -> None:
+    temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        data = {**record, "updated_at": datetime.now(timezone.utc).isoformat()}
+        temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        replace_with_retry(temporary, path)
+    except OSError as exc:
+        logging.getLogger(__name__).warning("Could not write %s: %s", path, exc)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
     nuke = host._nuke()
     label, model_id = LTX_TASKS[kind]
     if kind == "ltx_clean_plate":
-        from kyven.ltx_clean_plate.request import FILL_MODELS
-        model_id = FILL_MODELS[payload.get("fill_method", "ltx")]
+        from kyven.ltx_clean_plate.request import FILL_METHODS, FILL_MODELS
+        method = payload.get("fill_method", "ltx")
+        label, model_id = FILL_METHODS[method], FILL_MODELS[method]
+    log_path = Path(payload["source_pattern"]).with_name("last-job.json")
+    record = {"node": name, "method": label, "model": model_id,
+              "first_frame": payload["first_frame"], "last_frame": payload["last_frame"], "stage": "server connection"}
 
     def main_thread(function, *args):
         if nuke.GUI:
@@ -139,9 +180,14 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
     def complete(job: dict) -> None:
         node = host._operation_node(name)
         if node is None:
+            record["stage"] = "node removed"
             return
         if job["status"] == "succeeded":
             result = job["result"]
+            record["stage"] = "Nuke output"
+            for key in ("output_pattern", "support_pattern", "cached"):
+                if key in result:
+                    record[key] = result[key]
             if kind != "ltx_alpha":
                 from kyven_nuke.ltx_clean_plate_node import attach
                 attach(node, result)
@@ -155,7 +201,7 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
             if result.get("fill_method") == "auto":
                 anchors = len(result["anchor_frames"])
                 aligned = result["tracked_frames"]
-                detail += f", {anchors} inpainted keyframe{'s' if anchors != 1 else ''}, {aligned} aligned frame{'s' if aligned != 1 else ''}"
+                detail += f", {anchors} LaMa keyframe{'s' if anchors != 1 else ''}, {aligned} aligned frame{'s' if aligned != 1 else ''}"
                 if result["photographed_frames"]:
                     detail += f" ({len(result['photographed_frames'])} from clear footage)"
             else:
@@ -165,9 +211,13 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
                 detail += ", empty guide used full frame"
             if result.get("empty_mask"):
                 detail += ", empty alpha passed Source through"
-            host._set_status(name, f"{source} {label} for frames {result['first_frame']}–{result['last_frame']}. {detail}.")
+            first, last = result["first_frame"], result["last_frame"]
+            span = f"frame {first}" if first == last else f"frames {first}–{last}"
+            host._set_status(name, f"{source} {label} for {span}. {detail}.")
+            record["stage"] = "output attached"
         else:
             error = job.get("error") or {}
+            record["error"] = error or job["status"]
             host._set_status(name, " ".join(filter(None, (host._job_error_text(job), error.get("suggested_action")))))
             if nuke.GUI and error.get("code") in ("dependency_missing", "model_not_found"):
                 from kyven_nuke.model_manager import show_model_manager
@@ -176,16 +226,23 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
     try:
         client = ensure_server(progress_callback=lambda msg: main_thread(host._set_status, name, msg))
         if main_thread(cancelled):
+            record["stage"] = "cancelled before submission"
             return
+        record["stage"] = "server job"
         job_id = getattr(client, "submit_" + kind)(payload)
+        record["job_id"] = job_id
+        _write_job_log(log_path, record)
         main_thread(host._set_job_id, name, job_id, f"{label} queued")
         job = client.wait(job_id, timeout_seconds=None, poll_seconds=0.5,
                           cancel_requested=lambda: main_thread(cancelled),
                           progress_callback=lambda job: main_thread(update, job))
+        record["server_status"] = job["status"]
         main_thread(complete, job)
     except Exception as exc:  # noqa: BLE001 - report the job error to the Nuke panel
-        main_thread(host._set_status, name, f"{label} failed: {exc}")
+        record["error"] = str(exc)
+        main_thread(host._set_status, name, f"{label} failed during {record['stage']}: {exc}")
     finally:
+        _write_job_log(log_path, record)
         main_thread(host._finish_progress, name)
         main_thread(host._set_busy, name, False)
 
@@ -213,7 +270,7 @@ def process(current: bool = False) -> None:
         payload = {"source_pattern": str(source_pattern(node)), "output_dir": str(_cache(node) / ("plates" if rgb_output else "mattes")),
                    "first_frame": first, "last_frame": last, "fps": float(nuke.root()["fps"].value()),
                    "crop_mode": "auto" if node["crop_to_alpha"].value() else "full",
-                   "window": int(node["temporal_window"].value()), "seed": int(node["seed"].value()),
+                   "window": ltx_controls.window_frames(node), "seed": int(node["seed"].value()),
                    "overlap_percent": int(node["temporal_overlap"].value().rstrip("%")),
                    "long_edge": int(node["working_size"].value())}
         if node["crop_to_alpha"].value():
@@ -276,7 +333,7 @@ def create_ltx_alpha_node() -> Any:
          "Source + Alpha", "Copy the generated alpha onto the original plate, inspect it, or premultiply.")
     knob(nuke.Enumeration_Knob("working_size", "Working Long Edge", ["384", "640", "960", "1280", "1920"]),
          "1920", "Maximum long edge after cropping. Smaller inputs keep native pixels. The model grid adds border padding.")
-    knob(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ["9", "17", "25", "33", "41", "49", "57"]),
+    knob(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ltx_controls.WINDOW_CHOICES),
          "57", "Frames per overlapping guide and sampling window. The full range shares one noise field.")
     knob(nuke.Int_Knob("seed", "Seed"), 42)
     frame_range.add(nuke, node)

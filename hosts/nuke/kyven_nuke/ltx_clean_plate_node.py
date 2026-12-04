@@ -7,11 +7,16 @@ from typing import Any
 
 from kyven.ltx_clean_plate.request import FILL_METHODS, FILL_MODELS, CleanPlateRequest
 from kyven.ltx_inpaint.request import LtxInpaintRequest
-from kyven_nuke import config, frame_range, ltx_clean_plate_guide
+from kyven_nuke import config, frame_range, ltx_clean_plate_guide, ltx_controls
 from kyven_nuke import node as host
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import configure_ocio, project_rgb, set_data_io
-from kyven_nuke.ltx_alpha_node import manager_control, mask_pattern, source_pattern
+from kyven_nuke.ltx_alpha_node import (
+    bind_output_reads,
+    manager_control,
+    mask_pattern,
+    source_pattern,
+)
 
 
 def configure_color(nuke, node):
@@ -20,26 +25,21 @@ def configure_color(nuke, node):
     configure_ocio(node.node("Clean709ToWorking"), pair, inverse=True)
 
 
-def input_specs(node, frame):
+def input_patterns(node):
     configure_color(host._nuke(), node)
     writer = node.node("CleanMaskWrite")
     guide = node.node("CleanExternalMask" if node.input(1) is not None else "Source")
     if writer.input(0) != guide:
         writer.setInput(0, guide)
-    return [(node.node("CleanSourceWrite"), Path(str(source_pattern(node)) % frame)),
-            (writer, Path(str(mask_pattern(node)) % frame))]
+    return [(node.node("CleanSourceWrite"), source_pattern(node)), (writer, mask_pattern(node))]
+
+
+def input_specs(node, frame):
+    return [(writer, Path(str(pattern) % frame)) for writer, pattern in input_patterns(node)]
 
 
 def attach(node, result):
-    for name, key in (("CleanRGBRead", "output_pattern"), ("CleanSupportRead", "support_pattern")):
-        read = node.node(name)
-        read["file"].setValue(Path(result[key]).as_posix())
-        for field in ("first", "origfirst"):
-            read[field].setValue(result["first_frame"])
-        for field in ("last", "origlast"):
-            read[field].setValue(result["last_frame"])
-        set_data_io(read)
-        read["reload"].execute()
+    bind_output_reads(node, result, (("CleanRGBRead", "output_pattern"), ("CleanSupportRead", "support_pattern")))
     node["clean_first"].setValue(result["first_frame"])
     node["clean_last"].setValue(result["last_frame"])
     node["clean_ready"].setValue(True)
@@ -140,16 +140,16 @@ def show_fill_manager():
     show_model_manager(FILL_MODELS[fill_method(host._nuke().thisNode())])
 
 
-def ensure_fill_controls(node, *, new=False):
+def ensure_fill_controls(node):
     if "fill_method" not in node.knobs():
         nuke = host._nuke()
         knob = nuke.Enumeration_Knob("fill_method", "Fill Method", list(FILL_METHODS.values()))
         host._add_knob(nuke, node, knob)
-        knob.setValue(FILL_METHODS["auto" if new else "ltx"])
-        knob.setTooltip("Auto Remove tracks the background from the mask alone. Include frames that reveal it. "
-                        "For a moving surface, try Describe Background and describe what should fill the mask. "
-                        "LTX Clean Plate selects the original adapter.")
+        knob.setValue(FILL_METHODS["ltx"])
         host._place_knob_after(node, "fill_method", "output_mode")
+    node["fill_method"].setTooltip("LTX Clean Plate uses the LTX model for a frame or a range. "
+                                   "Auto Remove uses LaMa on a single frame and can recover background from other frames in a range. "
+                                   "Describe Background uses LTX Inpaint (Beta) with your description.")
     ltx_clean_plate_guide.ensure(node)
     callback = node["knobChanged"]
     previous = callback.value()
@@ -211,7 +211,7 @@ def _create_rgb_node(*, inpaint: bool) -> Any:
         "Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha.")
     host._ensure_double_slider(node, "context_padding", "Context Padding (px)", 0, 1024, 128)
     add(nuke.Enumeration_Knob("working_size", "Working Long Edge", ["384", "640", "960", "1280", "1920"]), "1920")
-    add(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ["9", "17", "25", "33", "41", "49", "57"]),
+    add(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ltx_controls.WINDOW_CHOICES),
         "57" if inpaint else "49")
     add(nuke.Enumeration_Knob("temporal_overlap", "Temporal Overlap", ["50%", "25%"]), "50%")
     add(nuke.Int_Knob("seed", "Seed"), 42)
@@ -238,9 +238,10 @@ def _create_rgb_node(*, inpaint: bool) -> Any:
     node.addKnob(nuke.Text_Knob("kyven_status", "Status", "Ready"))
     host._ensure_server_controls(node)
     if not inpaint:
-        ensure_fill_controls(node, new=True)
+        ensure_fill_controls(node)
     _graph(nuke, node)
     node.setInput(0, source)
+    ltx_controls.ensure(node)
     if nuke.GUI:
         nuke.show(node)
     return node

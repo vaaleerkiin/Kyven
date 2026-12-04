@@ -3,20 +3,21 @@
 from kyven_nuke import node as host
 
 TIPS = {
-    "auto": "Mask the object in white. No prompt needed.<br>Click Process Frame Range to remove it.",
-    "described": "In Empty Scene, describe what should fill the mask.<br>For water, try “small waves moving left”.",
-    "ltx": "Leave Empty Scene blank, or describe the background.<br>Set Match Source Plate to 1 to use detail from your clip.",
+    "auto": "One frame uses LaMa. No prompt needed.<br>Use Process Frame Range to recover background visible in other frames.",
+    "described": "LTX Inpaint (Beta) fills the mask using your description.<br>For water, try “small waves moving left”.",
+    "ltx": "Mask the object in white and click Process Current Frame for one LTX frame.<br>For a shot, click Process Frame Range. You can leave Empty Scene blank.",
 }
 
 GUIDE = (
     "<b>Remove an object</b><br>"
     "1. Connect the clip to Source and the mask to Mask.<br>"
     "2. In the mask, paint the object white. Leave the rest black.<br>"
-    "3. Choose Auto Remove. For the full clip, set Range to Input.<br>"
-    "4. Click Process Frame Range.<br>"
-    "For one frame, click Process Current Frame.<br><br>"
+    "3. Choose LTX Clean Plate. You can leave Empty Scene blank.<br>"
+    "4. For one frame, click Process Current Frame.<br>"
+    "For the whole clip, set Range to Input and click Process Frame Range.<br><br>"
     "<b>The camera or the object moves</b><br>"
-    "Keep Auto Remove on. Make the mask follow the object.<br>"
+    "Choose Auto Remove to use visible background from other frames.<br>"
+    "On a single frame this method uses LaMa. Make the mask follow the object.<br>"
     "If the object leaves the shot, include those frames.<br>"
     "Leave the mask black there so Kyven can use that background.<br><br>"
     "<b>A shadow or outline is still visible</b><br>"

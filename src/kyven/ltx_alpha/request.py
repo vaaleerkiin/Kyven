@@ -10,6 +10,16 @@ from typing import ClassVar
 
 from kyven.errors import ErrorCode, KyvenError
 
+TEMPORAL_WINDOWS = range(9, 1000, 8)  # Both streaming guide and sampler accept up to 1000.
+WINDOW_PRESETS = (9, 17, 25, 33, 41, 49, 57, 65, 73, 81, 89, 97, 105, 121, 145, 193, 257)
+SHORT_EDGE_LIMIT = 1088
+
+
+def working_content(size: tuple[int, int], long_edge: int) -> tuple[int, int]:
+    limit = long_edge // 32 * 32
+    scale = min(1.0, limit / max(size), SHORT_EDGE_LIMIT / min(size))
+    return tuple(max(1, round(axis * scale)) for axis in size)
+
 
 def _sequence(value: str | Path, suffixes: set[str]) -> Path:
     path = Path(value)
@@ -58,8 +68,8 @@ class AlphaRequest:
                 raise ValueError("Last frame precedes first frame")
             if type(request.fps) not in (int, float) or not math.isfinite(request.fps) or not 0 < request.fps <= 1000:
                 raise ValueError("FPS must be positive and at most 1000")
-            if request.window not in (9, 17, 25, 33, 41, 49, 57):
-                raise ValueError("Choose a temporal window from 9 to 57 in increments of 8")
+            if request.window not in TEMPORAL_WINDOWS:
+                raise ValueError("Choose a temporal window from 9 to 993 in steps of 8")
             if type(request.overlap_percent) is not int or request.overlap_percent not in (25, 50):
                 raise ValueError("Choose a temporal overlap of 25 or 50 percent")
             if not 64 <= request.long_edge <= 1920 or not 0 <= request.seed < 2**63:
@@ -90,9 +100,7 @@ class AlphaRequest:
 
     def working_sizes(self, size: tuple[int, int]) -> tuple[tuple[int, int], tuple[int, int]]:
         """Fit once to the pixel budget. Grid alignment adds only removable border."""
-        limit = self.long_edge // 32 * 32
-        scale = min(1.0, limit / max(size), 1088 / min(size))
-        width, height = (max(1, round(axis * scale)) for axis in size)
+        width, height = working_content(size, self.long_edge)
         return (width, height), (max(64, (width + 31) // 32 * 32), max(64, (height + 31) // 32 * 32))
 
     def canvas(self, size: tuple[int, int]) -> tuple[int, int]:

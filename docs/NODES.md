@@ -35,7 +35,7 @@ Connect RGB video to **Source**. Use **Source + Alpha** to pass the generated ma
 
 [![Play the runner, removal mask and rebuilt background](images/demos/ltx-pf0061/clean-plate.jpg)](images/demos/ltx-pf0061/clean-plate.mp4)
 
-Connect the plate to **Source** and mask the object, shadow and reflections you want to remove. Start with **Auto Remove**. Include frames that reveal the background. [Play the removal](images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](LTX_CLEAN_PLATE.md) · [Controls](NODE_CONTROLS.md#ltx-clean-plate)
+Connect the plate to **Source** and mask the object, shadow and reflections you want to remove. For one frame, choose **LTX Clean Plate** and click **Process Current Frame**. **Auto Remove** uses LaMa on one frame and can recover visible background across a range. [Play the removal](images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](LTX_CLEAN_PLATE.md) · [Controls](NODE_CONTROLS.md#ltx-clean-plate)
 
 ## LTX Inpaint (Beta)
 

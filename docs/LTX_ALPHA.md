@@ -21,11 +21,15 @@ The camera pans with a runner through a parking lot. A loose animated box locate
 
 The Nuke adapter uses the shared project-color transform when exporting model RGB as sRGB. Only this model input undergoes the transform. **Source + Alpha** takes RGB and auxiliary channels from the connected plate, including HDR values.
 
+On the 57-frame 1920 × 1080 test clip, caching the RGB plate and crop mask took 5.4 seconds, down from 44.1 seconds. A second **Cache Frames** pass reused all 57 pairs in under 0.1 seconds. These timings cover input caching only.
+
 ## Crop to Input Alpha
 
 Enable **Crop to Input Alpha** to spend inference time on the area around a rough matte. Connect the guide to **Mask**, or leave that socket empty to use the alpha on **Source**. The guide can be a loose roto shape. Alpha Gen uses the guide to locate the crop and predicts the silhouette from the RGB pixels within it.
 
 **Context Padding (px)** adds 128 source pixels on each side by default. Kyven takes the union of positive alpha across the requested frames, adds the padding and clips the box to the plate. The same box applies throughout the range, including frames where the guide is empty. The output EXR has the original size, with the predicted alpha at its source coordinates and zero outside the box. An entirely empty guide falls back to the full frame. An opaque full-frame guide also uses the full frame. A subject crossing most of the picture will give a larger crop.
+
+The line beside **Show Area** gives the current frame number and source resolution. Turn on **Show Area** with the node panel open and Viewer overlays enabled (Q). The rectangle covers the selected range. You can read its size with context and the model image size before grid padding. If the current frame has a smaller crop, the panel shows that size too. Set **Range** to **Custom** with the same **First** and **Last** to see a single frame's rectangle.
 
 ## Temporal Fusion settings
 
@@ -33,7 +37,7 @@ The initial settings follow the 57-frame Alpha Gen Beta reference. The worker us
 
 **Working Long Edge** defaults to 1920 and acts as a maximum after cropping. The short-edge limit is 1088 pixels. Any region that fits both limits keeps its native pixel grid. The worker pads the right and bottom edges to multiples of 32, with a model minimum of 64 pixels per axis. For example, a 1280 × 720 plate uses a 1280 × 736 canvas. The worker strips those 16 extra rows on output. Regions over a limit are downsampled proportionally and their predicted matte is restored using bicubic filtering. The node status shows the image size used for inference and the padded canvas.
 
-**Temporal Window** defaults to 57. Reduce the window or the working-size limit to lower memory pressure. Reducing the working size also reduces detail. Changing the window can change the matte.
+**Temporal Window** defaults to 57. On a GPU with more memory, try 97, 105, 145 or 193. **Custom** accepts windows from 9 to 993 in steps of eight and rounds your entry to the nearest supported length. For example, 100 becomes 97. Larger windows can change the matte and need more VRAM. A range shorter than the window still runs in one window.
 
 **Temporal Overlap** defaults to **50%**. Choose **25%** to try fewer windows on a long shot. Each window of 57 input frames covers 8 positions on the model's compressed time grid. The planner rounds the requested share down to whole positions, keeps at least one, then spaces the windows evenly so the last one ends with the padded shot. The actual overlap can be larger.
 

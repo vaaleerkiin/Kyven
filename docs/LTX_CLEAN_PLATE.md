@@ -1,6 +1,6 @@
 # LTX Clean Plate
 
-**Kyven → LTX → Clean Plate** removes a masked subject across a shot. Connect the video to **Source**, connect the animated alpha to **Mask**, leave **Fill Method** on **Auto Remove**, and press **Process Frame Range**. A new node needs no prompt. Include frames that reveal the background, even when the object has already left the screen. **Output → Source** compares the result with the input.
+**Kyven → LTX → Clean Plate** removes a masked subject. Connect the clip to **Source** and the object matte to **Mask**. For one frame, choose **LTX Clean Plate** and click **Process Current Frame**. New nodes start in this mode. You can leave **Empty Scene** blank. For a shot, use **Process Frame Range**. Choose **Output → Source** to compare the result with the input.
 
 White covers what should disappear, including motion blur, contact shadows and any reflections you want to remove. Feather onto clean surroundings. Black preserves the source exactly. A disconnected Mask uses Source alpha. For opaque footage, connect a separate object matte. **Refresh Frames** picks up upstream pixel edits.
 
@@ -12,7 +12,7 @@ The tip under **Fill Method** tells you what to do next. Open **Guide** for the 
 
 | What the camera sees | Start with | What to check |
 |---|---|---|
-| A still image, a wire on a wall or a cup on a desk | **Auto Remove**, current frame | Big-LaMa fills the covered surface. Inspect straight edges, texture and the shadow. |
+| A still image, a wire on a wall or a cup on a desk | **LTX Clean Plate**, current frame | LTX fills the hidden area. **Auto Remove** on the same frame uses Big-LaMa. Inspect straight edges, texture and the shadow. |
 | A slight pan or handheld drift, with a cup covering the same area throughout | **Auto Remove**, frame range | Kyven aligns a repaired reference to the moving surface. Look for grain or edges sliding relative to the table. |
 | A person walks past, or someone lifts the cup and the table becomes visible | **Auto Remove**, including the uncovered frames | Kyven can recover the photographed grain, curb or markings from those frames. An empty matte passes its original frame through. |
 | A hand passes in front of the item you want to erase | **Auto Remove** with the hand cut out of the removal matte | Keep the hand and its blurred edge outside the edit where they cross the item. |
@@ -25,15 +25,19 @@ The tip under **Fill Method** tells you what to do next. Open **Guide** for the 
 
 **Describe Background** runs the mask-conditioned LTX Inpaint (Beta) adapter. Use **Empty Scene** for a short description of the material, structure or movement behind the subject. In the 17-frame cone test, a general removal instruction left a post on the lawn. A specific grass, curb and asphalt description cleared it. Lightricks also recommends describing the masked region to reduce unwanted duplicates. [Controlled motion comparison](EXAMPLES.md#slight-camera-motion) · [Lightricks prompting guide](https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting#prompting)
 
-**LTX Clean Plate** selects the original RGB-conditioned clean-plate adapter. Kyven applies the user matte during source matching and compositing. Existing Nuke groups open in this mode so saved shots retain their original render settings. [Single-frame comparison against Big-LaMa](EXAMPLES.md#single-frame-removal-with-only-a-mask)
+**LTX Clean Plate** selects the RGB-conditioned clean-plate adapter. Kyven applies the matte during source matching and compositing. Saved nodes keep their selected method. [Single-frame comparison against Big-LaMa](EXAMPLES.md#single-frame-removal-with-only-a-mask)
 
 **Crop to Input Alpha** is enabled on new nodes. It limits inference to one rectangle covering the moving mask over the selected range. **Context Padding** adds 128 source pixels on each side by default. Kyven composites at the original resolution in linear light.
 
-Small regions retain their native pixel grid. **Working Long Edge** defaults to a maximum of 1920. The two LTX methods pad the input to the model grid and strip the padding before compositing. Their default temporal window is 49 frames with 50% overlap. A completely empty mask passes the shot through without starting an inference worker.
+You can see the current source resolution beside **Show Area**. Turn it on to see the range crop in the Viewer and read the crop and model image sizes. Small crops keep their native pixels. Larger crops scale down to fit **Working Long Edge** (1920 by default) and a 1088 px short edge. The two LTX methods add grid padding and remove it before compositing. A completely empty mask passes the shot through without starting an inference worker.
+
+For **Describe Background** and **LTX Clean Plate**, **Temporal Window** defaults to 49 frames with 50% overlap. Choices include 105, 145 and 193 frames. **Custom** supports 9 to 993 frames in steps of eight. Longer windows need more GPU memory. **Auto Remove** works without a temporal window.
 
 The LTX methods expose **Match Source Plate**, default **1**. Kyven restores photographed texture where registered observations agree. A single-frame LTX request uses spatial edge matching. Set the control to **0** to see the underlying generation. Changing this strength reuses the LTX generation from cache. Auto Remove handles the matching internally.
 
 The standard Windows installer supplies OpenCV for registration. Without OpenCV, Auto Remove fills individual masked frames, and the LTX methods use spatial edge matching.
+
+The node's **Status** shows the method and frame numbers. For a single-frame render, other frames show the source. If a render reports an error, open the node's **Cache Folder** and look under `<Plate Name>/<Version>/_kyven_work/<node ID>/last-job.json`. This file records the model, server job ID, output paths and any error reported while attaching the output in Nuke.
 
 ## Removing a runner
 

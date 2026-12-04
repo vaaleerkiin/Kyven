@@ -372,18 +372,19 @@ Inputs: `0` Source, `1` Mask.
 | --- | --- | --- |
 | **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
 | **Output** (`output_mode`) | Source + Alpha | Copy the generated alpha onto the original plate, inspect it, or premultiply. Choices: Source + Alpha; Alpha; Cutout; Source. |
-| **Working Long Edge** (`working_size`) | 1920 | Maximum long edge after cropping. Smaller inputs keep native pixels. The model grid adds border padding. Choices: 384; 640; 960; 1280; 1920. |
+| **Working Long Edge** (`working_size`) | 1920 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 384; 640; 960; 1280; 1920. |
 | **Crop to Input Alpha** (`crop_to_alpha`) | False | Use the union of Mask alpha over the range, or Source alpha if Mask is disconnected. |
+| **Show Area** (`show_area`) | False | Show the crop for the selected range in the Viewer. It includes the mask on every frame and Context Padding. Keep the node panel open and Viewer overlays on (Q). For a single frame, set First and Last to that frame. |
 | **Context Padding (px)** (`context_padding`) | 128.0 | Source pixels to include around the shot's alpha bounds. |
-| **Temporal Window** (`temporal_window`) | 57 | Frames per overlapping guide and sampling window. The full range shares one noise field. Choices: 9; 17; 25; 33; 41; 49; 57. |
+| **Temporal Window** (`temporal_window`) | 57 | Frames per model window. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
 | **Temporal Overlap** (`temporal_overlap`) | 50% | Minimum overlap on the latent time grid. 25% can use fewer windows on long shots. A range that fits in one window is processed once at either setting. Choices: 50%; 25%. |
 | **Seed** (`seed`) | 42 |  |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
 | **Cache Folder** (`cache_root`) | Kyven cache / ltx-alpha |  |
 | **Matte Name** (`alpha_name`) | KyvenLTXAlphaGen |  |
 | **Version** (`cache_version`) | v001 |  |
-| **Cache Frames** (`cache_frames`) | Action |  |
-| **Refresh Frames** (`refresh_frames`) | Action |  |
+| **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
+| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source or mask. |
 | **Process Current Frame** (`process_frame`) | Action |  |
 | **Process Frame Range** (`process_range`) | Action |  |
 | **Cancel** (`cancel`) | Action |  |
@@ -406,16 +407,22 @@ Inputs: `0` Source, `1` Mask.
 | --- | --- | --- |
 | **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
 | **Output** (`output_mode`) | Clean Plate |  Choices: Clean Plate; Source. |
-| **Fill Method** (`fill_method`) | Auto Remove | Auto Remove tracks the background from the mask alone. Include frames that reveal it. For a moving surface, try Describe Background and describe what should fill the mask. LTX Clean Plate selects the original adapter. Choices: Auto Remove; Describe Background; LTX Clean Plate. |
+| **Fill Method** (`fill_method`) | LTX Clean Plate | LTX Clean Plate uses the LTX model for a frame or a range. Auto Remove uses LaMa on a single frame and can recover background from other frames in a range. Describe Background uses LTX Inpaint (Beta) with your description. Choices: Auto Remove; Describe Background; LTX Clean Plate. |
+| **Empty Scene** (`prompt`) | Empty | Describe what fills the masked region, e.g. a bare oak tabletop with continuous wood grain. |
+| **Match Source Plate** (`plate_match`) | 1.0 | Recover background from aligned, uncovered source frames inside the matte. Use 1 for removal and 0 to keep a prompted replacement. |
 | **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha. |
+| **Show Area** (`show_area`) | False | Show the crop for the selected range in the Viewer. It includes the mask on every frame and Context Padding. Keep the node panel open and Viewer overlays on (Q). For a single frame, set First and Last to that frame. |
 | **Context Padding (px)** (`context_padding`) | 128.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
-| **Working Long Edge** (`working_size`) | 1920 |  Choices: 384; 640; 960; 1280; 1920. |
+| **Working Long Edge** (`working_size`) | 1920 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 384; 640; 960; 1280; 1920. |
+| **Temporal Window** (`temporal_window`) | 49 | Frames per model window. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
+| **Temporal Overlap** (`temporal_overlap`) | 50% |  Choices: 50%; 25%. |
+| **Seed** (`seed`) | 42 |  |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
 | **Cache Folder** (`cache_root`) | Kyven cache / ltx-clean-plate |  |
 | **Plate Name** (`alpha_name`) | KyvenLTXCleanPlate |  |
 | **Version** (`cache_version`) | v001 |  |
-| **Cache Frames** (`cache_frames`) | Action |  |
-| **Refresh Frames** (`refresh_frames`) | Action |  |
+| **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
+| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source or mask. |
 | **Process Current Frame** (`process_frame`) | Action |  |
 | **Process Frame Range** (`process_range`) | Action |  |
 | **Cancel** (`cancel`) | Action |  |
@@ -442,17 +449,18 @@ Inputs: `0` Source, `1` Mask.
 | **Edge Color Match** (`edge_color_match`) | 1.0 | Match the patch to clean colors around the alpha. Set to 0 for the original model colors. |
 | **Recover Background** (`plate_match`) | 0.0 | Recover background from aligned, uncovered source frames inside the matte. Use 1 for removal and 0 to keep a prompted replacement. |
 | **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha. |
+| **Show Area** (`show_area`) | False | Show the crop for the selected range in the Viewer. It includes the mask on every frame and Context Padding. Keep the node panel open and Viewer overlays on (Q). For a single frame, set First and Last to that frame. |
 | **Context Padding (px)** (`context_padding`) | 128.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
-| **Working Long Edge** (`working_size`) | 1920 |  Choices: 384; 640; 960; 1280; 1920. |
-| **Temporal Window** (`temporal_window`) | 57 |  Choices: 9; 17; 25; 33; 41; 49; 57. |
+| **Working Long Edge** (`working_size`) | 1920 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 384; 640; 960; 1280; 1920. |
+| **Temporal Window** (`temporal_window`) | 57 | Frames per model window. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
 | **Temporal Overlap** (`temporal_overlap`) | 50% |  Choices: 50%; 25%. |
 | **Seed** (`seed`) | 42 |  |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
 | **Cache Folder** (`cache_root`) | Kyven cache / ltx-inpaint |  |
 | **Plate Name** (`alpha_name`) | KyvenLTXInpaint |  |
 | **Version** (`cache_version`) | v001 |  |
-| **Cache Frames** (`cache_frames`) | Action |  |
-| **Refresh Frames** (`refresh_frames`) | Action |  |
+| **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
+| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source or mask. |
 | **Process Current Frame** (`process_frame`) | Action |  |
 | **Process Frame Range** (`process_range`) | Action |  |
 | **Cancel** (`cancel`) | Action |  |

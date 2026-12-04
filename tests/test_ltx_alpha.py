@@ -26,6 +26,7 @@ def payload(tmp_path):
 
 @pytest.mark.parametrize("changes", [
     {"last_frame": 0}, {"first_frame": 1001.1}, {"seed": -2}, {"window": 56},
+    {"window": 1}, {"window": 100}, {"window": 1001},
     {"fps": float("nan")}, {"fps": True}, {"long_edge": 2048}, {"output_dir": "relative"},
     {"source_pattern": "frame.%04d.png"}, {"python": "untrusted"},
     {"crop_mode": "untracked"}, {"mask_pattern": "relative.%04d.png"}, {"context_padding": -1},
@@ -51,6 +52,7 @@ def test_reference_and_low_memory_canvas(payload):
 @pytest.mark.parametrize(("window", "frames", "reference", "reduced"), [
     (57, 57, 1, 1), (57, 58, 2, 2), (57, 89, 2, 2), (57, 90, 3, 2),
     (57, 105, 3, 2), (33, 65, 3, 2), (17, 41, 3, 3), (9, 25, 3, 3),
+    (105, 105, 1, 1), (105, 106, 2, 2), (193, 401, 3, 3), (993, 993, 1, 1),
 ])
 def test_temporal_windows_on_the_compressed_grid(payload, window, frames, reference, reduced):
     request = AlphaRequest.from_payload({**payload, "window": window, "last_frame": 1000 + frames})

@@ -10,6 +10,8 @@ An empty prompt lets LTX invent a replacement. In the static cone test it filled
 
 **Crop to Input Alpha** is enabled by default. It takes the union of the masks over the requested frame range and adds 128 pixels of context. **Guide Expansion** hides an additional 16 source pixels around the matte from the model. The final EXR uses the original soft matte. Small crops keep their native resolution, with removable border padding to multiples of 32. The default temporal window is 57 frames with 50% overlap.
 
+The node shows the source resolution for the current frame. Turn on **Show Area** to see the selected range's crop in the Viewer and read its size beside the model image size. Large crops scale down to fit **Working Long Edge** and a 1088 px short edge. For a longer **Temporal Window**, try 105 or 145 frames. **Custom** supports 9 to 993 frames in steps of eight. Longer windows need more GPU memory.
+
 **Edge Color Match** defaults to **1**. It samples clean plate colors just outside the original matte and adjusts the lighting and color along the generated edge in scene-linear RGB. The correction fades inward and preserves generated texture. Set it to **0** for the raw model colors, or use an intermediate value for a partial match. The model crop needs visible background around the alpha for a match. The API accepts the same setting as `edge_color_match` from 0 to 1.
 
 ## Three edits on a moving shot
