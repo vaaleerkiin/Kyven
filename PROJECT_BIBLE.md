@@ -13,6 +13,8 @@ motion and alpha/control guides. It cannot replace or weaken the core CPU/4 GB b
 
 ## Architecture
 
+The optional LTX video tools run on Kyven Server. [LTX Alpha Gen](docs/LTX_ALPHA.md) creates a foreground matte, [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) removes a masked subject and [LTX Inpaint (Beta)](docs/LTX_INPAINT.md) previews a prompted edit. Model Manager installs their shared worker and selected weights.
+
 The owner-requested standalone WAFT Cattery plugin is authorized by
 [ADR 0008](docs/adr/0008-standalone-waft.md). It keeps its embedded models and
 native Nuke Inference graph under `plugins/Cattery/WAFT/`, independent of the

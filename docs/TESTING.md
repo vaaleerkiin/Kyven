@@ -31,6 +31,8 @@ interface callbacks, alpha-only legacy selectors, Link_Knob reordering and the G
 
 ## Real Nuke checks
 
+The LTX checks cover Alpha Gen, Clean Plate and LTX Inpaint (Beta). Run `tests/nuke/ltx_alpha.py` in terminal Nuke to check the matte graph and saved EXR readback. The licensed tests in `tests/test_nuke_runtime.py` check the Clean Plate Guide, the LTX Inpaint (Beta) label on older groups, and the Model Manager dialog in offscreen Qt. [Moving-shot render results and settings](EXAMPLES.md#parking-lot-chase)
+
 ### Tracker checks in terminal Nuke
 
 Run from the checkout with the Kyven environment installed. Set the executable to your licensed NukeX installation.

@@ -14,4 +14,4 @@ from kyven.ltx_inpaint.guide import reference
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
-    run(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")), reference=reference, task="Inpaint")
+    run(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")), reference=reference, task="Inpaint (Beta)")

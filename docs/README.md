@@ -5,6 +5,12 @@
 
 For a first shot, follow [Installation](INSTALLATION.md), then use the table below to pick a node. The [visual guide](NODES.md) shows its input and result side by side. [Examples and settings](EXAMPLES.md) includes the source images and settings used for those comparisons.
 
+## LTX video tools
+
+[![Play the original shot, Alpha Gen matte, Clean Plate and three LTX Inpaint (Beta) edits](images/demos/ltx-pf0061/overview.jpg)](images/demos/ltx-pf0061/overview.mp4)
+
+Use **LTX Alpha Gen** for a first roto pass, **LTX Clean Plate** to remove a masked object and **LTX Inpaint (Beta)** to preview a replacement or addition. [Play the six-panel comparison](images/demos/ltx-pf0061/overview.mp4) · [Install the LTX models](LTX_CLEAN_PLATE.md#model-manager)
+
 ## Choose a tool
 
 | What you need | Start here | Check before processing the shot |

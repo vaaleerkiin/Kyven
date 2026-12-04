@@ -436,7 +436,7 @@ Inputs: `0` Source, `1` Mask.
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
 | **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
-| **Output** (`output_mode`) | Inpaint |  Choices: Inpaint; Source. |
+| **Output** (`output_mode`) | Inpaint (Beta) |  Choices: Inpaint (Beta); Source. |
 | **Prompt** (`prompt`) | Empty | Describe what should appear inside the alpha. Leave empty to infer from the surrounding shot. |
 | **Guide Expansion (px)** (`guide_padding`) | 16.0 | Hide extra source pixels around the object from the model. Output coverage follows the original alpha. |
 | **Edge Color Match** (`edge_color_match`) | 1.0 | Match the patch to clean colors around the alpha. Set to 0 for the original model colors. |

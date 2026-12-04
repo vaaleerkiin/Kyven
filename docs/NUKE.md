@@ -4,7 +4,7 @@
 [Refine](REFINE.md) · [Inpaint](INPAINT.md) · [Generative Fill](GENERATIVE_FILL.md) ·
 [Troubleshooting](TROUBLESHOOTING.md)
 
-Segment, Refine, Inpaint, Generative Fill and DLSS prepare inputs in Nuke and process them with a local server. WAFT runs inside Nuke and renders through a normal Write node. The point and planar trackers have their own solve, correction and export controls. [Tracking workflow](TRACKING.md) · [WAFT setup](WAFT.md)
+Segment, Refine, Inpaint, Generative Fill and DLSS process their inputs on the local server. Under **Kyven → LTX**, use **Alpha Gen** for a video matte, **Clean Plate** for removal and **Inpaint (Beta)** for a prompted edit. WAFT runs inside Nuke. The two trackers have their own solve and export controls. [LTX examples](EXAMPLES.md#parking-lot-chase) · [Tracking workflow](TRACKING.md) · [WAFT setup](WAFT.md)
 
 ## Choose a node
 
@@ -168,6 +168,9 @@ Output selection uses native Nuke branches and never reruns a model.
 - Generative Fill: the same six output labels as Inpaint, but Result preserves
   Source alpha/AOVs; mask modes use result permission alpha, not model-only growth.
 - DLSS: Result (reconstructed RGB with source alpha and auxiliary channels), Source.
+
+- LTX Alpha Gen writes an EXR matte. **Source + Alpha** puts it on the plate and **Cutout** shows it premultiplied.
+- LTX Clean Plate and LTX Inpaint (Beta) write full-size EXRs. **Source** lets you compare the edit with the input. [LTX video examples](EXAMPLES.md#parking-lot-chase)
 
 See the [Segment](SEGMENT.md), [Refine](REFINE.md), [Inpaint](INPAINT.md),
 [Generative Fill](GENERATIVE_FILL.md) and [DLSS](DLSS.md) guides for exact output

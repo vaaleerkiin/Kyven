@@ -8,6 +8,7 @@ restarting when you need to report a reproducible failure.
 
 ## Symptom index
 
+- [An LTX model is missing or a video edit flickers](#ltx-video-tools)
 - [Mage runs out of memory](#mage-reports-ram-graph-capacity-exceeded)
 - [Segment cannot replace a confidence trimap on Windows](#segment-cannot-replace-a-confidence-trimap-on-windows)
 - [Installer fails](#portable-installer-fails)
@@ -20,6 +21,13 @@ restarting when you need to report a reproducible failure.
 - [Mask contains black holes](#the-mask-contains-small-black-holes)
 - [Read or cache is wrong](#read-or-cache-problems)
 - [Inpaint has a rectangular color shift](#inpaint-result-has-a-rectangular-color-shift)
+
+## LTX video tools
+
+- **A node asks for a model.** Open its **Model Manager…**. Select the transformer and install, or open **Manual Setup** to see the file links and folders. Click **Verify Local Files** after placing the weights. [LTX setup](LTX_CLEAN_PLATE.md#model-manager)
+- **Alpha Gen misses a fast hand.** Play the matte over a checkerboard. A rough mask can guide the crop. Inspect motion blur and correct the matte where needed. [Alpha Gen guide](LTX_ALPHA.md)
+- **Clean Plate leaves an outline or shadow.** Cover soft edges and the full shadow. Include frames that reveal the background and run **Auto Remove** on the range. [Clean Plate shot guide](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot)
+- **LTX Inpaint (Beta) changes an object after an occlusion.** Check the full shot. This is a known limit for additions and replacements. The cone example shows its reflective bands changing as it comes back into view. [LTX Inpaint (Beta) examples](LTX_INPAINT.md)
 
 ## Mage reports RAM graph capacity exceeded
 

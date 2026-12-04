@@ -184,9 +184,9 @@ def verify_runner(client):
 
 def report():
     labels = {
-        "blank": "LTX · empty prompt",
-        "instruction": "LTX · remove instruction",
-        "description": "LTX · empty-scene description",
+        "blank": "LTX Inpaint (Beta) · empty prompt",
+        "instruction": "LTX Inpaint (Beta) · removal prompt",
+        "description": "LTX Inpaint (Beta) · background prompt",
         "auto": "Auto Remove",
         "reveal": "Auto Remove · revealed",
     }

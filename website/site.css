@@ -19,6 +19,8 @@
 .kyven-hero { padding: .8rem 0 1rem; border-bottom: 1px solid var(--md-default-fg-color--lightest); }
 .md-typeset .kyven-hero h1 { margin: 0 0 .25rem; font-size: clamp(2rem, 4vw, 3rem); }
 .kyven-hero p { margin: 0; max-width: 46rem; color: var(--md-default-fg-color--light); }
+.kyven-ltx-nav { display: flex; flex-wrap: wrap; gap: .35rem 1.15rem; margin-top: .65rem; }
+.kyven-ltx-nav a { font-weight: 600; text-decoration: underline; text-underline-offset: .18em; }
 .kyven-movie { display: block; width: min(100%, 48rem); height: auto; border-radius: 6px; background: #17191c; }
 .kyven-home-content > h2 { font-size: 1.8rem; }
 .kyven-home-content > h3 { margin-top: 1.6rem; padding-top: .75rem; border-top: 1px solid rgba(120,150,170,.25); font-size: 1.3rem; }

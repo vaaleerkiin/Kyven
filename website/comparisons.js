@@ -14,15 +14,16 @@
     return node;
   }
 
-  function movie(image) {
+  function movie(image, source, poster) {
     const video = element("video", "kyven-movie");
     video.controls = video.loop = video.muted = video.playsInline = true;
     video.preload = "none";
-    video.poster = image.src.replace(/\.gif$/, ".jpg");
-    video.src = image.src.replace(/\.gif$/, ".mp4");
+    video.poster = poster;
+    video.src = source;
     video.setAttribute("aria-label", image.alt);
-    video.addEventListener("error", () => video.replaceWith(image), {once: true});
-    image.replaceWith(video);
+    const preview = image.closest("a") || image;
+    video.addEventListener("error", () => video.replaceWith(preview), {once: true});
+    preview.replaceWith(video);
     let visible = false;
     let manualPause = false;
     video.addEventListener("pause", () => { if (visible) manualPause = true; });
@@ -110,9 +111,20 @@
     update();
   }
 
-  for (const img of document.querySelectorAll('.md-typeset p > img[src*="/demos/"]')) {
-    const key = new URL(img.src).pathname.split("/").pop().replace(/\.gif$/, "");
+  for (const img of document.querySelectorAll('.md-typeset p img[src*="/demos/"]')) {
+    const path = new URL(img.src).pathname;
+    if (path.includes("/ltx-pf0061/")) {
+      const link = img.closest("a");
+      if (link && /\.mp4$/i.test(link.pathname)) {
+        movie(img, link.href, img.src.replace(/\.webp$/i, ".jpg"));
+      }
+      continue;
+    }
+    if (img.parentElement.tagName !== "P") continue;
+    const key = path.split("/").pop().replace(/\.gif$/, "");
     if (pairs[key]) comparison(img, pairs[key]).catch(() => {});
-    else if (["waft", "rooftop-point", "rooftop-planar"].includes(key)) movie(img);
+    else if (["waft", "rooftop-point", "rooftop-planar"].includes(key)) {
+      movie(img, img.src.replace(/\.gif$/, ".mp4"), img.src.replace(/\.gif$/, ".jpg"));
+    }
   }
 })();

@@ -6,7 +6,7 @@ White covers what should disappear, including motion blur, contact shadows and a
 
 Results depend on the shot. Play the removal and look along the moving silhouette for a halo or leftover shadow. Exact lettering, painted lines and hidden texture are easiest to recover when another frame shows them clearly.
 
-The tip under **Fill Method** tells you what to do next. Open **Guide** for the steps to remove an object, handle a moving shot or fix a leftover shadow. It also shows when to switch to **Inpaint** to add or replace an object. [View the Guide tab in Nuke](images/nodes/ltx-clean-plate-guide.png)
+The tip under **Fill Method** tells you what to do next. Open **Guide** for the steps to remove an object, handle a moving shot or fix a leftover shadow. It also shows when to switch to **LTX Inpaint (Beta)** to add or replace an object. [Read the Guide text from the Nuke node](images/nodes/ltx-clean-plate-guide.png)
 
 ## Choose a method for the shot
 
@@ -23,7 +23,7 @@ The tip under **Fill Method** tells you what to do next. Open **Guide** for the 
 
 **Auto Remove** estimates camera motion from visible pixels. It first tries a registered, unobstructed reference from the shot. Where a surface stays hidden, it uses Big-LaMa to paint a keyframe and projects that reference directly into later frames. It checks the exposed pixels around the edit before reusing a patch. A cut, loss of coverage or failed registration starts a new fill. Nearby unmasked samples from other frames can also restore parts of the matte. The completion status shows the number of inpainted keyframes and aligned frames.
 
-**Describe Background** runs the mask-conditioned LTX Inpaint adapter. Use **Empty Scene** for a short description of the material, structure or movement behind the subject. In the 17-frame cone test, a general removal instruction left a post on the lawn. A specific grass, curb and asphalt description cleared it. Lightricks also recommends describing the masked region to reduce unwanted duplicates. [Controlled motion comparison](EXAMPLES.md#slight-camera-motion) · [Lightricks prompting guide](https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting#prompting)
+**Describe Background** runs the mask-conditioned LTX Inpaint (Beta) adapter. Use **Empty Scene** for a short description of the material, structure or movement behind the subject. In the 17-frame cone test, a general removal instruction left a post on the lawn. A specific grass, curb and asphalt description cleared it. Lightricks also recommends describing the masked region to reduce unwanted duplicates. [Controlled motion comparison](EXAMPLES.md#slight-camera-motion) · [Lightricks prompting guide](https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting#prompting)
 
 **LTX Clean Plate** selects the original RGB-conditioned clean-plate adapter. Kyven applies the user matte during source matching and compositing. Existing Nuke groups open in this mode so saved shots retain their original render settings. [Single-frame comparison against Big-LaMa](EXAMPLES.md#single-frame-removal-with-only-a-mask)
 
@@ -47,11 +47,11 @@ The runner crosses the curb, tree trunks and parking lines as the camera pans. T
 
 The moving penumbra extends beyond the runner’s shoes. The final input combines the body matte with a soft pavement matte. The shadow comparison holds the cleaned runner constant and toggles only the additional pavement coverage. The downloadable sequence contains one full-frame, alpha-only EXR for each frame 21–69. Connect a Nuke Read of this sequence to **Mask**. [Compare the cast shadow](images/demos/ltx-pf0061/cast-shadow.mp4) · [Download the Nuke matte](images/demos/ltx-pf0061/runner-and-shadow-matte.zip)
 
-[Play the Clean Plate result](images/demos/ltx-pf0061/clean-plate.mp4) · [Play the same removal with Inpaint](images/demos/ltx-pf0061/remove.mp4) · [Capture settings](EXAMPLES.md#parking-lot-chase)
+[Play the Clean Plate result](images/demos/ltx-pf0061/clean-plate.mp4) · [Play the same removal with LTX Inpaint (Beta)](images/demos/ltx-pf0061/remove.mp4) · [Capture settings](EXAMPLES.md#parking-lot-chase)
 
 ## Model Manager
 
-**Model Manager…** opens the model for the selected method. **Auto Remove** uses **Big-LaMa Native** when a fill is needed. **Describe Background** uses the **LTX Inpaint** adapter. **LTX Clean Plate** uses the original **Clean Plate** adapter. A mask-only job can use an existing Big-LaMa installation independently of the LTX runtime. Processing a shot uses local weights.
+**Model Manager…** opens the model for the selected method. **Auto Remove** uses **Big-LaMa Native** when a fill is needed. **Describe Background** uses the **LTX Inpaint (Beta)** adapter. **LTX Clean Plate** uses the original **Clean Plate** adapter. A mask-only job can use an existing Big-LaMa installation independently of the LTX runtime. Processing a shot uses local weights.
 
 To install either LTX method on a Windows x64 workstation with a compatible NVIDIA driver, open **Model Manager…**, paste a Hugging Face read token, and click **Install**. Leave **Existing weights folder** empty for a new installation. Kyven checks access to the required repositories and installs its own Python, CUDA PyTorch and LTX compute libraries. It downloads the missing weights to the Kyven models directory under `ltx/`. The button also accepts a token supplied to the server through `HF_TOKEN`.
 

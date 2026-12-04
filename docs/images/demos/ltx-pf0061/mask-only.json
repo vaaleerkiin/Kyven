@@ -11,7 +11,7 @@
       "orange_pixels": 4983,
       "mean_absolute_rgb_error_8bit": 35.93
     },
-    "LTX Inpaint": {
+    "LTX Inpaint (Beta)": {
       "orange_pixels": 479,
       "mean_absolute_rgb_error_8bit": 15.51
     },

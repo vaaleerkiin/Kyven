@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kyven", description="Local AI tools for compositing")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    for command, label in (("ltx-alpha", "Alpha Gen"), ("ltx-clean-plate", "Clean Plate"), ("ltx-inpaint", "Inpaint")):
+    for command, label in (("ltx-alpha", "Alpha Gen"), ("ltx-clean-plate", "Clean Plate"), ("ltx-inpaint", "Inpaint (Beta)")):
         ltx = subparsers.add_parser(command, help=f"Link local LTX assets or process a {label} shot")
         action = ltx.add_mutually_exclusive_group(required=True)
         action.add_argument("--link-models", type=Path, help=f"Local model library with the {label} weights")

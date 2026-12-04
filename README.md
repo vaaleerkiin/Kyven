@@ -1,27 +1,40 @@
 <h1><a href="https://github.com/vaaleerkiin/Kyven"><img src="hosts/nuke/icons/kyven_logo.png" alt="Kyven Tools logo" width="48" align="middle"></a>&nbsp;Kyven Tools</h1>
 
-**Local tools for Foundry Nuke covering point and planar tracking, object mattes, soft alpha, object removal, generative edits, optical flow and RTX reconstruction.**
+**Local tools for Foundry Nuke. Track a shot, build a matte, remove an object or preview a masked video edit with LTX.**
 
-[Website](https://vaaleerkiin.github.io/Kyven/) · [Choose a tool](#real-examples) · [Combine the tools](#combine-the-tools) · [Install](#start-here) · [Documentation](docs/README.md)
+[Website](https://vaaleerkiin.github.io/Kyven/) · [LTX video tools](#ltx-video-tools) · [More node examples](#real-examples) · [Install](#start-here) · [Documentation](docs/README.md)
 
 **Status:** active pre-alpha, developed primarily for Nuke on Windows. Inference
 stays on your workstation. The shared local server also runs optional
 [LTX Alpha Gen](docs/LTX_ALPHA.md) for temporal mattes, [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) for background reconstruction and [LTX Inpaint (Beta)](docs/LTX_INPAINT.md) for prompted edits inside an alpha. Standalone WAFT runs through Nuke's native Inference nodes.
 
+## LTX video tools
+
+Follow the same runner through 49 frames of an ActionVFX parking-lot chase. Each preview opens a different pass on the shot. [Watch the full breakdown](docs/images/demos/ltx-pf0061/breakdown.mp4) · [Masks and capture settings](docs/EXAMPLES.md#parking-lot-chase)
+
+### LTX Alpha Gen
+
+<a href="docs/images/demos/ltx-pf0061/alpha.mp4"><img src="docs/images/demos/ltx-pf0061/alpha.jpg" alt="Play LTX Alpha Gen showing the source, matte and runner over a checkerboard"></a>
+
+Generate a first roto pass from the RGB clip. A rough mask can guide the crop. Watch the gap between the runner’s legs and check the blurred hand before using the matte. [Play Alpha Gen](docs/images/demos/ltx-pf0061/alpha.mp4) · [Alpha Gen guide](docs/LTX_ALPHA.md)
+
+### LTX Clean Plate
+
+<a href="docs/images/demos/ltx-pf0061/clean-plate.mp4"><img src="docs/images/demos/ltx-pf0061/clean-plate.jpg" alt="Play LTX Clean Plate showing the runner, removal mask and rebuilt background"></a>
+
+Mask the object and its shadow. Start with **Auto Remove** and include any frames where the background becomes visible. The preview shows the **LTX Clean Plate** method recovering the curb and parking stripes. [Play Clean Plate](docs/images/demos/ltx-pf0061/clean-plate.mp4) · [Compare Auto Remove](docs/images/demos/ltx-pf0061/runner-auto.mp4) · [Clean Plate guide](docs/LTX_CLEAN_PLATE.md)
+
+### LTX Inpaint (Beta)
+
+<a href="docs/images/demos/ltx-pf0061/change.mp4"><img src="docs/images/demos/ltx-pf0061/change.jpg" alt="Play LTX Inpaint (Beta) changing a runner’s sweatshirt into a bright jacket"></a>
+
+Mask the area and describe what should appear there. Use it to preview a change or addition. The jacket follows the runner, but the traffic cone’s reflective bands change width after an occlusion. [Change the jacket](docs/images/demos/ltx-pf0061/change.mp4) · [Add a cone](docs/images/demos/ltx-pf0061/add.mp4) · [Remove the runner](docs/images/demos/ltx-pf0061/remove.mp4) · [LTX Inpaint (Beta) guide](docs/LTX_INPAINT.md)
+
+For installation, open **Model Manager…** from the LTX node. **INT8 ConvRot** is the tested default. **Manual Setup** shows each download and destination folder. [Install the LTX models](docs/LTX_CLEAN_PLATE.md#model-manager)
+
 ## Real examples
 
-Watch the tracker and optical-flow examples in motion. The other five previews sweep between the input and result on one fixed frame. On the documentation site you can drag the divider yourself.
-[Capture notes](docs/EXAMPLES.md) include full-size results, masks and settings.
-
-The LTX breakdown follows 49 consecutive frames of an ActionVFX parking-lot chase, from the runner's alpha to background reconstruction and three masked edits. [Watch the moving-shot examples](docs/EXAMPLES.md#parking-lot-chase)
-
-| LTX node | What you can use it for today |
-| --- | --- |
-| [Alpha Gen](docs/LTX_ALPHA.md) | Start a roto pass. Inspect fast hands and motion blur before handing off the matte. |
-| [Clean Plate](docs/LTX_CLEAN_PLATE.md) | Remove a masked object. Auto Remove works best when other frames show the background. Include shadows in the mask and check the result in motion. |
-| [Inpaint (Beta)](docs/LTX_INPAINT.md) | Preview a replacement or addition. The node renders, but details can change after an occlusion. Inspect the shot before using it in a final comp. |
-
-Open **Model Manager…** from the LTX node, choose the transformer and click **Install** with a Hugging Face read token. **INT8 ConvRot** is the tested default. **Manual Setup** shows each file, its download link and the folder where Kyven expects it. [LTX installation and transformer sizes](docs/LTX_CLEAN_PLATE.md#model-manager)
+Watch the tracker and optical-flow examples in motion. The five image comparisons below sweep between input and result on a single frame. Drag the divider on the documentation site to inspect an edge. [Capture notes](docs/EXAMPLES.md)
 
 ### Segment — create an object matte
 
@@ -215,6 +228,8 @@ effects and can provide the external Motion required by temporal **DLSS**.
 See the [visual workflow guide](docs/NODES.md) and
 [Nuke control reference](docs/NODE_CONTROLS.md) for connections and output choices.
 
+On video, use **Source + Alpha** from **LTX Alpha Gen** as a starting mask. Connect the original clip to **Source** on the next node. Send the matte to **Mask** on **LTX Clean Plate** to remove the subject, or on **LTX Inpaint (Beta)** to preview a replacement.
+
 ## Start here
 
 | Tool | Included in the repository | Setup before first use |
@@ -335,6 +350,9 @@ Most-used guides:
 - [Nuke workflow](docs/NUKE.md)
 - [Segment](docs/SEGMENT.md)
 - [Refine](docs/REFINE.md)
+- [LTX Alpha Gen](docs/LTX_ALPHA.md)
+- [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md)
+- [LTX Inpaint (Beta)](docs/LTX_INPAINT.md)
 - [Inpaint](docs/INPAINT.md)
 - [Generative Fill](docs/GENERATIVE_FILL.md)
 - [DLSS (optional RTX)](docs/DLSS.md)

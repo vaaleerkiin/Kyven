@@ -38,10 +38,10 @@ DEST = ROOT / "docs/images/demos/ltx-pf0061"
 LAYOUT = {
     "alpha": ("Alpha Gen", "Extract the runner"),
     "clean-plate": ("Clean Plate", "Reconstruct the parking lot"),
-    "remove": ("Inpaint", "Remove the runner"),
-    "change": ("Inpaint", "Change the sweatshirt"),
-    "add": ("Inpaint", "Add a traffic cone"),
-    "fracture-test": ("Inpaint", "Pavement fracture trial"),
+    "remove": ("Inpaint (Beta)", "Remove the runner"),
+    "change": ("Inpaint (Beta)", "Change the sweatshirt"),
+    "add": ("Inpaint (Beta)", "Add a traffic cone"),
+    "fracture-test": ("Inpaint (Beta)", "Pavement fracture trial"),
 }
 BG, INK, SOFT, ACCENT = "#121921", "#f2f4f4", "#b3c2ca", "#89ddca"
 PANEL = (376, 312)
@@ -147,7 +147,8 @@ def overview(frame: int) -> Image.Image:
     d.text((16, 5), "LTX  /  Parking lot chase", font=SUBTITLE, fill=INK)
     d.text((932, 12), f"ActionVFX PF0061    ·    F{frame:03}", anchor="ra", font=SMALL, fill=SOFT)
     labels = [("plate", "Source"), ("alpha", "Alpha Gen"), ("clean-plate", "Clean Plate"),
-              ("remove", "Inpaint  /  Remove"), ("change", "Inpaint  /  Wardrobe"), ("add", "Inpaint  /  Traffic cone")]
+              ("remove", "Inpaint (Beta)  /  Remove"), ("change", "Inpaint (Beta)  /  Wardrobe"),
+              ("add", "Inpaint (Beta)  /  Traffic cone")]
     for i, (case, name) in enumerate(labels):
         with Image.open(frame_path("cone", frame)) as mask:
             roi = viewport(case, frame, mask)

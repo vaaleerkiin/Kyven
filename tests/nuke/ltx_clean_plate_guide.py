@@ -75,9 +75,12 @@ translated["knobChanged"].setValue(
 names = [n.name() for n in (current, legacy, translated)]
 beta = ltx_clean_plate_node.create_ltx_inpaint_node()
 assert beta["kyven"].label() == "LTX Inpaint (Beta)" and beta["label"].value() == "Beta"
+assert beta["output_mode"].value() == "Inpaint (Beta)"
 beta_name = beta.name()
 beta["kyven"].setLabel("LTX Inpaint")
 beta["label"].setValue("Artist shot note")
+beta["output_mode"].setValues(["Inpaint", "Source"])
+beta["output_mode"].setValue("Source")
 
 with tempfile.TemporaryDirectory() as work:
     scene = (Path(work) / "shot.nk").as_posix()
@@ -89,6 +92,7 @@ with tempfile.TemporaryDirectory() as work:
     current, legacy, translated = map(nuke.toNode, names)
     beta = nuke.toNode(beta_name)
     assert beta["kyven"].label() == "LTX Inpaint (Beta)" and beta["label"].value() == "Artist shot note"
+    assert beta["output_mode"].values() == ["Inpaint (Beta)", "Source"] and beta["output_mode"].value() == "Source"
     for node in (current, legacy, translated):
         check_guide(node)
     assert current["prompt"].value() == "Ripples moving across the water."

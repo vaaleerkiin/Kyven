@@ -90,6 +90,12 @@ def label_inpaint_beta(node: Any) -> None:
     node["kyven"].setLabel("LTX Inpaint (Beta)")
     if not node["label"].value():
         node["label"].setValue("Beta")
+    mode = node.knob("output_mode")
+    if mode is not None and mode.values() == ["Inpaint", "Source"]:
+        selected = int(mode.getValue())
+        mode.setValues(["Inpaint (Beta)", "Source"])
+        if not mode.isAnimated() and int(mode.getValue()) != selected:
+            mode.setValue(selected)
 
 
 def ensure_edge_color_control(node: Any) -> None:
@@ -189,7 +195,8 @@ def _create_rgb_node(*, inpaint: bool) -> Any:
     for key in ("clean_first", "clean_last"):
         add(nuke.Int_Knob(key), 0, True)
     add(nuke.Enumeration_Knob("input_cache_scope", "", ["Frame Range"]), "Frame Range", True)
-    add(nuke.Enumeration_Knob("output_mode", "Output", [title, "Source"]), title)
+    output_title = "Inpaint (Beta)" if inpaint else title
+    add(nuke.Enumeration_Knob("output_mode", "Output", [output_title, "Source"]), output_title)
     if inpaint:
         add(nuke.Multiline_Eval_String_Knob("prompt", "Prompt"), "").setTooltip(
             "Describe what should appear inside the alpha. Leave empty to infer from the surrounding shot.")

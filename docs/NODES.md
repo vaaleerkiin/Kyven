@@ -25,6 +25,24 @@ For object removal, start with **LTX → Clean Plate → Auto Remove**. For a re
 | Match a flat surface or move a drawn contour | [Planar Tracker](TRACKING.md) | Tracked Roto, CornerPin, Transform, Tracker or STMap | Surface motion from a reference spline |
 | Optional neural RGB reconstruction on RTX | [DLSS](#dlss) | Reconstructed RGB, original alpha/AOVs | Optional temporal history with external motion |
 
+## LTX Alpha Gen
+
+[![Play the source, predicted alpha and cutout of the moving runner](images/demos/ltx-pf0061/alpha.jpg)](images/demos/ltx-pf0061/alpha.mp4)
+
+Connect RGB video to **Source**. Use **Source + Alpha** to pass the generated matte downstream. Inspect fast hands and motion blur on playback. [Play the matte](images/demos/ltx-pf0061/alpha.mp4) · [Alpha Gen guide](LTX_ALPHA.md) · [Controls](NODE_CONTROLS.md#ltx-alpha-gen)
+
+## LTX Clean Plate
+
+[![Play the runner, removal mask and rebuilt background](images/demos/ltx-pf0061/clean-plate.jpg)](images/demos/ltx-pf0061/clean-plate.mp4)
+
+Connect the plate to **Source** and mask the object, shadow and reflections you want to remove. Start with **Auto Remove**. Include frames that reveal the background. [Play the removal](images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](LTX_CLEAN_PLATE.md) · [Controls](NODE_CONTROLS.md#ltx-clean-plate)
+
+## LTX Inpaint (Beta)
+
+[![Play the LTX Inpaint (Beta) wardrobe change](images/demos/ltx-pf0061/change.jpg)](images/demos/ltx-pf0061/change.mp4)
+
+Mask the edit and describe the result. Inspect the whole shot for changes in shape and texture after an occlusion. [Play the wardrobe edit](images/demos/ltx-pf0061/change.mp4) · [LTX Inpaint (Beta) guide](LTX_INPAINT.md) · [Controls](NODE_CONTROLS.md#ltx-inpaint-beta)
+
 ## Segment
 
 ![Segment before and after on a single frame](images/demos/segment.gif)

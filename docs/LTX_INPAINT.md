@@ -6,7 +6,7 @@ Choose **Kyven → LTX → Inpaint (Beta)**. Connect the plate to **Source** and
 
 Enter what should appear in the painted area under **Prompt**, such as “Empty honey-colored wooden floor, with the floorboards continuing across the frame.” An empty prompt uses the surrounding plate and the text embedding prepared during installation. Use **Process Current Frame** for a quick check and **Output → Source** to compare.
 
-An empty prompt lets LTX invent a replacement. In the static cone test it filled the mask with a person. For removal on a moving camera, start with **LTX → Clean Plate → Auto Remove**. For a hidden surface that needs its own motion, **Describe Background** in Clean Plate uses this masked video adapter with a background description. For adding an object or changing its appearance, stay in **LTX Inpaint** and describe the desired result. [Choose by shot](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot) · [Compare the three prompts on video](EXAMPLES.md#slight-camera-motion)
+An empty prompt lets LTX invent a replacement. In the static cone test it filled the mask with a person. For removal on a moving camera, start with **LTX → Clean Plate → Auto Remove**. For a hidden surface that needs its own motion, **Describe Background** in Clean Plate uses this masked video adapter with a background description. For adding an object or changing its appearance, stay in **LTX Inpaint (Beta)** and describe the desired result. [Choose by shot](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot) · [Compare the three prompts on video](EXAMPLES.md#slight-camera-motion)
 
 **Crop to Input Alpha** is enabled by default. It takes the union of the masks over the requested frame range and adds 128 pixels of context. **Guide Expansion** hides an additional 16 source pixels around the matte from the model. The final EXR uses the original soft matte. Small crops keep their native resolution, with removable border padding to multiples of 32. The default temporal window is 57 frames with 50% overlap.
 
@@ -18,7 +18,7 @@ These are independent renders of the same 49 frames. Each comparison shows the s
 
 ### Remove the runner
 
-[![Before, removal matte and Inpaint reconstruction](images/demos/ltx-pf0061/remove.jpg)](images/demos/ltx-pf0061/remove.mp4)
+[![Before, removal matte and LTX Inpaint (Beta) reconstruction](images/demos/ltx-pf0061/remove.jpg)](images/demos/ltx-pf0061/remove.mp4)
 
 The matte clears the runner and the immediate contact shadow. **Recover Background** was set to **1** for removal. It uses the same native source matching as Clean Plate to restore the playground, curb and parking stripes where the camera reveals them in other frames. Keep the default of **0** when adding an object or changing clothing, so the generated edit stays visible. The server accepts `plate_match` from 0 to 1.
 
@@ -26,15 +26,15 @@ The matte clears the runner and the immediate contact shadow. **Recover Backgrou
 
 ### Change the sweatshirt
 
-[![Before, garment matte and Inpaint wardrobe change](images/demos/ltx-pf0061/change.jpg)](images/demos/ltx-pf0061/change.mp4)
+[![Before, garment matte and LTX Inpaint (Beta) wardrobe change](images/demos/ltx-pf0061/change.jpg)](images/demos/ltx-pf0061/change.mp4)
 
-The prompt asks for a high-visibility yellow sports jacket. Inpaint turns the dark printed sweatshirt into a lime-green jacket with a visible front zip. Watch the cuff as the hand crosses the chest and the folds as the runner turns away.
+The prompt asks for a high-visibility yellow sports jacket. LTX Inpaint (Beta) turns the dark printed sweatshirt into a lime-green jacket with a visible front zip. Watch the cuff as the hand crosses the chest and the folds as the runner turns away.
 
 [Play the wardrobe edit](images/demos/ltx-pf0061/change.mp4)
 
 ### Add an object to the pavement
 
-[![Before, ground-tracked edit matte and Inpaint traffic-cone trial](images/demos/ltx-pf0061/add.jpg)](images/demos/ltx-pf0061/add.mp4)
+[![Before, ground-tracked edit matte and LTX Inpaint (Beta) traffic-cone trial](images/demos/ltx-pf0061/add.jpg)](images/demos/ltx-pf0061/add.mp4)
 
 The red-orange cone stands on the asphalt, disappears behind the runner’s legs and reappears. The widths of its reflective bands change after the occlusion. The edit matte follows the pavement and a foreground holdout protects the runner. A separate trial requested a branching pavement fracture. Its output appeared as a smudge even after stabilizing a native-resolution crop. [Play the fracture trial](images/demos/ltx-pf0061/fracture-test.mp4)
 

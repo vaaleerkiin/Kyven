@@ -584,7 +584,7 @@ class JobManager:
 
     def submit_ltx_inpaint(self, payload: dict[str, Any]) -> str:
         if self._ltx_inpaint_service is None:
-            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "LTX Inpaint service is unavailable.")
+            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "LTX Inpaint (Beta) service is unavailable.")
         return self._enqueue_ltx("ltx_inpaint", payload, LtxInpaintRequest.from_payload(payload))
 
     def _enqueue_ltx(self, kind, payload, request):

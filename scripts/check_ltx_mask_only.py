@@ -59,7 +59,7 @@ def main():
     server.start()
     try:
         client = KyvenClient(f"http://127.0.0.1:{server.port}", token)
-        for task, title in (("ltx_clean_plate", "LTX Clean Plate"), ("ltx_inpaint", "LTX Inpaint")):
+        for task, title in (("ltx_clean_plate", "LTX Clean Plate"), ("ltx_inpaint", "LTX Inpaint (Beta)")):
             request = {"source_pattern": str(dest / "source.%04d.exr"), "mask_pattern": str(dest / "mask.%04d.png"),
                        "first_frame": frame, "last_frame": frame, "output_dir": str(dest / task),
                        "window": 9, "prompt": ""}
@@ -89,6 +89,10 @@ def main():
         registry.unload_all()
         cleanup_registry.unload_all()
     panels["Original clean plate"] = ground_truth
+    save_comparison(frame, mask, panels, ground_truth)
+
+
+def save_comparison(frame, mask, panels, ground_truth):
     selected = mask > 230
     stats = {}
     page = Image.new("RGB", (1740, 282), BG)
