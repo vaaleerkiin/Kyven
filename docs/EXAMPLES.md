@@ -45,7 +45,7 @@ The native-resolution edge check covers **1,237,983 pixel observations** across 
 
 The moving camera also reveals asphalt behind the runner. At half resolution, **48,893 pixel observations across 40 frames** had at least three unobstructed views agreeing within 12 values per channel. Against their median, mean absolute RGB error was **49.95** with the runner present and **1.51** for the matched Clean Plate. The original pavement around the edit measured **1.97** through the same registration.
 
-On the same 49 HD frames, **Auto Remove** used seven Big-LaMa keyframes and aligned the other 42. The parking stripe and playground behind the runner reappear with both methods. Auto Remove measured **1.51** on the same visible-asphalt samples. The EXRs preserved every pixel outside the body and shadow matte. [Compare the two methods on the runner](images/demos/ltx-pf0061/runner-auto.mp4) · [Auto Remove measurements](images/demos/ltx-pf0061/runner-auto.json)
+An archived comparison on the same 49 HD frames used the retired **Auto Remove** mode. It filled seven keyframes with Big-LaMa and aligned the other 42. The parking stripe and playground behind the runner reappeared with both methods. Auto Remove measured **1.51** on the same visible-asphalt samples. [Archived comparison](images/demos/ltx-pf0061/runner-auto.mp4) · [Measurements](images/demos/ltx-pf0061/runner-auto.json)
 
 On the newly covered pavement outside the body matte, the cast-shadow check measured **463,943 pixel observations**. Mean absolute RGB error against the unobstructed pavement fell from **2.22 to 1.68**. In the **41,462 observations** where the source was at least four values darker than the reference, the error fell from **5.21 to 1.88**. The darker subset measures the visible shadow. The wider footprint also includes road that was already close to the reference. [Compare the moving shadow](images/demos/ltx-pf0061/cast-shadow.mp4) · [Watch the full 1080p result](images/demos/ltx-pf0061/clean-plate-hd.mp4)
 
@@ -59,7 +59,7 @@ Frame 27 shows the added cone in front of the lawn and asphalt. All three method
 
 [![The same moving input, three LTX prompts, Auto Remove and the photographed clean background](images/demos/ltx-pf0061/slight-motion.jpg)](images/demos/ltx-pf0061/slight-motion.mp4)
 
-For frames 21–37 the camera follows the ground in a 512 × 384 native crop with a slight added drift. In the first trial the cone covers the same surface throughout. The original footage before insertion gives an exact clean reference at every frame. All three LTX trials share the same mask, seed, guide expansion and 17-frame window. Source matching is disabled for these three prompt comparisons. The LTX trials use the installed LTX Inpaint (Beta) adapter.
+This archived comparison includes a LaMa baseline labelled **Auto Remove**. The current Clean Plate node uses its LTX adapter on both single frames and ranges. For frames 21–37 the camera follows the ground in a 512 × 384 native crop with a slight added drift. In the first trial the cone covers the same surface throughout. The original footage before insertion gives an exact clean reference at every frame. All three prompt trials used LTX Inpaint (Beta) with the same mask, seed, guide expansion and 17-frame window, with source matching disabled.
 
 | Fill | What happened on this shot | RGB error inside the opaque matte | Frame-to-frame error after motion compensation |
 |---|---|---:|---:|
@@ -74,7 +74,9 @@ The second trial uses the same eight occluded input frames. From frame 29 onward
 
 ### Reproduce the parking-lot examples
 
-Place the original Rec.709 HD MP4 on disk and use a Kyven installation with the three LTX adapters, SAM 2.1 Small and Big-LaMa Native. Make FFmpeg available on PATH or set the `FFMPEG` environment variable to its executable. Run these commands from the checkout.
+The current motion test compares LTX Clean Plate with three prompts on LTX Inpaint (Beta). It writes separate `slight-motion-ltx` and `slight-reveal-ltx` files. For the archived Auto Remove measurements above, use the code from the original capture. [Archived benchmark and source revision](https://github.com/vaaleerkiin/Kyven/blob/70764615f179cc2515cdf4c3d30aaeb014655df6/scripts/check_ltx_removal_motion.py)
+
+Place the original Rec.709 HD MP4 on disk and use a Kyven installation with the three LTX adapters and SAM 2.1 Small. The single-frame comparison also uses Big-LaMa Native through the separate Inpaint service. Make FFmpeg available on PATH or set the `FFMPEG` environment variable to its executable. Run these commands from the checkout.
 
 ```powershell
 .venv/Scripts/python.exe scripts/capture_ltx_examples.py --clip 'D:/shots/PF0061-01_Clip-1_REC709_HD.mp4'

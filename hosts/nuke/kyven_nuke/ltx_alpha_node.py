@@ -17,9 +17,9 @@ from kyven_nuke.color_management import configure_source_exports, set_data_io
 from kyven_nuke.runtime import ensure_server
 
 LTX_TASKS = {
-    "ltx_alpha": ("Alpha Gen", "ltx-2.5-alpha-gen"),
-    "ltx_clean_plate": ("Clean Plate", "ltx-2.5-clean-plate"),
-    "ltx_inpaint": ("Inpaint (Beta)", "ltx-2.5-inpaint"),
+    "ltx_alpha": ("LTX Alpha Gen", "ltx-2.5-alpha-gen"),
+    "ltx_clean_plate": ("LTX Clean Plate", "ltx-2.5-clean-plate"),
+    "ltx_inpaint": ("LTX Inpaint (Beta)", "ltx-2.5-inpaint"),
 }
 
 
@@ -156,10 +156,6 @@ def _write_job_log(path: Path, record: dict) -> None:
 def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
     nuke = host._nuke()
     label, model_id = LTX_TASKS[kind]
-    if kind == "ltx_clean_plate":
-        from kyven.ltx_clean_plate.request import FILL_METHODS, FILL_MODELS
-        method = payload.get("fill_method", "ltx")
-        label, model_id = FILL_METHODS[method], FILL_MODELS[method]
     log_path = Path(payload["source_pattern"]).with_name("last-job.json")
     record = {"node": name, "method": label, "model": model_id,
               "first_frame": payload["first_frame"], "last_frame": payload["last_frame"], "stage": "server connection"}
@@ -185,6 +181,7 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
         if job["status"] == "succeeded":
             result = job["result"]
             record["stage"] = "Nuke output"
+            record["model"] = result.get("model_id", model_id)
             for key in ("output_pattern", "support_pattern", "cached"):
                 if key in result:
                     record[key] = result[key]
@@ -198,15 +195,8 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
             canvas_w, canvas_h = result["canvas"]
             out_w, out_h = result["source_size"]
             detail = f"{width}×{height} image, {canvas_w}×{canvas_h} canvas, {out_w}×{out_h} EXR"
-            if result.get("fill_method") == "auto":
-                anchors = len(result["anchor_frames"])
-                aligned = result["tracked_frames"]
-                detail += f", {anchors} LaMa keyframe{'s' if anchors != 1 else ''}, {aligned} aligned frame{'s' if aligned != 1 else ''}"
-                if result["photographed_frames"]:
-                    detail += f" ({len(result['photographed_frames'])} from clear footage)"
-            else:
-                windows = result["temporal_windows"]
-                detail += f", {windows} temporal window{'s' if windows != 1 else ''}"
+            windows = result["temporal_windows"]
+            detail += f", {windows} temporal window{'s' if windows != 1 else ''}"
             if result.get("empty_guide"):
                 detail += ", empty guide used full frame"
             if result.get("empty_mask"):
@@ -264,6 +254,9 @@ def process(current: bool = False) -> None:
             raise ValueError("Connect an RGB plate to Source.")
         if not rgb_output:
             ensure_controls(node)
+        if kind == "ltx_clean_plate":
+            from kyven_nuke.ltx_clean_plate_node import ensure_fill_controls
+            ensure_fill_controls(node)
         first, last = (int(nuke.frame()),) * 2 if current else frame_range.resolve(nuke, node)
         if not input_cache.prepare_range(nuke, node, first, last, cancelled=lambda: host._range_cancelled(name)):
             return
@@ -282,17 +275,13 @@ def process(current: bool = False) -> None:
             payload.update(mask_pattern=str(mask_pattern(node)), prompt=node["prompt"].value(),
                            plate_match=float(node["plate_match"].value()))
         if kind == "ltx_clean_plate":
-            from kyven_nuke.ltx_clean_plate_node import ensure_fill_controls, fill_method
-            ensure_fill_controls(node)
-            payload["fill_method"] = fill_method(node)
-            if payload["fill_method"] == "auto":
-                payload.update(prompt="", plate_match=1.0)
+            payload["fill_method"] = "ltx"
         if kind == "ltx_inpaint":
             from kyven_nuke.ltx_clean_plate_node import ensure_edge_color_control
             ensure_edge_color_control(node)
             payload["guide_padding"] = round(node["guide_padding"].value())
             payload["edge_color_match"] = float(node["edge_color_match"].value())
-        host._start_progress(name, f"LTX {label}", "Starting Kyven Server")
+        host._start_progress(name, label, "Starting Kyven Server")
         if nuke.GUI:
             threading.Thread(target=_submit, args=(name, payload, kind), name="kyven-ltx", daemon=True).start()
         else:

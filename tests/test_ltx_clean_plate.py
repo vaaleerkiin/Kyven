@@ -122,6 +122,43 @@ def test_removing_an_object_needs_no_typed_prompt(shot):
     assert len(calls) == 1 and LtxInpaintRequest.from_payload({**payload, "prompt": "  "}).prompt == ""
 
 
+@pytest.mark.parametrize("last", [1001, 1003])
+@pytest.mark.parametrize("legacy_method", ["auto", "described"])
+def test_legacy_requests_render_with_the_clean_plate_adapter(shot, last, legacy_method):
+    payload, service, calls = shot
+    settings = {**payload, "last_frame": last, "prompt": "An empty pavement", "window": 17, "seed": 123}
+    request = CleanPlateRequest.from_payload({**settings, "fill_method": legacy_method})
+    assert request.fill_method == "ltx" and request.working_sizes((393, 384)) == ((393, 384), (416, 384))
+    result = service.run(request, CancellationToken())
+    assert result["model_id"] == runtime.CLEAN_ID and result["output_count"] == last - 1000
+    [job] = calls
+    assert (job["first_frame"], job["last_frame"], job["prompt"], job["window"], job["seed"]) == (
+        1001, last, "An empty pavement", 17, 123)
+    assert service.run(CleanPlateRequest.from_payload(settings), CancellationToken())["cached"]
+
+
+def test_clean_plate_requires_its_own_model_for_a_nonempty_mask(shot, monkeypatch):
+    payload, service, calls = shot
+    service.registry.register("big-lama-native", lambda: pytest.fail("Clean Plate activated LaMa"))
+
+    def missing(models_dir, *, model_id):
+        assert model_id == runtime.CLEAN_ID
+        raise KyvenError(ErrorCode.MODEL_NOT_FOUND, "LTX Clean Plate weights are missing.")
+
+    monkeypatch.setattr(runtime, "configuration", missing)
+    with pytest.raises(KyvenError) as error:
+        service.run(CleanPlateRequest.from_payload({**payload, "fill_method": "auto"}), CancellationToken())
+    assert error.value.code == ErrorCode.MODEL_NOT_FOUND and not calls
+
+
+@pytest.mark.parametrize("method", [None, [], "big-lama-native"])
+def test_rejects_unknown_clean_plate_fill_method(shot, method):
+    payload, _, _ = shot
+    with pytest.raises(KyvenError) as err:
+        CleanPlateRequest.from_payload({**payload, "fill_method": method})
+    assert err.value.code == ErrorCode.INVALID_REQUEST
+
+
 @pytest.mark.parametrize("strength", [True, float("nan"), -1, 1.01, "1"])
 def test_invalid_plate_matching_strength(shot, strength):
     payload, _, _ = shot
@@ -279,11 +316,11 @@ def test_http_clean_plate_uses_shared_queue_and_caches_outputs(shot, tmp_path):
     server.start()
     try:
         client = KyvenClient(f"http://127.0.0.1:{server.port}", "x"*32)
-        for cached in (False, True):
-            job_id = client.submit_ltx_clean_plate(payload)
+        for method, cached in (("auto", False), ("ltx", True)):
+            job_id = client.submit_ltx_clean_plate({**payload, "fill_method": method})
             job = client.wait(job_id, timeout_seconds=5, poll_seconds=.01)
             assert job["status"] == "succeeded", job["error"]
-            assert job["result"]["cached"] is cached
+            assert job["result"]["model_id"] == runtime.CLEAN_ID and job["result"]["cached"] is cached
         assert len(calls) == 1
     finally:
         server.shutdown()

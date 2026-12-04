@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             assert len(render.call_args.args[0]) == 1 and render.call_args.args[1] == [(2, 2, 1)]
             assert sentinel == (Path(str(src) % 1).stat().st_mtime_ns, Path(str(masks) % 2).stat().st_mtime_ns)
             assert input_cache.prepare_range(nuke, node, 1, 3) and render.call_count == 2
-        if node.knob("fill_method") is not None:
+        if node["kyven_kind"].value() == "ltx_clean_plate":
             with patch.object(ltx_alpha_node, "ensure_server") as connect:
                 client = connect.return_value
                 client.submit_ltx_clean_plate.return_value = "single-frame-test"
@@ -101,7 +101,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
                 assert node.node("CleanSupportRead")["file"].value() == support
         with patch.object(ltx_alpha_node, "_submit") as submit:
             node["process_range"].execute()
-            assert submit.call_args.args[1]["window"] == 257
+            _, sent, task = submit.call_args.args
+            assert (sent["window"], sent["first_frame"], sent["last_frame"]) == (257, 1, 3)
+            if task == "ltx_clean_plate":
+                assert sent["fill_method"] == "ltx" and node.knob("fill_method") is None
         if node["kyven_kind"].value() == "ltx_alpha":
             def cancel_after_first(writers, ranges, execute=original_execute):
                 start = ranges[0][0]
@@ -113,10 +116,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             assert all(input_cache.ready(node, Path(str(pattern) % 1), 1) for pattern in (src, masks))
             assert not input_cache.ready(node, Path(str(src) % 2), 2)
             assert input_cache.prepare_range(nuke, node, 1, 3)
-        if node.knob("fill_method") is not None:
-            node["fill_method"].setValue("Auto Remove")
-            ltx_controls.update_window(node)
-            assert not node["custom_temporal_window"].visible()
         node["temporal_window"].setValue("41")
         node["temporal_window"].setValues(["9","17","25","33","41","49","57"])
         frame_range.upgrade_loaded()

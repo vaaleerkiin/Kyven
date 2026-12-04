@@ -19,9 +19,9 @@ class LtxInpaintRequest(CleanPlateRequest):
 
     @classmethod
     def from_payload(cls, payload: dict) -> LtxInpaintRequest:
+        if payload.get("fill_method", "ltx") != "ltx":
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "LTX Inpaint (Beta) accepts only the ltx fill method.")
         request = super().from_payload(payload)
-        if request.fill_method != "ltx":
-            raise KyvenError(ErrorCode.INVALID_REQUEST, "Fill Method belongs to the Clean Plate node.")
         if type(request.guide_padding) is not int or not 0 <= request.guide_padding <= 128:
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Guide Expansion must be between 0 and 128 source pixels.")
         if type(request.edge_color_match) not in (int, float) or not 0 <= request.edge_color_match <= 1:

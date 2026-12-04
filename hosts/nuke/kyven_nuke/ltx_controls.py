@@ -42,8 +42,7 @@ def window_frames(node):
 
 
 def update_window(node):
-    custom = (node["temporal_window"].value() == "Custom"
-              and ("fill_method" not in node.knobs() or node["fill_method"].value() != "Auto Remove"))
+    custom = node["temporal_window"].value() == "Custom"
     node["custom_temporal_window"].setVisible(custom)
     if custom:
         value = window_frames(node)
@@ -242,7 +241,7 @@ def _forget_node():
 def changed(node, key):
     if node.knob("ltx_area_bounds") is None:
         return
-    if key in {"temporal_window", "custom_temporal_window", "fill_method"}:
+    if key in {"temporal_window", "custom_temporal_window"}:
         update_window(node)
         return
     if key in {"show_area", "inputChange", "crop_to_alpha"}:
@@ -301,7 +300,7 @@ def ensure(node):
     if "kyven_nuke.ltx_controls" not in callback.value():
         callback.setValue(callback.value() + "\nif nuke.thisKnob().name() in "
                           "('show_area','crop_to_alpha','inputChange','showPanel','context_padding','working_size',"
-                          "'range_mode','range_first','range_last','temporal_window','custom_temporal_window','fill_method'):\n"
+                          "'range_mode','range_first','range_last','temporal_window','custom_temporal_window'):\n"
                           "    from kyven_nuke.ltx_controls import changed\n"
                           "    changed(nuke.thisNode(), nuke.thisKnob().name())")
     if nuke.GUI and not getattr(nuke, "_kyven_ltx_area_callback", False):

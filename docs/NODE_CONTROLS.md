@@ -407,7 +407,6 @@ Inputs: `0` Source, `1` Mask.
 | --- | --- | --- |
 | **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
 | **Output** (`output_mode`) | Clean Plate |  Choices: Clean Plate; Source. |
-| **Fill Method** (`fill_method`) | LTX Clean Plate | LTX Clean Plate uses the LTX model for a frame or a range. Auto Remove uses LaMa on a single frame and can recover background from other frames in a range. Describe Background uses LTX Inpaint (Beta) with your description. Choices: Auto Remove; Describe Background; LTX Clean Plate. |
 | **Empty Scene** (`prompt`) | Empty | Describe what fills the masked region, e.g. a bare oak tabletop with continuous wood grain. |
 | **Match Source Plate** (`plate_match`) | 1.0 | Recover background from aligned, uncovered source frames inside the matte. Use 1 for removal and 0 to keep a prompted replacement. |
 | **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha. |

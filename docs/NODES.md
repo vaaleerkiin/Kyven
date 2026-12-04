@@ -9,7 +9,7 @@ for raw images, settings, display transforms and scope. Quality depends on the s
 
 For temporal matting, background reconstruction and prompted changes on the same footage, watch the [LTX parking lot chase](EXAMPLES.md#parking-lot-chase).
 
-For object removal, start with **LTX → Clean Plate → Auto Remove**. For a replacement or addition, use **LTX → Inpaint (Beta)** with a description of the result. The shot guide covers locked cameras, slight drift, visible background, moving surfaces and hidden lettering. [Choose a method for the shot](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot)
+For object removal, use **LTX → Clean Plate** on one frame or a range. For a replacement or addition, use **LTX → Inpaint (Beta)** with a description of the result. The shot guide covers locked cameras, slight drift, visible background, moving surfaces and hidden lettering. [Clean Plate shot guide](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot)
 
 | I need… | Node | What comes out | Sequence behavior |
 | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ Connect RGB video to **Source**. Use **Source + Alpha** to pass the generated ma
 
 [![Play the runner, removal mask and rebuilt background](images/demos/ltx-pf0061/clean-plate.jpg)](images/demos/ltx-pf0061/clean-plate.mp4)
 
-Connect the plate to **Source** and mask the object, shadow and reflections you want to remove. For one frame, choose **LTX Clean Plate** and click **Process Current Frame**. **Auto Remove** uses LaMa on one frame and can recover visible background across a range. [Play the removal](images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](LTX_CLEAN_PLATE.md) · [Controls](NODE_CONTROLS.md#ltx-clean-plate)
+Connect the plate to **Source** and mask the object, shadow and reflections you want to remove. Click **Process Current Frame** or **Process Frame Range**. Both use LTX Clean Plate. [Play the removal](images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](LTX_CLEAN_PLATE.md) · [Controls](NODE_CONTROLS.md#ltx-clean-plate)
 
 ## LTX Inpaint (Beta)
 

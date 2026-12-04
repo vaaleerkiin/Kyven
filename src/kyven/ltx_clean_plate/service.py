@@ -69,15 +69,13 @@ def _output_hashes(folder, request, token, output_pattern):
     return hashes
 
 
-def _cached_version(root, request, token, pattern, extra=None):
+def _cached_version(root, request, token, pattern):
     try:
         saved = json.loads((root / "current.json").read_text(encoding="utf-8"))
         version = saved["version"]
         if re.fullmatch("[0-9a-f]{32}", version):
             folder = root / version
             hashes = _output_hashes(folder, request, token, pattern)
-            if extra:
-                hashes.append(cached_file_sha256(folder / extra))
             if hashes == saved["hashes"]:
                 return folder
     except (ValueError, KeyError, TypeError, OSError):
@@ -96,20 +94,6 @@ class CleanPlateService:
         self.models_dir = models_dir
 
     def run(self, request, token):
-        if request.fill_method == "auto":
-            from kyven.ltx_clean_plate import tracked_fill
-            return tracked_fill.run(request, token, self.registry)
-        if request.fill_method == "described":
-            from dataclasses import fields
-
-            from kyven.ltx_inpaint.request import LtxInpaintRequest
-            from kyven.ltx_inpaint.service import LtxInpaintService
-
-            settings = {f.name: getattr(request, f.name) for f in fields(request)}
-            settings["fill_method"] = "ltx"
-            directed = LtxInpaintRequest(**settings)
-            result = LtxInpaintService(self.registry, self.models_dir).run(directed, token)
-            return {**result, "fill_method": "described"}
         if request.plate_match <= 0:
             return self._generate(request, token)
         from kyven.ltx_clean_plate import plate_match
@@ -187,7 +171,8 @@ class CleanPlateService:
         key = _digest(recipe)
         root = request.output_dir / key
         current = root / "current.json"
-        result = {**geom, "first_frame": request.first_frame, "last_frame": request.last_frame, "cache_key": key,
+        result = {**geom, "model_id": self.model_id, "cache_key": key,
+                  "first_frame": request.first_frame, "last_frame": request.last_frame,
                   "output_count": request.last_frame-request.first_frame+1, "temporal_windows": windows if config else 0}
         folder = _cached_version(root, request, token, self.result_pattern)
         if folder:

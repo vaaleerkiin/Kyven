@@ -22,7 +22,7 @@ Generate a first roto pass from the RGB clip. A rough mask can guide the crop. W
 
 <a href="docs/images/demos/ltx-pf0061/clean-plate.mp4"><img src="docs/images/demos/ltx-pf0061/clean-plate.jpg" alt="Play LTX Clean Plate showing the runner, removal mask and rebuilt background"></a>
 
-Mask the object and its shadow. For a single LTX frame, choose **LTX Clean Plate** and click **Process Current Frame**. For a range where the background becomes visible, **Auto Remove** can recover it from the other frames. The preview shows LTX recovering the curb and parking stripes. [Play Clean Plate](docs/images/demos/ltx-pf0061/clean-plate.mp4) · [Compare Auto Remove](docs/images/demos/ltx-pf0061/runner-auto.mp4) · [Clean Plate guide](docs/LTX_CLEAN_PLATE.md)
+Mask the object and its shadow. Click **Process Current Frame** for a still or **Process Frame Range** for a shot. Both use the LTX Clean Plate model. Include frames that reveal the background so **Match Source Plate** can recover photographed detail. [Play Clean Plate](docs/images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](docs/LTX_CLEAN_PLATE.md)
 
 ### LTX Inpaint (Beta)
 

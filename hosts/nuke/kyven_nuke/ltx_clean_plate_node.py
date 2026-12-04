@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from kyven.ltx_clean_plate.request import FILL_METHODS, FILL_MODELS, CleanPlateRequest
+from kyven.ltx_clean_plate.request import CleanPlateRequest
 from kyven.ltx_inpaint.request import LtxInpaintRequest
 from kyven_nuke import config, frame_range, ltx_clean_plate_guide, ltx_controls
 from kyven_nuke import node as host
@@ -118,53 +118,43 @@ def ensure_plate_match_control(node: Any) -> None:
     host._place_knob_after(node, "plate_match", "edge_color_match" if inpaint else "prompt")
 
 
-def fill_method(node):
-    label = node["fill_method"].value()
-    return next(key for key, name in FILL_METHODS.items() if name == label)
-
-
 def update_fill_controls(node):
-    method = fill_method(node)
-    temporal_model = method != "auto"
+    """A saved knobChanged callback can run before the group has been upgraded."""
     for key in ("prompt", "temporal_window", "temporal_overlap", "seed", "plate_match"):
         if key in node.knobs():
-            node[key].setVisible(temporal_model)
-    if "fill_method_tip" in node.knobs():
-        tip = ltx_clean_plate_guide.TIPS[method]
-        if node["fill_method_tip"].value() != tip:
-            node["fill_method_tip"].setValue(tip)
+            node[key].setVisible(True)
 
 
 def show_fill_manager():
+    """Compatibility with the Model Manager button in previously saved groups."""
     from kyven_nuke.model_manager import show_model_manager
-    show_model_manager(FILL_MODELS[fill_method(host._nuke().thisNode())])
+    show_model_manager("ltx-2.5-clean-plate")
 
 
 def ensure_fill_controls(node):
-    if "fill_method" not in node.knobs():
-        nuke = host._nuke()
-        knob = nuke.Enumeration_Knob("fill_method", "Fill Method", list(FILL_METHODS.values()))
-        host._add_knob(nuke, node, knob)
-        knob.setValue(FILL_METHODS["ltx"])
-        host._place_knob_after(node, "fill_method", "output_mode")
-    node["fill_method"].setTooltip("LTX Clean Plate uses the LTX model for a frame or a range. "
-                                   "Auto Remove uses LaMa on a single frame and can recover background from other frames in a range. "
-                                   "Describe Background uses LTX Inpaint (Beta) with your description.")
+    manager_control(node, "ltx-2.5-clean-plate")
+    legacy = node.knob("fill_method")
+    if legacy is not None:
+        # An artist can change the menu after rendering. Also identify the attached
+        # legacy sequences on disk, independently of the last selected menu item.
+        if node["clean_ready"].value():
+            path = Path(node.node("CleanRGBRead")["file"].value())
+            if (legacy.value() != "LTX Clean Plate" or path.name.startswith("inpaint.")
+                    or (path.parent / "method.json").is_file()):
+                node["clean_ready"].setValue(False)
+                node["kyven_status"].setValue("Click Process Current Frame or Process Frame Range to render with LTX Clean Plate.")
+        update_fill_controls(node)
+        callback = node["knobChanged"]
+        script = callback.value()
+        handler = ("\n    from kyven_nuke.ltx_clean_plate_node import update_fill_controls"
+                   "\n    update_fill_controls(nuke.thisNode())")
+        for condition in ("== 'fill_method'", "in ('fill_method', 'clean_guide_language')"):
+            script = script.replace(f"\nif nuke.thisKnob().name() {condition}:" + handler, "")
+        if script != callback.value():
+            callback.setValue(script)
+        node.removeKnob(legacy)
+        node["ltx_model_manager"].setCommand("__import__('kyven_nuke').show_model_manager('ltx-2.5-clean-plate')")
     ltx_clean_plate_guide.ensure(node)
-    callback = node["knobChanged"]
-    previous = callback.value()
-    handler = ("    from kyven_nuke.ltx_clean_plate_node import update_fill_controls\n"
-               "    update_fill_controls(nuke.thisNode())")
-    hook = "if nuke.thisKnob().name() == 'fill_method':\n" + handler
-    old_hook = "if nuke.thisKnob().name() in ('fill_method', 'clean_guide_language'):\n" + handler
-    updated = previous.replace(old_hook, hook)
-    if hook not in updated:
-        updated += "\n" + hook
-    if updated != previous:
-        callback.setValue(updated)
-        node["ltx_model_manager"].setCommand(
-            "__import__('kyven_nuke.ltx_clean_plate_node', fromlist=['show_fill_manager']).show_fill_manager()")
-    update_fill_controls(node)
 
 
 def _create_rgb_node(*, inpaint: bool) -> Any:

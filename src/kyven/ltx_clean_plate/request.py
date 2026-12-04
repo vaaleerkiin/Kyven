@@ -7,8 +7,6 @@ from kyven.errors import ErrorCode, KyvenError
 from kyven.ltx_alpha.request import AlphaRequest
 
 DEFAULT_PROMPT = "An unoccupied view of the same location, with the original background, lighting and camera motion."
-FILL_METHODS = {"auto": "Auto Remove", "described": "Describe Background", "ltx": "LTX Clean Plate"}
-FILL_MODELS = {"auto": "big-lama-native", "described": "ltx-2.5-inpaint", "ltx": "ltx-2.5-clean-plate"}
 
 
 @dataclass(frozen=True)
@@ -20,7 +18,7 @@ class CleanPlateRequest(AlphaRequest):
     window: int = 49
     prompt: str = DEFAULT_PROMPT
     plate_match: float = 1.0
-    # Existing API clients and saved graphs retain the adapter they originally requested.
+    # Older clients include this field. Clean Plate always uses its own LTX adapter.
     fill_method: str = "ltx"
 
     @classmethod
@@ -30,24 +28,15 @@ class CleanPlateRequest(AlphaRequest):
             raise KyvenError(ErrorCode.INVALID_REQUEST, "The prompt must be text of up to 4000 characters.")
         if type(request.plate_match) not in (int, float) or not 0 <= request.plate_match <= 1:
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Match Source Plate must be a number from 0 to 1.")
-        if not isinstance(request.fill_method, str) or request.fill_method not in FILL_METHODS:
-            raise KyvenError(ErrorCode.INVALID_REQUEST, "Choose auto, described or ltx as the clean plate fill method.")
-        return replace(request, prompt=cls.prompt) if not request.prompt.strip() else request
+        if request.fill_method not in ("ltx", "auto", "described"):
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "Use ltx as the Clean Plate fill method.")
+        prompt = request.prompt if request.prompt.strip() else cls.prompt
+        return replace(request, fill_method="ltx", prompt=prompt)
 
     def inputs(self):
         yield from self.sources()
         if self.mask_pattern:
             yield from self.sources(self.mask_pattern)
-
-    def working_sizes(self, size: tuple[int, int]) -> tuple[tuple[int, int], tuple[int, int]]:
-        content, canvas = super().working_sizes(size)
-        if self.fill_method == "auto":
-            from kyven.inpaint.providers.big_lama import symmetric_modulo_padding
-
-            width, height = content
-            left, right, top, bottom = symmetric_modulo_padding(width, height)
-            canvas = width + left + right, height + top + bottom
-        return content, canvas
 
     def guide_options(self) -> dict[str, int]:
         return {}

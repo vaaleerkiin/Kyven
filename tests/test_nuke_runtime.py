@@ -36,7 +36,7 @@ def test_real_nuke_clean_plate_guide_and_saved_groups():
     result = subprocess.run([executable, '--nukex', '-i', '-t', str(script)],
         capture_output=True, text=True, errors='replace', timeout=60, check=False,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-    assert result.returncode == 0 and "English Clean Plate guide, mode changes and saved groups passed" in result.stdout, result.stdout + result.stderr
+    assert result.returncode == 0 and "LTX Clean Plate guide and saved group migration passed" in result.stdout, result.stdout + result.stderr
 
 
 def test_real_nuke_nodes_guidance_upgrades_and_reopen(tmp_path):

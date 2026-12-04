@@ -20,8 +20,6 @@ from build_ltx_examples import (
     SMALL,
     SOFT,
     encode,
-    ground_check,
-    viewport,
 )
 from capture_ltx_examples import verify_frame
 from ltx_example_plate import ROOT, WORK, digest, display_rgb, frame_path
@@ -43,9 +41,9 @@ SCENE = "Empty grass verge, curb and gray asphalt parking lot. The white parking
 CASES = {
     "blank": ("ltx_inpaint", "", False),
     "instruction": ("ltx_inpaint", REMOVE, False),
-    "description": ("ltx_clean_plate", SCENE, False),
-    "auto": ("ltx_clean_plate", "", False),
-    "reveal": ("ltx_clean_plate", "", True),
+    "description": ("ltx_inpaint", SCENE, False),
+    "clean-plate": ("ltx_clean_plate", "", False),
+    "clean-plate-reveal": ("ltx_clean_plate", "", True),
 }
 
 
@@ -79,9 +77,7 @@ def prepare():
 def run(cases, runner=False):
     models = ROOT / "models"
     catalog = ModelCatalog.builtin()
-    registry = catalog.registry(
-        models, "cpu" if all(case in ("auto", "reveal") for case in cases) else "auto"
-    )
+    registry = catalog.registry(models, "auto")
     manager = JobManager(
         SegmentService(registry),
         clean_plate_service=CleanPlateService(registry, models),
@@ -109,10 +105,6 @@ def run(cases, runner=False):
                 "crop_mode": "full",
                 "seed": 42,
             }
-            if case == "description":
-                req.update(fill_method="described", plate_match=0)
-            elif task == "ltx_clean_plate":
-                req["fill_method"] = "auto"
             print(f"Starting {case}", flush=True)
             job = client.wait(
                 getattr(client, "submit_" + task)(req), timeout_seconds=900, poll_seconds=0.4
@@ -135,51 +127,15 @@ def display(pattern, f):
 
 def verify_runner(client):
     baseline = json.loads((WORK / "clean-plate.json").read_text())
-    req = {
-        **baseline["request"],
-        "fill_method": "auto",
-        "prompt": "",
-        "output_dir": str(FOLDER / "runner-auto"),
-    }
+    req = {**baseline["request"], "fill_method": "ltx"}
     job = client.wait(client.submit_ltx_clean_plate(req), timeout_seconds=1200, poll_seconds=0.5)
     if job["status"] != "succeeded":
         raise RuntimeError(job["error"])
     result = job["result"]
-    (WORK / "runner-auto").mkdir(exist_ok=True)
-    frames = []
+    assert result["model_id"] == "ltx-2.5-clean-plate"
     for f in range(req["first_frame"], req["last_frame"] + 1):
-        verify_frame("runner-auto", "removal-shadow", f, result)
-        page = Image.new("RGB", (1192, 392), BG)
-        draw = ImageDraw.Draw(page)
-        roi = viewport("clean-plate", f)
-        for i, (name, layer) in enumerate(
-            (
-                ("Source", "plate"),
-                ("LTX Clean Plate + source matching", "clean-plate"),
-                ("Auto Remove", "runner-auto"),
-            )
-        ):
-            left = 14 + i * 394
-            draw.text((left, 6), name, font=LABEL, fill=ACCENT if i == 2 else INK)
-            with Image.open(frame_path(layer, f)) as im:
-                page.paste(im.crop(roi).resize((378, 314), Image.Resampling.LANCZOS), (left, 37))
-        draw.text(
-            (14, 363),
-            f"PF0061-01   /   Frame {f:03}   /   Same body and shadow matte",
-            font=SMALL,
-            fill=SOFT,
-        )
-        frames.append(page)
-    encode(frames, DEST / "runner-auto.mp4")
-    measure = {
-        "frames": len(frames),
-        "changed_outside": 0,
-        "anchor_frames": result["anchor_frames"],
-        "tracked_frames": result["tracked_frames"],
-        "ground": ground_check(clean_preview="runner-auto"),
-    }
-    (DEST / "runner-auto.json").write_text(json.dumps(measure, indent=2) + "\n")
-    print("Runner", measure, flush=True)
+        verify_frame("clean-plate", "removal-shadow", f, result)
+    print(f"Verified {result['output_count']} runner frames with {result['model_id']}", flush=True)
 
 
 def report():
@@ -187,8 +143,8 @@ def report():
         "blank": "LTX Inpaint (Beta) · empty prompt",
         "instruction": "LTX Inpaint (Beta) · removal prompt",
         "description": "LTX Inpaint (Beta) · background prompt",
-        "auto": "Auto Remove",
-        "reveal": "Auto Remove · revealed",
+        "clean-plate": "LTX Clean Plate",
+        "clean-plate-reveal": "LTX Clean Plate · revealed",
     }
     records = {case: json.loads((FOLDER / f"{case}.json").read_text()) for case in CASES}
     boards, reveal_boards = [], []
@@ -258,7 +214,7 @@ def report():
                 for i, (name, view) in enumerate(
                     (
                         ("Source · clear from F029", revealed),
-                        ("Auto Remove", pixels),
+                        ("LTX Clean Plate", pixels),
                         ("Original clean frame", truth),
                     )
                 ):
@@ -281,7 +237,7 @@ def report():
         draw = ImageDraw.Draw(board)
         for i, (name, pixels) in enumerate(panels):
             l, t = 10 + (i % 3) * 366, 6 + (i // 3) * 303
-            draw.text((l, t), name, font=LABEL, fill=ACCENT if name == "Auto Remove" else INK)
+            draw.text((l, t), name, font=LABEL, fill=ACCENT if name == "LTX Clean Plate" else INK)
             board.paste(
                 Image.fromarray(pixels).resize((354, 265), Image.Resampling.LANCZOS), (l, t + 28)
             )
@@ -292,9 +248,9 @@ def report():
             fill=SOFT,
         )
         boards.append(board)
-    encode(boards, DEST / "slight-motion.mp4")
-    encode(reveal_boards, DEST / "slight-reveal.mp4")
-    boards[6].save(DEST / "slight-motion.jpg", quality=94, subsampling=0)
+    encode(boards, DEST / "slight-motion-ltx.mp4")
+    encode(reveal_boards, DEST / "slight-reveal-ltx.mp4")
+    boards[6].save(DEST / "slight-motion-ltx.jpg", quality=94, subsampling=0)
     metrics = {
         k: {
             "pixel_frames": s["samples"],
@@ -303,11 +259,11 @@ def report():
             "temporal_residual_mae": round(s["temporal"] / (3 * s["pairs"]), 2),
             "changed_outside": 0,
             "prompt": CASES[k][1],
-            "anchor_frames": records[k].get("anchor_frames"),
+            "model_id": records[k].get("model_id"),
         }
         for k, s in stats.items()
     }
-    (DEST / "slight-motion.json").write_text(json.dumps(metrics, indent=2) + "\n")
+    (DEST / "slight-motion-ltx.json").write_text(json.dumps(metrics, indent=2) + "\n")
     print(metrics)
 
 

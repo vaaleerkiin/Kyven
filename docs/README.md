@@ -17,7 +17,7 @@ Use **LTX Alpha Gen** for a first roto pass, **LTX Clean Plate** to remove a mas
 | --- | --- | --- |
 | An object matte | [Segment](SEGMENT.md) | Place a positive point and inspect **Alpha** on one frame. Use SAM 2 tracking to follow the object through the shot. |
 | A first roto pass from RGB video | [LTX Alpha Gen](LTX_ALPHA.md) | Play the matte in **Alpha** and inspect hands, hair and motion blur. |
-| A clean background behind a masked object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Use **LTX Clean Plate** for a single LTX frame. Try **Auto Remove** on a range that reveals the background. Include the object's shadow in the mask. |
+| A clean background behind a masked object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Mask the object and its shadow. Render one frame or a range with the same LTX model. Include any frames that reveal the background. |
 | A preview of a replacement or addition | [LTX Inpaint (Beta)](LTX_INPAINT.md) | Mask the edit and describe the result. Inspect the shape and color after occlusions. |
 | A soft edge from an existing matte | [Refine](REFINE.md) | Inspect **Trimap**. Gray should cover the uncertain edge. If Segment already supplies an Edge Guide, turn off **Generate Trimap from Mask**. |
 | A clean plate | [Inpaint](INPAINT.md) | Supply the removal region in Mask alpha. Compare **Result** with Source along the boundary. |
