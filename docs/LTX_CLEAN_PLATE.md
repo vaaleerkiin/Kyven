@@ -29,7 +29,7 @@ You can see the current source resolution beside **Show Area**. Turn it on to se
 
 **Temporal Window** defaults to 49 frames with 50% overlap. Choices include 105, 145 and 193 frames. **Custom** supports 9 to 993 frames in steps of eight. Longer windows need more GPU memory.
 
-**Match Source Plate** defaults to **1**. Kyven restores photographed texture where aligned observations agree. On a single frame, it uses spatial edge matching. Set the control to **0** to see the underlying generation. Changing this strength reuses the LTX generation from cache.
+**Match Source Plate** defaults to **1**. Kyven restores photographed texture where aligned observations agree. If something moves behind the mask, Kyven checks the visible part against nearby frames and keeps the LTX fill where the motion differs. On a single frame, it uses spatial edge matching. Set the control to **0** to see the underlying generation. Changing this strength reuses the LTX generation from cache.
 
 The standard Windows installer supplies OpenCV for registration. If OpenCV is unavailable, Kyven uses spatial edge matching.
 

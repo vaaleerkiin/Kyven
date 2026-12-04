@@ -77,6 +77,30 @@ def test_camera_cut_prevents_cross_shot_source_samples():
     assert matcher.groups[0] == matcher.groups[2] != matcher.groups[3] == matcher.groups[5]
 
 
+def test_passing_car_keeps_the_current_fill_while_static_background_recovers():
+    cv = pytest.importorskip("cv2")
+    rng = np.random.default_rng(16)
+    background = cv.GaussianBlur(rng.uniform(.15, .55, (144, 360, 3)).astype(np.float32), (3, 3), .7)
+    empty = np.zeros(background.shape[:2], np.float32)
+    frames = {f: ({}, channels(background), empty) for f in range(4)}
+    scene = background.copy()
+    scene[48:88, 16:120] = [.65, .05, .025]
+    mask = empty.copy()
+    mask[36:104, 92:140] = 1
+    mask[42:96, 252:290] = 1
+    source = scene.copy()
+    source[mask > 0] = [.02, .75, .1]
+    frames[4] = ({}, channels(source), mask)
+    raw = scene.copy()
+    raw[42:96, 252:290] = .65
+    result = channels(raw)
+    matcher = plate_match.PlateMatcher(frames.__getitem__, 0, 4, (360, 144), CancellationToken())
+    matcher.apply(4, frames[4][1], result, mask, 1)
+    out = np.stack(list(result.values()), axis=2)
+    np.testing.assert_allclose(out[56:80, 94:114], scene[56:80, 94:114], atol=.002)
+    assert np.abs(out[50:85, 258:284] - background[50:85, 258:284]).mean() < .02
+
+
 def test_faint_moving_shadow_is_lifted_without_erasing_static_road_shadows():
     cv = pytest.importorskip("cv2")
     rng = np.random.default_rng(31)

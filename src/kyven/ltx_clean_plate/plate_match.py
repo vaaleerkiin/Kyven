@@ -124,6 +124,23 @@ def _refine_warp(cv, source_gray, warped, valid, outside, feature_valid=None):
     return corrected, coverage > .999
 
 
+def _locally_aligned(cv, source, donor, known, valid):
+    """Keep a donor where the nearby exposed footage supports its camera motion."""
+    stride = 4
+    clear = known[::stride, ::stride]
+    difference = np.max(np.abs(_tone(source[::stride, ::stride]) - _tone(donor[::stride, ::stride])), axis=2)
+    # Ignore isolated differences in grain. A passing vehicle disagrees over a patch.
+    mismatch = cv.blur((clear & (difference > .075)).astype(np.float32), (5, 5)) > .4
+    if not mismatch.any():
+        return valid
+    to_mismatch = cv.distanceTransform((~mismatch).astype(np.uint8), cv.DIST_L2, 5)
+    to_exposed = cv.distanceTransform((~clear).astype(np.uint8), cv.DIST_L2, 5)
+    # Deeper in an occlusion, the closest shared background is farther away.
+    # A distant static wall cannot validate a sample next to a moving vehicle.
+    aligned = to_mismatch > 1.5 * to_exposed + 6
+    return valid & aligned.repeat(stride, axis=0).repeat(stride, axis=1)[:valid.shape[0], :valid.shape[1]]
+
+
 class PlateMatcher:
     def __init__(self, read, first, last, size, token):
         self.read, self.first, self.last, self.token = read, first, last, token
@@ -207,7 +224,9 @@ class PlateMatcher:
             bias = np.median(samples, axis=0)
             if np.median(np.max(np.abs(_tone(source[known][::4]) - _tone(warped[known][::4] + bias)), axis=1)) > .055:
                 continue
-            candidates.append(warped + bias.astype(np.float32))
+            aligned = warped + bias.astype(np.float32)
+            valid = _locally_aligned(cv, source, aligned, known, valid)
+            candidates.append(aligned)
             validity.append(valid)
         return candidates, validity
 
