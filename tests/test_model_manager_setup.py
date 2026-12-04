@@ -5,7 +5,9 @@ import io
 import json
 import os
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -83,6 +85,25 @@ def test_manager_uses_current_runtime_requirements_with_an_older_server(offline,
     assert ready and models[0]["runtime"] == "core"
 
 
+def test_model_list_outlives_the_short_startup_health_probe():
+    from kyven_nuke.client import NukeKyvenClient
+
+    class ColdCatalog(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/v1/models"
+            time.sleep(.08)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"models": [{"model_id": "ltx-2.5-inpaint"}]}')
+
+    with HTTPServer(("127.0.0.1", 0), ColdCatalog) as server:
+        worker = threading.Thread(target=server.handle_request, daemon=True)
+        worker.start()
+        client = NukeKyvenClient(f"http://127.0.0.1:{server.server_port}", "fixture", timeout_seconds=.02)
+        assert client.models() == [{"model_id": "ltx-2.5-inpaint"}]
+        worker.join(timeout=2)
+
+
 @pytest.mark.parametrize("needs_core", [False, True])
 def test_components_only_installs_dependencies_without_model_download(monkeypatch, needs_core):
     nuke = FakeNuke()
@@ -107,6 +128,43 @@ def test_core_install_reopens_the_manager(monkeypatch):
     monkeypatch.setattr(manager, "show_model_manager", lambda: opened.append(True))
     manager._finish_runtime("core", {"core_runtime": True, "display_name": "Base Runtime"})
     assert opened == [True]
+
+
+@pytest.mark.parametrize("failure", ["operation", "submit", "old-server", "cancelled"])
+def test_ltx_install_recovery_keeps_precision_and_discards_token(monkeypatch, failure):
+    mid = "ltx-2.5-inpaint"
+    model = {"model_id": mid, "display_name": "LTX Inpaint (Beta)", "runtime": "ltx"}
+    nuke = FakeNuke()
+    monkeypatch.setattr(manager, "_nuke", lambda: nuke)
+    monkeypatch.setattr(manager, "threading", SimpleNamespace(Thread=ImmediateThread))
+    recovery = []
+    monkeypatch.setattr(manager, "_ltx_install", lambda model, **options: recovery.append(options))
+    submitted = []
+
+    def submit(key, **settings):
+        assert key == mid and settings["precision"] == "bf16"
+        submitted.append(key)
+        if failure == "submit":
+            raise RuntimeError("Server unavailable")
+        return "install"
+
+    client = SimpleNamespace(
+        models=lambda: [dict(model) if failure == "old-server" else dict(model, precision="int8")],
+        start_model_download=submit,
+        model_operation=lambda op: {"status": "cancelled" if failure == "cancelled" else "failed",
+                                    "message": "Download interrupted"},
+    )
+    monkeypatch.setattr(manager, "ensure_server", lambda: client)
+    settings = {"source": "/models/ltx", "precision": "bf16", "hf_token": "hf_fixture", "download_missing": True}
+    manager._start_operation("download", model, ltx_setup=settings)
+    assert not settings and mid not in manager._tasks
+    assert submitted == ([] if failure == "old-server" else [mid])
+    if failure == "cancelled":
+        assert not recovery
+    else:
+        assert len(recovery) == 1
+        assert recovery[0]["manual"] and recovery[0]["precision"] == "bf16"
+        assert recovery[0]["source"] == "/models/ltx" and "hf_fixture" not in repr(recovery)
 
 
 def test_missing_base_is_installed_and_then_verified(offline, monkeypatch):

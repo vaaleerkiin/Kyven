@@ -53,10 +53,29 @@ ADAPTERS = {
                                Path(runtime.INPAINT_ADAPTER).name, 1308778338,
                                "73dd0841c0d4f0eb26fb1f017781b841b2752021944ac5ecefe57917f6dae6b5"),
 }
+ALTERNATE_TRANSFORMERS = {
+    "nvfp4": Weight(BASE, BASE_REV, runtime.TRANSFORMERS["nvfp4"], 18721548408,
+                    "4b94231e734c1950f8f6826cb8bd8715d94be5b3e04f8256ee060c5bc3886c30"),
+    "bf16": Weight(BASE, BASE_REV, runtime.TRANSFORMERS["bf16"], 42018190584,
+                   "31eb3cad89b9e54e99dd3baf286f70825ac4f6c660a70d9184d895be76d7bff4"),
+}
 
 
-def weights(model_id):
-    return {**COMMON, "adapter": ADAPTERS[model_id]}
+def weights(model_id, precision=runtime.DEFAULT_PRECISION):
+    runtime.validate_precision(precision)
+    return {**COMMON, "transformer": ALTERNATE_TRANSFORMERS.get(precision, COMMON["transformer"]),
+            "adapter": ADAPTERS[model_id]}
+
+
+def selected_precision(models_dir, model_id):
+    try:
+        config = json.loads(runtime.manifest(models_dir, model_id).read_text(encoding="utf-8"))
+        precision = config.get("precision")
+        if isinstance(precision, str) and precision in runtime.TRANSFORMERS:
+            return precision
+    except (OSError, ValueError, AttributeError):
+        pass
+    return runtime.DEFAULT_PRECISION
 
 
 def managed_models(models_dir):
@@ -75,21 +94,31 @@ def preferred_source(models_dir, model_id):
     return str(path if path.is_absolute() and path.is_dir() else managed_models(models_dir))
 
 
-def _candidates(source, models_dir, model_id):
-    local = runtime.local_paths(source, model_id)
-    targets = runtime.local_paths(managed_models(models_dir), model_id)
-    return {role: tuple(dict.fromkeys((path, targets[role]))) for role, path in local.items()}
+def _candidates(source, models_dir, model_id, precision):
+    storage = managed_models(models_dir)
+    candidates = {}
+    for role, filename in runtime.files_for(model_id, precision).items():
+        names = [filename]
+        if role == "encoder":
+            names.append(filename.replace("-v2.", "."))
+        destination = storage / names[-1]
+        paths = dict.fromkeys(folder / name for folder in (source, storage) for name in names)
+        paths.pop(destination, None)
+        candidates[role] = (*paths, destination)
+    return candidates
 
 
-def file_rows(source, model_id, models_dir):
-    candidates = _candidates(Path(source or managed_models(models_dir)), models_dir, model_id)
+def file_rows(source, model_id, models_dir, precision=runtime.DEFAULT_PRECISION):
+    candidates = _candidates(Path(source or managed_models(models_dir)), models_dir, model_id, precision)
     rows = []
-    for role, weight in weights(model_id).items():
+    for role, weight in weights(model_id, precision).items():
         paths = candidates[role]
         existing = next((p for p in paths if p.is_file() and p.stat().st_size == weight.size), None)
         state = "present" if existing else "repair" if paths[-1].is_file() else "download"
-        rows.append({"role": role, "destination": str(existing or paths[-1]), "size": weight.size,
-                     "state": state, "url": weight.url("blob"), "access_url": f"https://huggingface.co/{weight.repo}"})
+        rows.append({"role": role, "destination": str(paths[-1]), "found": str(existing) if existing else None,
+                     "size": weight.size,
+                     "state": state, "url": weight.url("blob"), "download_url": weight.url("resolve"),
+                     "access_url": f"https://huggingface.co/{weight.repo}"})
     return rows
 
 
@@ -154,8 +183,10 @@ def _verified(path, weight, previous):
     return cached_file_sha256(path) == weight.sha256
 
 
-def install_bundle(models_dir, model_id, source=None, *, download_missing=False, token=None, report=None, cancelled=None):
+def install_bundle(models_dir, model_id, source=None, *, download_missing=False, token=None, report=None, cancelled=None,
+                   precision=None):
     """Reuse verified local weights. Install missing components into Kyven-owned directories."""
+    precision = selected_precision(models_dir, model_id) if precision is None else runtime.validate_precision(precision)
     source = Path(source or preferred_source(models_dir, model_id))
     if not source.is_absolute() or (source != managed_models(models_dir) and not source.is_dir()):
         raise KyvenError(ErrorCode.INVALID_REQUEST, "Choose an existing weights folder or use Kyven storage.")
@@ -164,9 +195,9 @@ def install_bundle(models_dir, model_id, source=None, *, download_missing=False,
     check_cancelled(cancelled)
     shared = _shared_worker(models_dir, model_id)
     previous = {p: shared["assets"][k] for k, p in runtime.weight_paths(shared).items()} if shared else {}
-    expected = weights(model_id)
+    expected = weights(model_id, precision)
     paths, missing = {}, []
-    for role, choices in _candidates(source, models_dir, model_id).items():
+    for role, choices in _candidates(source, models_dir, model_id, precision).items():
         check_cancelled(cancelled)
         report(.01, f"Checking {choices[0].name}")
         found = next((p for p in choices if _verified(p, expected[role], previous.get(p))), None)
@@ -175,7 +206,8 @@ def install_bundle(models_dir, model_id, source=None, *, download_missing=False,
             missing.append(role)
     if missing and not download_missing:
         raise KyvenError(ErrorCode.MODEL_NOT_FOUND, "Missing or unverified LTX weights.",
-                         "\n".join(str(paths[role]) for role in missing), True, "Open Model Manager and click Install.")
+                         "\n".join(f"{expected[role].url('blob')}\n{paths[role]}" for role in missing), True,
+                         "Open Manual Setup in Model Manager. Save each missing file to the folder shown, then click Verify Local Files.")
     if missing:
         token = token or os.environ.get("HF_TOKEN")
         report(.02, "Checking access to the selected Hugging Face models")
@@ -200,4 +232,5 @@ def install_bundle(models_dir, model_id, source=None, *, download_missing=False,
     check_cancelled(cancelled)
     report(.90, "Preparing Python bytecode and the empty prompt")
     return runtime.link(models_dir, source, core, python, model_id=model_id, shared=shared, paths=paths,
-                        expected={k: (v.size, v.sha256) for k, v in expected.items()}, cancelled=cancelled)
+                        expected={k: (v.size, v.sha256) for k, v in expected.items()}, cancelled=cancelled,
+                        precision=precision)

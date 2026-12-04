@@ -94,7 +94,7 @@ class KyvenClient:
 
     def start_model_download(self, model_id: str, *, source: str | None = None,
                              license_accepted: bool = False, download_missing: bool = False,
-                             hf_token: str | None = None) -> str:
+                             hf_token: str | None = None, precision: str | None = None) -> str:
         payload: dict[str, Any] = {"model_id": model_id}
         if source is not None:
             payload["source"] = source
@@ -104,6 +104,8 @@ class KyvenClient:
             payload["download_missing"] = True
         if hf_token:
             payload["hf_token"] = hf_token
+        if precision is not None:
+            payload["precision"] = precision
         response = self._request("POST", "/v1/models/download", payload)
         return str(response["operation_id"])
 

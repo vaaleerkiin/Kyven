@@ -1,0 +1,27 @@
+{
+  "frame": 27,
+  "selected_pixels": 16108,
+  "request_prompt": "",
+  "inside_opaque_mask": {
+    "Input with cone": {
+      "orange_pixels": 5019,
+      "mean_absolute_rgb_error_8bit": 39.93
+    },
+    "LTX Clean Plate": {
+      "orange_pixels": 4983,
+      "mean_absolute_rgb_error_8bit": 35.93
+    },
+    "LTX Inpaint": {
+      "orange_pixels": 479,
+      "mean_absolute_rgb_error_8bit": 15.51
+    },
+    "Kyven Inpaint \u00b7 Big-LaMa": {
+      "orange_pixels": 0,
+      "mean_absolute_rgb_error_8bit": 4.11
+    },
+    "Original clean plate": {
+      "orange_pixels": 0,
+      "mean_absolute_rgb_error_8bit": 0.0
+    }
+  }
+}

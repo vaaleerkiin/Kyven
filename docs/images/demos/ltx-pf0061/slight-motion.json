@@ -1,0 +1,49 @@
+{
+  "blank": {
+    "pixel_frames": 275751,
+    "rgb_mae": 8.28,
+    "first_eight_rgb_mae": 8.37,
+    "temporal_residual_mae": 2.75,
+    "changed_outside": 0,
+    "prompt": "",
+    "anchor_frames": null
+  },
+  "instruction": {
+    "pixel_frames": 275751,
+    "rgb_mae": 8.54,
+    "first_eight_rgb_mae": 8.66,
+    "temporal_residual_mae": 2.71,
+    "changed_outside": 0,
+    "prompt": "Remove the masked object and reconstruct the empty background. Keep the original camera movement and lighting.",
+    "anchor_frames": null
+  },
+  "description": {
+    "pixel_frames": 275751,
+    "rgb_mae": 6.64,
+    "first_eight_rgb_mae": 6.55,
+    "temporal_residual_mae": 2.47,
+    "changed_outside": 0,
+    "prompt": "Empty grass verge, curb and gray asphalt parking lot. The white parking lines continue across the road in daylight.",
+    "anchor_frames": null
+  },
+  "auto": {
+    "pixel_frames": 275751,
+    "rgb_mae": 4.72,
+    "first_eight_rgb_mae": 4.72,
+    "temporal_residual_mae": 1.96,
+    "changed_outside": 0,
+    "prompt": "",
+    "anchor_frames": [
+      21
+    ]
+  },
+  "reveal": {
+    "pixel_frames": 130228,
+    "rgb_mae": 2.19,
+    "first_eight_rgb_mae": 2.19,
+    "temporal_residual_mae": 1.84,
+    "changed_outside": 0,
+    "prompt": "",
+    "anchor_frames": []
+  }
+}

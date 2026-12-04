@@ -251,9 +251,9 @@ def show_model_manager(model_id=None):
     _start_operation("remove", model)
 
 
-def _ltx_install(model):
+def _ltx_install(model, **options):
     from kyven_nuke.ltx_models import choose_install
-    setup = choose_install(model)
+    setup = choose_install(model, **options)
     if setup:
         _start_operation("download", model, ltx_setup=setup)
 
@@ -261,6 +261,7 @@ def _ltx_install(model):
 def _start_operation(action, model, source=None, ltx_setup=None):
     nuke = _nuke()
     key = str(model["model_id"])
+    recovery = ({k: ltx_setup.get(k) for k in ("source", "precision")} if ltx_setup else None)
     with _tasks_lock:
         if key in _tasks:
             nuke.message(f"An operation for {model['display_name']} is already running.")
@@ -310,6 +311,10 @@ def _start_operation(action, model, source=None, ltx_setup=None):
             client = ensure_server()
             if ltx_setup:
                 try:
+                    if ltx_setup.get("precision", "int8") != "int8" and not any(
+                        entry["model_id"] == key and "precision" in entry for entry in client.models()
+                    ):
+                        raise RuntimeError("Restart Kyven Server to use the new transformer precision choices.")
                     operation_id = client.start_model_download(key, **ltx_setup)
                 finally:
                     ltx_setup.clear()
@@ -338,12 +343,15 @@ def _start_operation(action, model, source=None, ltx_setup=None):
                     break
                 time.sleep(0.2)
             nuke.executeInMainThread(
-                _finish_operation, args=(key, model, operation, runtime_changed)
+                _finish_operation, args=(key, model, operation, runtime_changed, recovery)
             )
         except RuntimeInstallCancelled:
             nuke.executeInMainThread(_finish_cancelled, args=(key,))
         except Exception as exc:  # noqa: BLE001
-            nuke.executeInMainThread(_finish_error, args=(key, str(exc)))
+            nuke.executeInMainThread(_finish_error, args=(key, str(exc), model, recovery))
+        finally:
+            if ltx_setup:
+                ltx_setup.clear()
 
     threading.Thread(target=work, name=f"kyven-model-{action}", daemon=True).start()
 
@@ -371,7 +379,7 @@ def _finish_runtime(key, model):
         show_model_manager()
 
 
-def _finish_operation(key, model, operation, runtime_changed=False):
+def _finish_operation(key, model, operation, runtime_changed=False, recovery=None):
     with _tasks_lock:
         _tasks.pop(key, None)
     nuke = _nuke()
@@ -392,13 +400,19 @@ def _finish_operation(key, model, operation, runtime_changed=False):
         lines.extend(("", f"Technical detail: {detail}"))
     if suggested:
         lines.extend(("", suggested))
-    nuke.message("\n".join(lines))
+    if recovery and operation["status"] == "failed":
+        _ltx_install(model, **recovery, manual=True, failure="\n".join(lines))
+    else:
+        nuke.message("\n".join(lines))
 
 
-def _finish_error(key, message):
+def _finish_error(key, message, model=None, recovery=None):
     with _tasks_lock:
         _tasks.pop(key, None)
-    _nuke().message(f"Kyven Model Manager failed:\n{message}")
+    if recovery:
+        _ltx_install(model, **recovery, manual=True, failure=message)
+    else:
+        _nuke().message(f"Kyven Model Manager failed:\n{message}")
 
 
 def _finish_cancelled(key):

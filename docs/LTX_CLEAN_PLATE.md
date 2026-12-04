@@ -1,18 +1,77 @@
 # LTX Clean Plate
 
-**Kyven → LTX → Clean Plate** reconstructs the background behind people or vehicles in a shot. Connect the plate to **Source** and a soft roto or generated matte to **Mask**. A disconnected Mask uses the alpha of Source. White selects the edit, black keeps Source, and fractional values feather the result.
+**Kyven → LTX → Clean Plate** removes a masked subject across a shot. Connect the video to **Source**, connect the animated alpha to **Mask**, leave **Fill Method** on **Auto Remove**, and press **Process Frame Range**. A new node needs no prompt. Include frames that reveal the background, even when the object has already left the screen. **Output → Source** compares the result with the input.
 
-Describe the empty background in **Empty Scene**. For example, “An empty platform with the tiled wall, timetable and station lights in their original positions.” Click **Process Frame Range**. **Output → Source** compares against the original. **Refresh Frames** picks up upstream pixel edits.
+White covers what should disappear, including motion blur, contact shadows and any reflections you want to remove. Feather onto clean surroundings. Black preserves the source exactly. A disconnected Mask uses Source alpha. For opaque footage, connect a separate object matte. **Refresh Frames** picks up upstream pixel edits.
 
-**Crop to Input Alpha** limits the model’s reference video to one rectangle covering the moving mask over the selected range. **Context Padding** adds 128 source pixels on each side by default. The mask still limits the edit on every individual frame with the crop switched off. The model generates RGB from its video reference and scene description. Kyven enforces the edit boundary when it composites the prediction in linear light.
+Results depend on the shot. Play the removal and look along the moving silhouette for a halo or leftover shadow. Exact lettering, painted lines and hidden texture are easiest to recover when another frame shows them clearly.
 
-Small regions retain their native pixel grid. The worker pads to the LTX grid and strips the padding before compositing. The default temporal window is 49 frames with 50% overlap. **Working Long Edge** defaults to a maximum of 1920. A completely empty mask passes the shot through without starting an inference worker.
+The tip under **Fill Method** tells you what to do next. Open **Guide** for the steps to remove an object, handle a moving shot or fix a leftover shadow. It also shows when to switch to **Inpaint** to add or replace an object. [View the Guide tab in Nuke](images/nodes/ltx-clean-plate-guide.png)
+
+## Choose a method for the shot
+
+| What the camera sees | Start with | What to check |
+|---|---|---|
+| A still image, a wire on a wall or a cup on a desk | **Auto Remove**, current frame | Big-LaMa fills the covered surface. Inspect straight edges, texture and the shadow. |
+| A slight pan or handheld drift, with a cup covering the same area throughout | **Auto Remove**, frame range | Kyven aligns a repaired reference to the moving surface. Look for grain or edges sliding relative to the table. |
+| A person walks past, or someone lifts the cup and the table becomes visible | **Auto Remove**, including the uncovered frames | Kyven can recover the photographed grain, curb or markings from those frames. An empty matte passes its original frame through. |
+| A hand passes in front of the item you want to erase | **Auto Remove** with the hand cut out of the removal matte | Keep the hand and its blurred edge outside the edit where they cross the item. |
+| A large camera move separates a near railing from a distant wall | Try **Auto Remove** and inspect straight edges in motion | If the two depths slide against each other, split the matte by surface and align a clean reference to each plane. |
+| The hidden background moves independently, such as rippling water or blowing fabric | Try **Describe Background** | Describe the contents and motion inside the hole, for example “small ripples moving left across dark water.” Review the motion across the entire range. |
+| Exact lettering or a unique pattern is hidden throughout | Use a photographed clean reference from another take and align it in Nuke | A generated fill can suggest plausible detail. Exact letters and patterns need a reference. |
+| An object should change or a new object should appear | **LTX → Inpaint (Beta)** | Mask the edit and describe the desired object or material. Leave **Recover Background** at 0. |
+
+**Auto Remove** estimates camera motion from visible pixels. It first tries a registered, unobstructed reference from the shot. Where a surface stays hidden, it uses Big-LaMa to paint a keyframe and projects that reference directly into later frames. It checks the exposed pixels around the edit before reusing a patch. A cut, loss of coverage or failed registration starts a new fill. Nearby unmasked samples from other frames can also restore parts of the matte. The completion status shows the number of inpainted keyframes and aligned frames.
+
+**Describe Background** runs the mask-conditioned LTX Inpaint adapter. Use **Empty Scene** for a short description of the material, structure or movement behind the subject. In the 17-frame cone test, a general removal instruction left a post on the lawn. A specific grass, curb and asphalt description cleared it. Lightricks also recommends describing the masked region to reduce unwanted duplicates. [Controlled motion comparison](EXAMPLES.md#slight-camera-motion) · [Lightricks prompting guide](https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting#prompting)
+
+**LTX Clean Plate** selects the original RGB-conditioned clean-plate adapter. Kyven applies the user matte during source matching and compositing. Existing Nuke groups open in this mode so saved shots retain their original render settings. [Single-frame comparison against Big-LaMa](EXAMPLES.md#single-frame-removal-with-only-a-mask)
+
+**Crop to Input Alpha** is enabled on new nodes. It limits inference to one rectangle covering the moving mask over the selected range. **Context Padding** adds 128 source pixels on each side by default. Kyven composites at the original resolution in linear light.
+
+Small regions retain their native pixel grid. **Working Long Edge** defaults to a maximum of 1920. The two LTX methods pad the input to the model grid and strip the padding before compositing. Their default temporal window is 49 frames with 50% overlap. A completely empty mask passes the shot through without starting an inference worker.
+
+The LTX methods expose **Match Source Plate**, default **1**. Kyven restores photographed texture where registered observations agree. A single-frame LTX request uses spatial edge matching. Set the control to **0** to see the underlying generation. Changing this strength reuses the LTX generation from cache. Auto Remove handles the matching internally.
+
+The standard Windows installer supplies OpenCV for registration. Without OpenCV, Auto Remove fills individual masked frames, and the LTX methods use spatial edge matching.
+
+## Removing a runner
+
+[![The original runner, the animated removal mask and the reconstructed parking lot](images/demos/ltx-pf0061/clean-plate.jpg)](images/demos/ltx-pf0061/clean-plate.mp4)
+
+The runner crosses the curb, tree trunks and parking lines as the camera pans. The edit matte includes the moving hands, both shoes and the area of contact with the asphalt. Auto Remove fills seven keyframes and tracks the other 42. Both Auto Remove and the source-matched LTX method reveal the playground roof and parking stripe at frame 45. [Watch both methods on the same 49 frames](images/demos/ltx-pf0061/runner-auto.mp4)
+
+[![Original plate, previous Clean Plate and source-matched result in motion](images/demos/ltx-pf0061/plate-match.webp)](images/demos/ltx-pf0061/plate-match.mp4)
+
+[Play the matching comparison at source speed](images/demos/ltx-pf0061/plate-match.mp4) · [Watch the full 1920 × 1080 result](images/demos/ltx-pf0061/clean-plate-hd.mp4)
+
+The moving penumbra extends beyond the runner’s shoes. The final input combines the body matte with a soft pavement matte. The shadow comparison holds the cleaned runner constant and toggles only the additional pavement coverage. The downloadable sequence contains one full-frame, alpha-only EXR for each frame 21–69. Connect a Nuke Read of this sequence to **Mask**. [Compare the cast shadow](images/demos/ltx-pf0061/cast-shadow.mp4) · [Download the Nuke matte](images/demos/ltx-pf0061/runner-and-shadow-matte.zip)
+
+[Play the Clean Plate result](images/demos/ltx-pf0061/clean-plate.mp4) · [Play the same removal with Inpaint](images/demos/ltx-pf0061/remove.mp4) · [Capture settings](EXAMPLES.md#parking-lot-chase)
 
 ## Model Manager
 
-On a Windows x64 workstation with a compatible NVIDIA driver, open **Model Manager…**, paste a Hugging Face read token, and click **Install**. Leave **Existing weights folder** empty for a new installation. Kyven checks access to the required repositories and installs its own Python, CUDA PyTorch and LTX compute libraries. It downloads the missing weights to the Kyven models directory under `ltx/`. The button also accepts a token supplied to the server through `HF_TOKEN`.
+**Model Manager…** opens the model for the selected method. **Auto Remove** uses **Big-LaMa Native** when a fill is needed. **Describe Background** uses the **LTX Inpaint** adapter. **LTX Clean Plate** uses the original **Clean Plate** adapter. A mask-only job can use an existing Big-LaMa installation independently of the LTX runtime. Processing a shot uses local weights.
 
-If you already have weights, select their folder. Kyven reads matching files in place and shows the actual path and Hugging Face link for each file. A complete library needs no token. Alpha Gen and Clean Plate share the transformer, encoder, VAE and worker. Each node has its own adapter. **Remove Selected** unlinks that node and keeps the weights on disk.
+To install either LTX method on a Windows x64 workstation with a compatible NVIDIA driver, open **Model Manager…**, paste a Hugging Face read token, and click **Install**. Leave **Existing weights folder** empty for a new installation. Kyven checks access to the required repositories and installs its own Python, CUDA PyTorch and LTX compute libraries. It downloads the missing weights to the Kyven models directory under `ltx/`. The button also accepts a token supplied to the server through `HF_TOKEN`.
+
+If you already have weights, select their folder. Kyven reads matching files in place. A complete library needs no token. The three LTX tools reuse the same encoder, video VAE, worker and any matching transformer. Each tool has its own adapter. **Remove Selected** unlinks that tool and keeps the weights on disk.
+
+**Transformer precision** selects the transformer for this tool. The sizes below are for that file on disk. The dialog also shows the total size of all missing weights.
+
+| Choice | Transformer file | Render verification |
+| --- | ---: | --- |
+| INT8 ConvRot (default) | 21.5 GB | Used for the Nuke renders on this site |
+| NVFP4 (4-bit) | 18.7 GB | File and installer selection checked. GPU render untested. |
+| BF16 (16-bit) | 42.0 GB | File and installer selection checked. GPU render untested. |
+
+Choose the same precision in multiple tools to share the file. Changing the selection takes effect when installation succeeds. The selector uses the distilled LTX 2.5 transformers. [Official transformer files](https://huggingface.co/Lightricks/LTX-2.5/tree/69ecadd4932572caf956135d41cbcdbd697aa442/diffusion_models)
+
+**Manual Setup** opens automatically after an installation error. You can also select it yourself.
+
+1. Follow **Model access** to sign in and request access if needed. Use **Download file** or **File page** for each missing file.
+2. Click the folder next to the file and save it there with the exact filename shown. Under Kyven's models folder the four locations are `ltx/diffusion_models/`, `ltx/text_encoders/`, `ltx/vae/` and `ltx/loras/`.
+3. Click **Verify Local Files**. Kyven checks the file sizes and SHA-256 hashes, prepares its private worker and registers the model. A fresh worker installation needs internet even when all weights are on disk.
 
 The token is used for one installation. For a gated repository, request access on its model page with the same account. [Base weights](https://huggingface.co/Lightricks/LTX-2.5) · [Clean Plate adapter](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Clean-Plate) · [Hugging Face gated access](https://huggingface.co/docs/hub/models-gated)
 
@@ -20,6 +79,7 @@ For command-line setup with `HF_TOKEN` supplied to the server environment, run t
 
 ```powershell
 .\.venv\Scripts\kyven.exe ltx-clean-plate --install
+.\.venv\Scripts\kyven.exe ltx-inpaint --install --precision nvfp4
 .\.venv\Scripts\kyven.exe ltx-clean-plate --status
 ```
 
@@ -35,10 +95,13 @@ Submit an authenticated `POST /v1/jobs/ltx-clean-plate` request, or run `kyven l
   "first_frame": 1001,
   "last_frame": 1049,
   "fps": 24,
-  "prompt": "The empty station platform with its original lighting.",
+  "fill_method": "auto",
   "crop_mode": "auto",
-  "context_padding": 128
+  "context_padding": 128,
+  "plate_match": 1.0
 }
 ```
+
+Set `fill_method` to `auto` for tracked mask-only removal, `described` for mask-conditioned LTX video with a background `prompt`, or `ltx` for the original adapter. Omitting the field preserves the original API behavior. Auto results include `anchor_frames`, `photographed_frames` and `tracked_frames`. LTX window and seed settings apply to the two LTX methods.
 
 The result includes the full-resolution `output_pattern`, a binary `support_pattern`, the processing rectangle, and the temporal window count. The output EXR preserves Source alpha, auxiliary channels, format and HDR values outside the mask. Nuke uses the binary support to copy the already feathered RGB over the live Source, preserving the original pixels outside the edit even across color-space transforms. The default prompt and custom prompts use a cache keyed by encoder and text after their first use.

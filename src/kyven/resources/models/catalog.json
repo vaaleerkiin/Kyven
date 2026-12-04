@@ -375,7 +375,7 @@
     {
       "model_id": "ltx-2.5-inpaint",
       "task": "ltx_inpaint",
-      "display_name": "LTX 2.5 Inpaint",
+      "display_name": "LTX 2.5 Inpaint (Beta)",
       "provider": "ltx",
       "config": "",
       "filename": "loras/ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors",

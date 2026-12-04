@@ -7,6 +7,28 @@ from pathlib import Path
 import pytest
 
 
+def test_real_nuke_ltx_model_manager_widgets():
+    executable = os.environ.get("KYVEN_NUKE_EXECUTABLE")
+    if not executable:
+        pytest.skip("Set KYVEN_NUKE_EXECUTABLE for licensed Nuke integration checks")
+    script = Path(__file__).parent / "nuke/ltx_model_dialog.py"
+    result = subprocess.run([executable, "--nukex", "-i", "--tg", str(script)],
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, capture_output=True, text=True, errors="replace",
+        timeout=60, check=False, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    assert result.returncode == 0 and "LTX Model Manager Qt checks passed" in result.stdout, result.stdout + result.stderr
+
+
+def test_real_nuke_clean_plate_guide_and_saved_groups():
+    executable = os.environ.get('KYVEN_NUKE_EXECUTABLE')
+    if not executable:
+        pytest.skip('Set KYVEN_NUKE_EXECUTABLE for licensed Nuke integration checks')
+    script = Path(__file__).parent / 'nuke/ltx_clean_plate_guide.py'
+    result = subprocess.run([executable, '--nukex', '-i', '-t', str(script)],
+        capture_output=True, text=True, errors='replace', timeout=60, check=False,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_real_nuke_nodes_guidance_upgrades_and_reopen(tmp_path):
     executable = os.environ.get('KYVEN_NUKE_EXECUTABLE')
     if not executable:

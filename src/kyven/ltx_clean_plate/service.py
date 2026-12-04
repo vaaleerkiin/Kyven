@@ -69,6 +69,22 @@ def _output_hashes(folder, request, token, output_pattern):
     return hashes
 
 
+def _cached_version(root, request, token, pattern, extra=None):
+    try:
+        saved = json.loads((root / "current.json").read_text(encoding="utf-8"))
+        version = saved["version"]
+        if re.fullmatch("[0-9a-f]{32}", version):
+            folder = root / version
+            hashes = _output_hashes(folder, request, token, pattern)
+            if extra:
+                hashes.append(cached_file_sha256(folder / extra))
+            if hashes == saved["hashes"]:
+                return folder
+    except (ValueError, KeyError, TypeError, OSError):
+        pass
+    return None
+
+
 class CleanPlateService:
     model_id = runtime.CLEAN_ID
     result_pattern = RESULT
@@ -80,8 +96,81 @@ class CleanPlateService:
         self.models_dir = models_dir
 
     def run(self, request, token):
-        token.report_progress(.01, "Checking Source and edit coverage")
+        if request.fill_method == "auto":
+            from kyven.ltx_clean_plate import tracked_fill
+            return tracked_fill.run(request, token, self.registry)
+        if request.fill_method == "described":
+            from dataclasses import fields
+
+            from kyven.ltx_inpaint.request import LtxInpaintRequest
+            from kyven.ltx_inpaint.service import LtxInpaintService
+
+            settings = {f.name: getattr(request, f.name) for f in fields(request)}
+            settings["fill_method"] = "ltx"
+            directed = LtxInpaintRequest(**settings)
+            result = LtxInpaintService(self.registry, self.models_dir).run(directed, token)
+            return {**result, "fill_method": "described"}
+        if request.plate_match <= 0:
+            return self._generate(request, token)
+        from kyven.ltx_clean_plate import plate_match
+
         input_hashes = _input_hashes(request, token)
+        base = self._generate(request, token, ready=.91, input_hashes=input_hashes)
+        if base["empty_mask"]:
+            token.report_progress(1, "The original plate is ready")
+            return base
+        cv = plate_match.opencv()
+        key = _digest([base["cache_key"], "source-plate-match", request.plate_match,
+                       cached_file_sha256(Path(plate_match.__file__)), None if cv is None else cv.__version__])
+        root = request.output_dir / key
+        result = {**base, "cache_key": key, "generation_cache_key": base["cache_key"],
+                  "generation_cached": base["cached"], "generation_output_pattern": base["output_pattern"],
+                  "plate_match": request.plate_match}
+        folder = _cached_version(root, request, token, self.result_pattern)
+        cached = folder is not None
+        if not cached:
+            root.mkdir(parents=True, exist_ok=True)
+            version = uuid.uuid4().hex
+            with tempfile.TemporaryDirectory(dir=root, prefix=".match-") as work:
+                scratch = Path(work)
+                stage = scratch / "final"
+                stage.mkdir()
+                token.report_progress(.92, "Registering exposed background in the source footage")
+
+                def read(number):
+                    return _frame(request, number)
+
+                matcher = plate_match.PlateMatcher(read, request.first_frame, request.last_frame, base["source_size"], token)
+                for frame in range(request.first_frame, request.last_frame + 1):
+                    token.raise_if_cancelled()
+                    header, source, mask = read(frame)
+                    original = Path(base["output_pattern"] % frame)
+                    if mask.any():
+                        _, rgb = images.read_exr(original)
+                        matcher.apply(frame, source, rgb, mask, request.plate_match)
+                        images.write_result(stage / (self.result_pattern % frame), header, rgb)
+                    else:
+                        shutil.copyfile(original, stage / (self.result_pattern % frame))
+                    shutil.copyfile(base["support_pattern"] % frame, stage / (SUPPORT % frame))
+                    done = (frame-request.first_frame+1) / base["output_count"]
+                    token.report_progress(.93 + .065 * done, f"Matching the original plate at frame {frame}")
+                hashes = _output_hashes(stage, request, token, self.result_pattern)
+                if _input_hashes(request, token) != input_hashes:
+                    raise KyvenError(ErrorCode.INVALID_REQUEST, "The source or mask changed during plate matching.")
+                temporary = scratch / "current.json"
+                temporary.write_text(json.dumps({"version": version, "hashes": hashes}), encoding="utf-8")
+                token.raise_if_cancelled()
+                folder = root / version
+                stage.rename(folder)
+                replace_with_retry(temporary, root / "current.json")
+        token.report_progress(1, f"Matched {request.task_name} ready")
+        return {**result, "cached": cached, "output_pattern": str(folder / self.result_pattern),
+                "support_pattern": str(folder / SUPPORT)}
+
+    def _generate(self, request, token, ready=1., input_hashes=None):
+        token.report_progress(.01, "Checking Source and edit coverage")
+        if input_hashes is None:
+            input_hashes = _input_hashes(request, token)
         geom = _geometry(request, token)
         overlap, windows = request.temporal_plan(request.overlap_percent)
         config = None
@@ -100,16 +189,11 @@ class CleanPlateService:
         current = root / "current.json"
         result = {**geom, "first_frame": request.first_frame, "last_frame": request.last_frame, "cache_key": key,
                   "output_count": request.last_frame-request.first_frame+1, "temporal_windows": windows if config else 0}
-        try:
-            saved = json.loads(current.read_text(encoding="utf-8"))
-            version = saved["version"]
-            if (re.fullmatch("[0-9a-f]{32}", version)
-                    and _output_hashes(root / version, request, token, self.result_pattern) == saved["hashes"]):
-                token.report_progress(1, f"Reused the complete {request.task_name} result")
-                return {**result, "cached": True, "output_pattern": str(root/version/self.result_pattern),
-                        "support_pattern": str(root/version/SUPPORT)}
-        except (ValueError, KeyError, TypeError, OSError):
-            pass
+        folder = _cached_version(root, request, token, self.result_pattern)
+        if folder:
+            token.report_progress(ready, f"Reused the complete {request.task_name} result")
+            return {**result, "cached": True, "output_pattern": str(folder/self.result_pattern),
+                    "support_pattern": str(folder/SUPPORT)}
         root.mkdir(parents=True, exist_ok=True)
         version = uuid.uuid4().hex
         metrics = {}
@@ -157,6 +241,6 @@ class CleanPlateService:
             token.raise_if_cancelled()
             stage.rename(root/version)
             replace_with_retry(temporary, current)
-        token.report_progress(1, f"{request.task_name} ready")
+        token.report_progress(ready, f"{request.task_name} ready")
         return {**result, **metrics, "cached": False, "output_pattern": str(root/version/self.result_pattern),
                 "support_pattern": str(root/version/SUPPORT)}

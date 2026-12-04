@@ -81,16 +81,21 @@ def distributions(tmp_path, monkeypatch):
     return SimpleNamespace(models=models, data=data, public=public, steps=steps)
 
 
-def test_token_only_model_operations_install_all_adapters_and_share_the_worker(distributions, monkeypatch):
+@pytest.mark.parametrize("precision", runtime.TRANSFORMERS)
+def test_token_only_model_operations_install_all_adapters_and_share_the_worker(distributions, monkeypatch, precision):
     setup = distributions
     downloads, content = [], {}
     for model_id in assets.IDS:
-        for role, original in assets.weights(model_id).items():
+        for role, original in assets.weights(model_id, precision).items():
             payload = original.file.encode()
             weight = assets.Weight(original.repo, original.revision, original.file,
                                    len(payload), hashlib.sha256(payload).hexdigest())
-            monkeypatch.setitem(assets.ADAPTERS if role == "adapter" else assets.COMMON,
-                                model_id if role == "adapter" else role, weight)
+            if role == "adapter":
+                monkeypatch.setitem(assets.ADAPTERS, model_id, weight)
+            elif role == "transformer" and precision != runtime.DEFAULT_PRECISION:
+                monkeypatch.setitem(assets.ALTERNATE_TRANSFORMERS, precision, weight)
+            else:
+                monkeypatch.setitem(assets.COMMON, role, weight)
             content[weight.url("resolve")] = payload
 
     def open_model(request, timeout):
@@ -104,7 +109,8 @@ def test_token_only_model_operations_install_all_adapters_and_share_the_worker(d
     manager = ModelOperationManager(ModelCatalog.builtin(), setup.models, ProviderRegistry())
     try:
         for mid in (runtime.CLEAN_ID, runtime.PROVIDER_ID, runtime.INPAINT_ID):
-            operation = manager.submit("download", mid, license_accepted=True, download_missing=True, hf_token="hf_fixture")
+            operation = manager.submit("download", mid, license_accepted=True, download_missing=True,
+                                       hf_token="hf_fixture", precision=precision)
             deadline = time.monotonic() + 15
             while manager.get(operation)["status"] in {"queued", "running"} and time.monotonic() < deadline:
                 time.sleep(.025)
@@ -112,6 +118,8 @@ def test_token_only_model_operations_install_all_adapters_and_share_the_worker(d
     finally:
         manager.shutdown()
     configs = [runtime.configuration(setup.models, model_id=mid) for mid in assets.IDS]
+    assert all(cfg["precision"] == precision and runtime.weight_paths(cfg)["transformer"] ==
+               setup.models / "ltx" / runtime.TRANSFORMERS[precision] for cfg in configs)
     assert len({(cfg["python"], cfg["core"], cfg["conditioning_key"]) for cfg in configs}) == 1
     assert all(path.is_relative_to(setup.models / "ltx") for conf in configs for path in runtime.weight_paths(conf).values())
     assert set(downloads) == set(content) and len(downloads) == len(assets.COMMON) + len(assets.ADAPTERS)

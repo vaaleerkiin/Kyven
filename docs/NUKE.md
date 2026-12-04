@@ -15,7 +15,9 @@ Segment, Refine, Inpaint, Generative Fill and DLSS prepare inputs in Nuke and pr
 | Roto one frame or track through a shot | **Kyven Segment** | [Segment](SEGMENT.md) |
 | Turn a coarse mask/trimap into soft alpha | **Kyven Refine** | [Refine](REFINE.md) |
 | Remove an object and rebuild background | **Kyven Inpaint** | [Inpaint](INPAINT.md) |
-| Repaint part of a shot with an edit alpha and optional prompt | **Kyven → LTX → Inpaint** | [LTX Inpaint](LTX_INPAINT.md) |
+| Create a first-pass foreground matte from video | **Kyven → LTX → Alpha Gen** | [LTX Alpha Gen](LTX_ALPHA.md) |
+| Remove a masked object across a shot | **Kyven → LTX → Clean Plate** | [LTX Clean Plate](LTX_CLEAN_PLATE.md) |
+| Preview an addition or replacement inside an alpha | **Kyven → LTX → Inpaint (Beta)** | [LTX Inpaint (Beta)](LTX_INPAINT.md) |
 | Edit masked content using a text instruction | **Kyven Generative Fill** | [Generative Fill](GENERATIVE_FILL.md) |
 | Apply optional RTX neural reconstruction | **Kyven DLSS** | [DLSS](DLSS.md) |
 | Generate motion or smart vectors from a sequence | **WAFT SmartVector** | [WAFT](WAFT.md) |

@@ -362,6 +362,108 @@ Inputs: `0` Source, `1` Motion, `2` Depth, `3` Mask.
 | **Range First** | Range = Custom | First included frame. |
 | **Range Last** | Range = Custom | Last included frame. |
 
+## LTX Alpha Gen
+
+[Task guide](LTX_ALPHA.md)
+
+Inputs: `0` Source, `1` Mask.
+
+| Control | Initial value / action | What it does |
+| --- | --- | --- |
+| **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
+| **Output** (`output_mode`) | Source + Alpha | Copy the generated alpha onto the original plate, inspect it, or premultiply. Choices: Source + Alpha; Alpha; Cutout; Source. |
+| **Working Long Edge** (`working_size`) | 1920 | Maximum long edge after cropping. Smaller inputs keep native pixels. The model grid adds border padding. Choices: 384; 640; 960; 1280; 1920. |
+| **Crop to Input Alpha** (`crop_to_alpha`) | False | Use the union of Mask alpha over the range, or Source alpha if Mask is disconnected. |
+| **Context Padding (px)** (`context_padding`) | 128.0 | Source pixels to include around the shot's alpha bounds. |
+| **Temporal Window** (`temporal_window`) | 57 | Frames per overlapping guide and sampling window. The full range shares one noise field. Choices: 9; 17; 25; 33; 41; 49; 57. |
+| **Temporal Overlap** (`temporal_overlap`) | 50% | Minimum overlap on the latent time grid. 25% can use fewer windows on long shots. A range that fits in one window is processed once at either setting. Choices: 50%; 25%. |
+| **Seed** (`seed`) | 42 |  |
+| **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
+| **Cache Folder** (`cache_root`) | Kyven cache / ltx-alpha |  |
+| **Matte Name** (`alpha_name`) | KyvenLTXAlphaGen |  |
+| **Version** (`cache_version`) | v001 |  |
+| **Cache Frames** (`cache_frames`) | Action |  |
+| **Refresh Frames** (`refresh_frames`) | Action |  |
+| **Process Current Frame** (`process_frame`) | Action |  |
+| **Process Frame Range** (`process_range`) | Action |  |
+| **Cancel** (`cancel`) | Action |  |
+| **Create Matte Read** (`create_read`) | Action |  |
+| **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
+| **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
+
+| Additional range control | Shown when | What it does |
+| --- | --- | --- |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
+
+## LTX Clean Plate
+
+[Task guide](LTX_CLEAN_PLATE.md)
+
+Inputs: `0` Source, `1` Mask.
+
+| Control | Initial value / action | What it does |
+| --- | --- | --- |
+| **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
+| **Output** (`output_mode`) | Clean Plate |  Choices: Clean Plate; Source. |
+| **Fill Method** (`fill_method`) | Auto Remove | Auto Remove tracks the background from the mask alone. Include frames that reveal it. For a moving surface, try Describe Background and describe what should fill the mask. LTX Clean Plate selects the original adapter. Choices: Auto Remove; Describe Background; LTX Clean Plate. |
+| **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha. |
+| **Context Padding (px)** (`context_padding`) | 128.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
+| **Working Long Edge** (`working_size`) | 1920 |  Choices: 384; 640; 960; 1280; 1920. |
+| **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
+| **Cache Folder** (`cache_root`) | Kyven cache / ltx-clean-plate |  |
+| **Plate Name** (`alpha_name`) | KyvenLTXCleanPlate |  |
+| **Version** (`cache_version`) | v001 |  |
+| **Cache Frames** (`cache_frames`) | Action |  |
+| **Refresh Frames** (`refresh_frames`) | Action |  |
+| **Process Current Frame** (`process_frame`) | Action |  |
+| **Process Frame Range** (`process_range`) | Action |  |
+| **Cancel** (`cancel`) | Action |  |
+| **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
+| **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
+
+| Additional range control | Shown when | What it does |
+| --- | --- | --- |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
+
+## LTX Inpaint (Beta)
+
+[Task guide](LTX_INPAINT.md)
+
+Inputs: `0` Source, `1` Mask.
+
+| Control | Initial value / action | What it does |
+| --- | --- | --- |
+| **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
+| **Output** (`output_mode`) | Inpaint |  Choices: Inpaint; Source. |
+| **Prompt** (`prompt`) | Empty | Describe what should appear inside the alpha. Leave empty to infer from the surrounding shot. |
+| **Guide Expansion (px)** (`guide_padding`) | 16.0 | Hide extra source pixels around the object from the model. Output coverage follows the original alpha. |
+| **Edge Color Match** (`edge_color_match`) | 1.0 | Match the patch to clean colors around the alpha. Set to 0 for the original model colors. |
+| **Recover Background** (`plate_match`) | 0.0 | Recover background from aligned, uncovered source frames inside the matte. Use 1 for removal and 0 to keep a prompted replacement. |
+| **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha. |
+| **Context Padding (px)** (`context_padding`) | 128.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
+| **Working Long Edge** (`working_size`) | 1920 |  Choices: 384; 640; 960; 1280; 1920. |
+| **Temporal Window** (`temporal_window`) | 57 |  Choices: 9; 17; 25; 33; 41; 49; 57. |
+| **Temporal Overlap** (`temporal_overlap`) | 50% |  Choices: 50%; 25%. |
+| **Seed** (`seed`) | 42 |  |
+| **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
+| **Cache Folder** (`cache_root`) | Kyven cache / ltx-inpaint |  |
+| **Plate Name** (`alpha_name`) | KyvenLTXInpaint |  |
+| **Version** (`cache_version`) | v001 |  |
+| **Cache Frames** (`cache_frames`) | Action |  |
+| **Refresh Frames** (`refresh_frames`) | Action |  |
+| **Process Current Frame** (`process_frame`) | Action |  |
+| **Process Frame Range** (`process_range`) | Action |  |
+| **Cancel** (`cancel`) | Action |  |
+| **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
+| **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
+
+| Additional range control | Shown when | What it does |
+| --- | --- | --- |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
+
 ## Point Tracker
 
 [Task guide](TRACKING.md)

@@ -24,14 +24,15 @@ def tiny(data, filename):
 
 
 @pytest.mark.parametrize("download_adapter", [False, True])
-@pytest.mark.parametrize("model_id", [runtime.CLEAN_ID, runtime.INPAINT_ID])
-def test_link_official_encoder_and_download_only_missing_weights(tmp_path, monkeypatch, download_adapter, model_id):
+@pytest.mark.parametrize("model_id", assets.IDS)
+@pytest.mark.parametrize("precision", runtime.TRANSFORMERS)
+def test_link_official_encoder_and_download_only_missing_weights(tmp_path, monkeypatch, download_adapter, model_id, precision):
     source = tmp_path / "my existing weights"
     models = tmp_path / "kyven-models"
     monkeypatch.setenv("KYVEN_RUNTIME_DIR", str(tmp_path / "runtime"))
     common = {}
     download_urls = []
-    for role, name in runtime.files_for(model_id).items():
+    for role, name in runtime.files_for(model_id, precision).items():
         name = name.replace("-v2.", ".") if role == "encoder" else name
         path = source/name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -42,6 +43,8 @@ def test_link_official_encoder_and_download_only_missing_weights(tmp_path, monke
             monkeypatch.setitem(assets.ADAPTERS, model_id, weight)
         else:
             common[role] = weight
+            if role == "transformer" and precision != runtime.DEFAULT_PRECISION:
+                monkeypatch.setitem(assets.ALTERNATE_TRANSFORMERS, precision, weight)
     monkeypatch.setattr(assets, "COMMON", common)
     monkeypatch.setattr(managed, "install", lambda *a: runtime.directory(models) / "runtimes/private")
     monkeypatch.setattr(runtime, "library_fingerprint", lambda *a: "compute")
@@ -54,19 +57,30 @@ def test_link_official_encoder_and_download_only_missing_weights(tmp_path, monke
         return io.BytesIO(b"adapter")
 
     monkeypatch.setattr(urllib.request, "build_opener", lambda *args: SimpleNamespace(open=open_weight))
-    config = assets.install_bundle(models, model_id, source, download_missing=download_adapter, token="hf_fixture")
+    config = assets.install_bundle(models, model_id, source, download_missing=download_adapter,
+                                   precision=precision, token="hf_fixture")
     adapter = assets.ADAPTERS[model_id]
     assert download_urls == ([f"https://huggingface.co/api/models/{adapter.repo}/auth-check",
                               adapter.url("resolve")] if download_adapter else [])
     assert runtime.weight_paths(config)["encoder"].name.endswith("convrot.safetensors")
-    assert all(r["state"] == "present" for r in assets.file_rows(source, model_id, models))
+    rows = assets.file_rows(source, model_id, models, precision)
+    assert all(r["state"] == "present" for r in rows)
+    transformer = next(r for r in rows if r["role"] == "transformer")
+    assert transformer["download_url"].endswith(runtime.TRANSFORMERS[precision])
+    assert runtime.weight_paths(config)["transformer"] == source / runtime.TRANSFORMERS[precision]
     path = runtime.weight_paths(config)["adapter"]
     assert path.is_relative_to(assets.managed_models(models) if download_adapter else source)
     if download_adapter:
         assert not (source / runtime.files_for(model_id)["adapter"]).exists()
-    assert not runtime.manifest(models, runtime.PROVIDER_ID).exists()
+    assert all(not runtime.manifest(models, other).exists() for other in assets.IDS if other != model_id)
     spec = ModelCatalog.builtin().get(model_id)
     assert spec.snapshot(models)["installed"] and spec.snapshot(models)["library_folder"] == str(source)
+    assert spec.snapshot(models)["precision"] == precision
+    active_manifest = runtime.manifest(models, model_id).read_bytes()
+    missing_precision = next(other for other in runtime.TRANSFORMERS if other != precision)
+    with pytest.raises(KyvenError, match="missing|invalid|Missing"):
+        assets.install_bundle(models, model_id, source, precision=missing_precision)
+    assert runtime.manifest(models, model_id).read_bytes() == active_manifest
     assert ModelCatalog.builtin().remove(model_id, models)
     assert not spec.snapshot(models)["installed"]
     assert all(p.is_file() for p in runtime.weight_paths(config).values())
@@ -97,7 +111,8 @@ def test_fresh_install_with_just_a_token_authorizes_both_repos_before_fetching(t
     assert not models.exists() and not runtime.manifest(models, runtime.CLEAN_ID).exists()
 
 
-def test_fresh_nuke_dialog_accepts_just_a_token(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("precision", "manual"), [("int8", False), ("nvfp4", True), ("bf16", False)])
+def test_nuke_dialog_token_and_manual_setup(tmp_path, monkeypatch, precision, manual):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "hosts/nuke"))
     from kyven_nuke import ltx_models
 
@@ -107,6 +122,9 @@ def test_fresh_nuke_dialog_accepts_just_a_token(tmp_path, monkeypatch):
     monkeypatch.delenv("KYVEN_LTX_MODELS", raising=False)
     widgets = MagicMock()
     fields, buttons = [], {}
+    widgets.QComboBox.return_value.findData.return_value = 0
+    widgets.QComboBox.return_value.currentData.return_value = precision
+    widgets.QCheckBox.return_value.isChecked.return_value = manual
 
     def field(initial=""):
         widget = MagicMock()
@@ -122,6 +140,9 @@ def test_fresh_nuke_dialog_accepts_just_a_token(tmp_path, monkeypatch):
         token, folder = fields
         assert folder.text() == "" and not models.exists()
         buttons["Install"].setEnabled.assert_called_with(True)
+        buttons["Install"].setText.assert_called_with("Verify Local Files" if manual else "Install")
+        html = widgets.QTextBrowser.return_value.setHtml.call_args.args[0]
+        assert runtime.TRANSFORMERS[precision] in html and "folder:transformer" in html
         token.text.return_value = "hf_fixture"
         buttons["Install"].clicked.connect.call_args.args[0]()
 
@@ -129,8 +150,10 @@ def test_fresh_nuke_dialog_accepts_just_a_token(tmp_path, monkeypatch):
     widgets.QPushButton.side_effect = button
     widgets.QDialog.return_value.exec.side_effect = submit
     monkeypatch.setitem(sys.modules, "PySide6", SimpleNamespace(QtCore=MagicMock(), QtGui=MagicMock(), QtWidgets=widgets))
-    result = ltx_models.choose_install({"model_id": runtime.CLEAN_ID, "display_name": "Clean Plate"})
-    assert result == {"source": str(models / "ltx"), "download_missing": True, "license_accepted": True, "hf_token": "hf_fixture"}
+    result = ltx_models.choose_install({"model_id": runtime.CLEAN_ID, "display_name": "Clean Plate"},
+                                       precision=precision, manual=manual)
+    assert result == {"source": str(models / "ltx"), "precision": precision, "download_missing": not manual,
+                      "license_accepted": not manual, "hf_token": None if manual else "hf_fixture"}
     assert fields[0].clear.called
 
 
@@ -182,6 +205,8 @@ def test_model_operation_never_exposes_ephemeral_token(tmp_path, monkeypatch):
         assert manager.submit("download", runtime.CLEAN_ID, str(tmp_path), True, download_missing=True) == op
         with pytest.raises(KyvenError, match="different options"):
             manager.submit("download", runtime.CLEAN_ID, str(tmp_path))
+        with pytest.raises(KyvenError, match="different options"):
+            manager.submit("download", runtime.CLEAN_ID, str(tmp_path), True, download_missing=True, precision="bf16")
         assert "hf_test_only" not in json.dumps(manager.get(op)) and "hf_test_only" not in repr(manager._operations)
         finish.set()
         for _ in range(100):

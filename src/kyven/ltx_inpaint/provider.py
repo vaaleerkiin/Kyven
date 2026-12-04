@@ -10,6 +10,6 @@ class LtxInpaintProvider(AlphaProvider):
     worker = Path(__file__).with_name("worker.py")
     task_name = "Inpaint"
     capabilities = replace(AlphaProvider.capabilities, provider_id=INPAINT_ID,
-                           display_name="LTX 2.5 Inpaint", model_variant="22B INT8 + In/Outpainting 0.9",
+                           display_name="LTX 2.5 Inpaint (Beta)", model_variant="22B distilled + In/Outpainting 0.9",
                            model_checksum=ADAPTERS[INPAINT_ID].sha256,
                            license_url=f"https://huggingface.co/{ADAPTERS[INPAINT_ID].repo}")

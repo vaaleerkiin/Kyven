@@ -2,6 +2,16 @@
 
 **Kyven → LTX → Alpha Gen** creates a soft foreground matte from an RGB plate. The model picks the subject from the footage. For a shot that needs a specific person selected by points, use [Segment](SEGMENT.md).
 
+Use the matte as a first roto pass. Play it over a checkerboard and inspect fast hands, blurred edges and gaps between limbs.
+
+## A runner in motion
+
+[![Source, predicted alpha and the runner composited over a checkerboard](images/demos/ltx-pf0061/alpha.jpg)](images/demos/ltx-pf0061/alpha.mp4)
+
+The camera pans with a runner through a parking lot. A loose animated box locates the crop. Alpha Gen predicts the silhouette from the RGB sequence. Watch the gap between the legs as the feet cross, then step through the fast hand gesture around frame 45. The matte keeps the separation between the legs more consistently than the outline of the swinging hand.
+
+[Play all 49 frames](images/demos/ltx-pf0061/alpha.mp4) · [Compare the five tests on this shot](EXAMPLES.md#parking-lot-chase)
+
 ## In Nuke
 
 1. Connect the original plate to **Source**. Choose **Global**, **Input** or **Custom** for the inclusive frame range.
@@ -46,12 +56,12 @@ On a separate nine-frame 853 × 479 plate, processing through the Nuke button to
 
 ## Local worker setup
 
-Open **Model Manager…**, enter a Hugging Face read token for an account with access to the base model and Alpha Gen adapter, then click **Install**. Kyven installs its private Windows worker and downloads missing weights into its own storage. [LTX Model Manager](LTX_CLEAN_PLATE.md#model-manager)
+Open **Model Manager…**, choose a transformer precision, enter a Hugging Face read token for an account with access to the base model and Alpha Gen adapter, then click **Install**. The tested default is **INT8 ConvRot**. If the download fails, **Manual Setup** lists each file and its destination. [LTX Model Manager](LTX_CLEAN_PLATE.md#model-manager)
 
 To use weights already on disk, choose **Existing weights folder** in the dialog or run the following from Kyven with the path to your library.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/setup_ltx_alpha.py --models 'D:\path\to\ComfyUI\models'
+.\.venv\Scripts\python.exe scripts/setup_ltx_alpha.py --models 'D:\Kyven\models\ltx'
 .\.venv\Scripts\kyven.exe ltx-alpha --status
 ```
 
@@ -59,16 +69,16 @@ Setup installs pinned Python, CUDA PyTorch and compute modules under `.runtime/l
 
 Setup compiles the Python modules used by the render worker into a Kyven-owned bytecode cache and encodes the empty prompt once with the local Gemma encoder. The first shot reads both caches. The embedding is shared across shots, crop settings, and temporal windows. Replacing the encoder or updating its tokenizer or text libraries selects a new embedding on the next setup.
 
-To include Alpha Gen when installing Kyven, run `.\install.ps1 -Model none -LtxModels 'D:\path\to\ComfyUI\models'` from the repository. Subsequent runs of `install.ps1` refresh an existing Alpha Gen installation automatically. To refresh just these caches, run `.\.venv\Scripts\python.exe scripts/setup_ltx_alpha.py --if-installed`.
+To include Alpha Gen when installing Kyven, run `.\install.ps1 -Model none -LtxModels 'D:\Kyven\models\ltx'` with your own weights folder. Subsequent runs of `install.ps1` refresh an existing Alpha Gen installation automatically. To refresh just these caches, run `.\.venv\Scripts\python.exe scripts/setup_ltx_alpha.py --if-installed`.
 
-| Model role | File inside the selected models folder |
+| Model role | File inside the selected models folder for the default INT8 setup |
 | --- | --- |
 | Distilled transformer | `diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors` |
 | Video VAE | `vae/ltx-2.5-video-vae-conv-bf16.safetensors` |
 | Alpha Gen adapter | `loras/ltx-2.5-22b-ic-lora-alpha-gen-0.9.safetensors` |
-| Empty-prompt encoder | `text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot-v2.safetensors` |
+| Empty-prompt encoder | `text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors` (the matching local file with the `-v2` suffix is also accepted) |
 
-With an already prepared environment, `kyven ltx-alpha --link-models PATH --core COMPUTE_ROOT --python PYTHON_EXE` links it directly and prepares the same caches. Relink after replacing weights or updating the compute libraries. The CPU and 4 GB core Kyven providers remain available independently. This optional INT8 worker uses CUDA with dynamic weight offload and releases worker memory when the job ends. A long full-resolution shot also needs temporary disk space for the file-backed guide and RAM for the decoded video.
+With an already prepared environment, `kyven ltx-alpha --link-models PATH --core COMPUTE_ROOT --python PYTHON_EXE` links it directly and prepares the same caches. Relink after replacing weights or updating the compute libraries. The LTX worker uses CUDA with dynamic weight offload and releases worker memory when the job ends. A long full-resolution shot also needs temporary disk space for the file-backed guide and RAM for the decoded video.
 
 ## API and cache
 

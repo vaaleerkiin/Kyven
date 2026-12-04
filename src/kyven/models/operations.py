@@ -38,6 +38,7 @@ class ModelOperation:
     source: str = ""
     license_accepted: bool = False
     download_missing: bool = False
+    precision: str | None = None
     removal_committed: bool = False
     cancelled: threading.Event = field(default_factory=threading.Event)
 
@@ -76,10 +77,16 @@ class ModelOperationManager:
         self._lock = threading.RLock()
 
     def submit(self, action: str, model_id: str, source: str | None = None,
-               license_accepted: bool = False, *, download_missing: bool = False, hf_token: str | None = None) -> str:
+               license_accepted: bool = False, *, download_missing: bool = False, hf_token: str | None = None,
+               precision: str | None = None) -> str:
         if model_id != MODEL_ID:
             self._catalog.get(model_id)
         is_ltx = model_id in ltx_assets.IDS
+        if precision is not None and not (is_ltx and action == "download"):
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "Transformer precision applies to LTX installations.")
+        if is_ltx and action == "download":
+            precision = (ltx_assets.selected_precision(self._models_dir, model_id) if precision is None
+                         else ltx_assets.runtime.validate_precision(precision))
         if source is not None and ((model_id != MODEL_ID and not is_ltx) or not isinstance(source, str)
                                    or not Path(source).is_absolute()):
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Local runtime source must be an absolute path.")
@@ -106,6 +113,7 @@ class ModelOperationManager:
                         and not active.cancelled.is_set()):
                     if is_ltx and action == "download" and (
                         active.download_missing != download_missing or Path(active.source) != Path(source or "")
+                        or active.precision != precision
                     ):
                         raise KyvenError(ErrorCode.INVALID_REQUEST,
                                          "An installation for this LTX model is running with different options.")
@@ -121,6 +129,7 @@ class ModelOperationManager:
             operation.source = source or ""
             operation.license_accepted = license_accepted
             operation.download_missing = download_missing
+            operation.precision = precision
             self._operations[operation.operation_id] = operation
             self._active[key] = operation.operation_id
         self._executor.submit(self._run, operation, hf_token)
@@ -164,7 +173,7 @@ class ModelOperationManager:
                     self._models_dir, operation.model_id,
                     operation.source or ltx_assets.preferred_source(self._models_dir, operation.model_id),
                     download_missing=operation.download_missing, token=hf_token, report=report,
-                    cancelled=operation.cancelled.is_set,
+                    cancelled=operation.cancelled.is_set, precision=operation.precision,
                 )
             elif operation.action == "download":
                 self._download(operation)

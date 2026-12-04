@@ -24,7 +24,7 @@ class AlphaProvider:
     worker = None
     task_name = "Alpha Gen"
     capabilities = ProviderCapabilities(
-        PROVIDER_ID, "LTX 2.5 Alpha Gen (Beta)", "1", "LTX-2.5", "22B INT8 + Alpha Gen 0.9",
+        PROVIDER_ID, "LTX 2.5 Alpha Gen (Beta)", "1", "LTX-2.5", "22B distilled + Alpha Gen 0.9",
         "local-sha256", LICENSE_NAME, LICENSE_URL, False, False, False, 8_000,
         (ExecutionProfile.BALANCED,),
     )

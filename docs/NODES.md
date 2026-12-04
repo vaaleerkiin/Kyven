@@ -7,9 +7,16 @@ Choose a node by the result you need. The comparisons below use a real
 photographic plate and actual model results. Read the [capture notes](EXAMPLES.md)
 for raw images, settings, display transforms and scope. Quality depends on the shot.
 
+For temporal matting, background reconstruction and prompted changes on the same footage, watch the [LTX parking lot chase](EXAMPLES.md#parking-lot-chase).
+
+For object removal, start with **LTX → Clean Plate → Auto Remove**. For a replacement or addition, use **LTX → Inpaint (Beta)** with a description of the result. The shot guide covers locked cameras, slight drift, visible background, moving surfaces and hidden lettering. [Choose a method for the shot](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot)
+
 | I need… | Node | What comes out | Sequence behavior |
 | --- | --- | --- | --- |
 | A mask of an object | [Segment](#segment) | Binary alpha or three-state Edge Guide | SAM 2 tracking |
+| A first-pass matte from RGB video | [LTX Alpha Gen](LTX_ALPHA.md) | Soft alpha at source size | Uses neighboring frames |
+| A background behind a moving object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Reconstructed RGB inside the removal mask | Can recover detail visible in other frames |
+| A preview of a masked replacement | [LTX Inpaint (Beta)](LTX_INPAINT.md) | Prompted RGB inside the mask | Uses neighboring frames. Shape and detail can drift. |
 | A better soft edge on an existing mask | [Refine](#refine) | Soft refined alpha | Independent frames |
 | To remove an object without a prompt | [Inpaint](#inpaint) | Reconstructed RGB | Independent frames |
 | To add, replace, change or remove content using text | [Generative Fill](#generative-fill) | Generated RGB within the result permission mask | Independent frames |

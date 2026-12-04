@@ -68,7 +68,7 @@ def shot(tmp_path, monkeypatch):
 @pytest.mark.parametrize("mode", ["full", "auto"])
 def test_native_masked_rgb_and_hdr_plate(shot, mode):
     payload, service, calls = shot
-    req = CleanPlateRequest.from_payload({**payload, "crop_mode": mode})
+    req = CleanPlateRequest.from_payload({**payload, "crop_mode": mode, "plate_match": 0})
     result = service.run(req, CancellationToken())
     assert result["processing_roi"] == ([4, 9, 27, 22] if mode == "auto" else [0, 0, 99, 73])
     assert calls[0]["temporal_overlap"] == .5 and calls[0]["window"] == 49
@@ -87,6 +87,46 @@ def test_native_masked_rgb_and_hdr_plate(shot, mode):
                                        rtol=.001, atol=1e-6)
         assert out["A"].tobytes() == src["A"].tobytes() and out["depth.Z"].tobytes() == src["depth.Z"].tobytes()
     assert service.run(req, CancellationToken())["cached"] and len(calls) == 1
+
+
+def test_source_matching_reuses_generation_and_preserves_original_exrs(shot):
+    payload, service, calls = shot
+    raw = service.run(CleanPlateRequest.from_payload({**payload, "plate_match": 0}), CancellationToken())
+    matched = service.run(CleanPlateRequest.from_payload(payload), CancellationToken())
+    assert matched["generation_cached"] and matched["generation_cache_key"] == raw["cache_key"]
+    assert matched["generation_output_pattern"] == raw["output_pattern"] and matched["plate_match"] == 1
+    assert not matched["cached"] and matched["output_pattern"] != raw["output_pattern"]
+    for frame in (1001, 1002, 1003):
+        _, src = images.read_exr(payload["source_pattern"] % frame)
+        _, out = images.read_exr(matched["output_pattern"] % frame)
+        _, mask = images.read_exr(payload["mask_pattern"] % frame)
+        for key in src:
+            selected = mask["A"] == 0 if key in "RGB" else np.ones(mask["A"].shape, bool)
+            assert src[key][selected].tobytes() == out[key][selected].tobytes()
+        assert Path(matched["support_pattern"] % frame).read_bytes() == Path(raw["support_pattern"] % frame).read_bytes()
+    assert Path(matched["output_pattern"] % 1003).read_bytes() == Path(raw["output_pattern"] % 1003).read_bytes()
+    half = service.run(CleanPlateRequest.from_payload({**payload, "plate_match": .5}), CancellationToken())
+    assert half["cache_key"] != matched["cache_key"] and half["generation_cached"]
+    assert service.run(CleanPlateRequest.from_payload(payload), CancellationToken())["cached"] and len(calls) == 1
+
+
+def test_removing_an_object_needs_no_typed_prompt(shot):
+    from kyven.ltx_clean_plate.request import DEFAULT_PROMPT
+    from kyven.ltx_inpaint.request import LtxInpaintRequest
+
+    payload, service, calls = shot
+    req = CleanPlateRequest.from_payload({**payload, "prompt": "  "})
+    assert req.prompt == DEFAULT_PROMPT
+    service.run(req, CancellationToken())
+    assert service.run(CleanPlateRequest.from_payload(payload), CancellationToken())["cached"]
+    assert len(calls) == 1 and LtxInpaintRequest.from_payload({**payload, "prompt": "  "}).prompt == ""
+
+
+@pytest.mark.parametrize("strength", [True, float("nan"), -1, 1.01, "1"])
+def test_invalid_plate_matching_strength(shot, strength):
+    payload, _, _ = shot
+    with pytest.raises(KyvenError):
+        CleanPlateRequest.from_payload({**payload, "plate_match": strength})
 
 
 def test_empty_mask_without_any_model_preserves_original_files(shot, monkeypatch):
@@ -207,19 +247,25 @@ def test_embedded_alpha_and_cache_changes_even_in_full_frame_mode(shot):
     assert calls[1]["conditioning_cache"] != calls[-1]["conditioning_cache"]
 
 
-def test_failed_retry_keeps_published_plate(shot):
+@pytest.mark.parametrize("strength", [0, 1])
+def test_failed_retry_keeps_published_plate(shot, monkeypatch, strength):
     payload, service, _ = shot
-    req = CleanPlateRequest.from_payload(payload)
+    req = CleanPlateRequest.from_payload({**payload, "plate_match": strength})
     result = service.run(req, CancellationToken())
     current = req.output_dir / result["cache_key"] / "current.json"
     first = json.loads(current.read_text())
     Path(result["support_pattern"] % 1001).unlink()
 
-    def cancel(python, job, token):
+    def cancel(*args):
+        token = args[-1]
         token.cancel()
         token.raise_if_cancelled()
 
-    service.registry.get(runtime.CLEAN_ID).generate = cancel
+    if strength:
+        from kyven.ltx_clean_plate import plate_match
+        monkeypatch.setattr(plate_match, "PlateMatcher", cancel)
+    else:
+        service.registry.get(runtime.CLEAN_ID).generate = cancel
     with pytest.raises(KyvenError) as err:
         service.run(req, CancellationToken())
     assert err.value.code == ErrorCode.CANCELLED and json.loads(current.read_text()) == first

@@ -72,6 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
         action.add_argument("--status", action="store_true", help="Verify and show the local configuration")
         ltx.add_argument("--core", type=Path, help="Compute library root when linking a non-portable installation")
         ltx.add_argument("--python", type=Path, help="Inference Python when linking a non-portable installation")
+        ltx.add_argument("--precision", choices=("int8", "nvfp4", "bf16"), help="Transformer to install or link")
         _add_runtime_options(ltx)
 
     segment = subparsers.add_parser("segment", help="Create a matte from point or box prompts")
@@ -247,13 +248,16 @@ def main(argv: list[str] | None = None) -> int:
                 "ltx-clean-plate": (CLEAN_ID, CleanPlateRequest, CleanPlateService),
                 "ltx-inpaint": (INPAINT_ID, LtxInpaintRequest, LtxInpaintService),
             }[args.command]
+            if args.precision and not (args.install or args.link_models):
+                raise KyvenError(ErrorCode.INVALID_REQUEST, "--precision applies to --install and --link-models.")
             if args.install:
-                result = assets.install_bundle(args.models_dir, model_id, download_missing=True)
+                result = assets.install_bundle(args.models_dir, model_id, download_missing=True, precision=args.precision)
             elif args.link_models:
                 if not (args.core or args.python):
-                    result = assets.install_bundle(args.models_dir, model_id, args.link_models.resolve())
+                    result = assets.install_bundle(args.models_dir, model_id, args.link_models.resolve(), precision=args.precision)
                 else:
-                    result = link(args.models_dir, args.link_models, args.core, args.python, model_id=model_id)
+                    result = link(args.models_dir, args.link_models, args.core, args.python, model_id=model_id,
+                                  precision=args.precision or assets.selected_precision(args.models_dir, model_id))
             elif args.status:
                 result = configuration(args.models_dir, model_id=model_id)
             else:

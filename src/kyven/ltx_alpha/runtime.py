@@ -32,6 +32,12 @@ FILES = {
     "vae": "vae/ltx-2.5-video-vae-conv-bf16.safetensors",
     "adapter": "loras/ltx-2.5-22b-ic-lora-alpha-gen-0.9.safetensors",
 }
+DEFAULT_PRECISION = "int8"
+TRANSFORMERS = {
+    DEFAULT_PRECISION: FILES["transformer"],
+    "nvfp4": "diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors",
+    "bf16": "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
+}
 LTX_MODULES = ("iclora", "latents", "iclora_attention", "nodes_registry",
                "tiled_fusion_plan", "tiled_fusion_sampler")
 
@@ -41,22 +47,25 @@ def directory(models_dir: Path) -> Path:
     return root / "ltx-alpha"
 
 
-def files_for(model_id: str) -> dict[str, str]:
-    if model_id == PROVIDER_ID:
-        return FILES
-    if model_id == CLEAN_ID:
-        return {**FILES, "adapter": CLEAN_ADAPTER}
-    if model_id == INPAINT_ID:
-        return {**FILES, "adapter": INPAINT_ADAPTER}
-    raise ValueError(f"Unknown LTX model {model_id}")
+def validate_precision(precision: str) -> str:
+    if not isinstance(precision, str) or precision not in TRANSFORMERS:
+        raise KyvenError(ErrorCode.INVALID_REQUEST, "Choose INT8, NVFP4 or BF16 for the LTX transformer.")
+    return precision
+
+
+def files_for(model_id: str, precision: str = DEFAULT_PRECISION) -> dict[str, str]:
+    adapters = {PROVIDER_ID: FILES["adapter"], CLEAN_ID: CLEAN_ADAPTER, INPAINT_ID: INPAINT_ADAPTER}
+    if model_id not in adapters:
+        raise ValueError(f"Unknown LTX model {model_id}")
+    return {**FILES, "adapter": adapters[model_id], "transformer": TRANSFORMERS[validate_precision(precision)]}
 
 
 def manifest(models_dir: Path, model_id: str) -> Path:
     return directory(models_dir) / MANIFEST_NAMES[model_id]
 
 
-def local_paths(source: Path, model_id: str) -> dict[str, Path]:
-    paths = {role: source / name for role, name in files_for(model_id).items()}
+def local_paths(source: Path, model_id: str, precision: str = DEFAULT_PRECISION) -> dict[str, Path]:
+    paths = {role: source / name for role, name in files_for(model_id, precision).items()}
     encoder = paths["encoder"]
     official = encoder.with_name(encoder.name.replace("-v2.safetensors", ".safetensors"))
     if not encoder.exists():
@@ -66,7 +75,7 @@ def local_paths(source: Path, model_id: str) -> dict[str, Path]:
 
 def weight_paths(config: dict) -> dict[str, Path]:
     paths = {}
-    for role, name in files_for(config.get("provider_id", PROVIDER_ID)).items():
+    for role, name in files_for(config.get("provider_id", PROVIDER_ID), config.get("precision", DEFAULT_PRECISION)).items():
         asset = config["assets"][role]
         paths[role] = Path(asset["path"]) if "path" in asset else Path(config["source"]) / asset.get("filename", name)
     return paths
@@ -228,10 +237,12 @@ def _prepare_and_publish(models_dir: Path, config: dict, *, prepared: dict | Non
 
 def link(models_dir: Path, source: Path, core: Path | None = None,
          python: Path | None = None, *, model_id: str = PROVIDER_ID, shared: dict | None = None,
-         expected: dict | None = None, paths: dict | None = None, cancelled=None) -> dict:
+         expected: dict | None = None, paths: dict | None = None, cancelled=None,
+         precision: str = DEFAULT_PRECISION) -> dict:
+    names = files_for(model_id, precision)
     if core is None and python is None:
         from kyven.ltx_alpha.assets import install_bundle
-        return install_bundle(models_dir, model_id, source, cancelled=cancelled)
+        return install_bundle(models_dir, model_id, source, cancelled=cancelled, precision=precision)
     source = source.expanduser().resolve()
     core = (core or source.parent).resolve()
     python = (python or core.parent / "python_embeded" / "python.exe").expanduser()
@@ -240,7 +251,7 @@ def link(models_dir: Path, source: Path, core: Path | None = None,
         library_key = library_fingerprint(core, python)
         assets = {}
         previous_paths = weight_paths(shared) if shared else {}
-        for role, path in (paths or local_paths(source, model_id)).items():
+        for role, path in (paths or local_paths(source, model_id, precision)).items():
             stat = path.stat()
             prior = shared["assets"][role] if shared and previous_paths[role] == path else {}
             sha = (prior["sha256"] if (prior.get("size"), prior.get("mtime_ns")) == (stat.st_size, stat.st_mtime_ns)
@@ -252,13 +263,13 @@ def link(models_dir: Path, source: Path, core: Path | None = None,
                             "sha256": sha}
             if not path.is_relative_to(source):
                 assets[role]["path"] = str(path)
-            elif path != source / files_for(model_id)[role]:
+            elif path != source / names[role]:
                 assets[role]["filename"] = path.relative_to(source).as_posix()
     except OSError as exc:
         raise KyvenError(ErrorCode.MODEL_NOT_FOUND, "Local LTX runtime or weights are missing.",
                          str(exc), True, "Check the selected models, compute library and Python paths.") from exc
     config = {"source": str(source), "core": str(core), "python": str(python),
-              "library_key": library_key, "assets": assets}
+              "library_key": library_key, "assets": assets, "precision": precision}
     if (core.parent / "ready.sha256").is_file() and python == core.parent / "python/python.exe":
         config["managed_runtime"] = True
     if model_id != PROVIDER_ID:

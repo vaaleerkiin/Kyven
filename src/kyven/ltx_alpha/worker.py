@@ -31,7 +31,7 @@ def initialize(core: Path) -> None:
     import torch
 
     if not torch.cuda.is_available():
-        raise RuntimeError("The LTX INT8 worker requires an NVIDIA CUDA GPU.")
+        raise RuntimeError("The LTX worker requires an NVIDIA CUDA GPU.")
     aimdo.init(simple_vram_headroom=None, nvml_pressure=True)
     import comfy.memory_management
     import comfy.model_management as mm
@@ -162,7 +162,7 @@ def run(job: dict) -> None:
                 tile_size=256, tile_overlap=64, use_streaming=True, tile_frames=job["window"],
             ).result
             del pixels
-        progress(0.34, "Loading the INT8 transformer and Alpha Gen adapter")
+        progress(0.34, "Loading the transformer and Alpha Gen adapter")
         model = comfy.sd.load_diffusion_model(files["transformer"])
         lora = comfy.utils.load_torch_file(files["adapter"], safe_load=True)
         model, _ = comfy.sd.load_lora_for_models(model, None, lora, 1.0, 0)

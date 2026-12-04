@@ -11,4 +11,4 @@ class CleanPlateProvider(AlphaProvider):
     task_name = "Clean Plate"
     capabilities = replace(AlphaProvider.capabilities, provider_id=CLEAN_ID,
                            display_name="LTX 2.5 Clean Plate", license_url=f"https://huggingface.co/{ADAPTERS[CLEAN_ID].repo}",
-                           model_variant="22B INT8 + Clean Plate 1.0")
+                           model_variant="22B distilled + Clean Plate 1.0")

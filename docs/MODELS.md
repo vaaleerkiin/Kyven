@@ -8,12 +8,12 @@ stable `model_id`, not a hard-coded Python class or checkpoint path.
 
 ## LTX video models
 
-Open **Model Manager…** on an LTX node, paste your Hugging Face read token and click
-**Install**. Kyven installs the private runtime and verified weights. Select **Existing
-weights folder** to reuse matching files in place. The dialog shows the source and
-destination of each file. Alpha Gen and Clean Plate share the transformer, encoder
-and VAE. Each has a separate adapter.
-[Alpha Gen](LTX_ALPHA.md) · [Clean Plate](LTX_CLEAN_PLATE.md)
+Open **Model Manager…** on an LTX node. Choose **INT8 ConvRot** (tested default), **NVFP4** or **BF16**,
+paste a Hugging Face read token and click **Install**. Select **Existing weights folder** to
+reuse files on disk. **Manual Setup** gives a download link and destination folder for each
+file. Click **Verify Local Files** to check them. All three tools share the encoder, video VAE
+and worker. Tools using the same transformer share that file too. Each has its own adapter.
+[Setup and file sizes](LTX_CLEAN_PLATE.md#model-manager) · [Alpha Gen](LTX_ALPHA.md) · [Clean Plate](LTX_CLEAN_PLATE.md) · [Inpaint (Beta)](LTX_INPAINT.md)
 
 ## Embedded WAFT models
 

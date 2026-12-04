@@ -6,12 +6,22 @@
 
 **Status:** active pre-alpha, developed primarily for Nuke on Windows. Inference
 stays on your workstation. The shared local server also runs optional
-[LTX Alpha Gen](docs/LTX_ALPHA.md) for temporal mattes, [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) for background reconstruction and [LTX Inpaint](docs/LTX_INPAINT.md) for prompted edits inside an alpha. Standalone WAFT runs through Nuke's native Inference nodes.
+[LTX Alpha Gen](docs/LTX_ALPHA.md) for temporal mattes, [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) for background reconstruction and [LTX Inpaint (Beta)](docs/LTX_INPAINT.md) for prompted edits inside an alpha. Standalone WAFT runs through Nuke's native Inference nodes.
 
 ## Real examples
 
 Watch the tracker and optical-flow examples in motion. The other five previews sweep between the input and result on one fixed frame. On the documentation site you can drag the divider yourself.
 [Capture notes](docs/EXAMPLES.md) include full-size results, masks and settings.
+
+The LTX breakdown follows 49 consecutive frames of an ActionVFX parking-lot chase, from the runner's alpha to background reconstruction and three masked edits. [Watch the moving-shot examples](docs/EXAMPLES.md#parking-lot-chase)
+
+| LTX node | What you can use it for today |
+| --- | --- |
+| [Alpha Gen](docs/LTX_ALPHA.md) | Start a roto pass. Inspect fast hands and motion blur before handing off the matte. |
+| [Clean Plate](docs/LTX_CLEAN_PLATE.md) | Remove a masked object. Auto Remove works best when other frames show the background. Include shadows in the mask and check the result in motion. |
+| [Inpaint (Beta)](docs/LTX_INPAINT.md) | Preview a replacement or addition. The node renders, but details can change after an occlusion. Inspect the shot before using it in a final comp. |
+
+Open **Model Manager…** from the LTX node, choose the transformer and click **Install** with a Hugging Face read token. **INT8 ConvRot** is the tested default. **Manual Setup** shows each file, its download link and the folder where Kyven expects it. [LTX installation and transformer sizes](docs/LTX_CLEAN_PLATE.md#model-manager)
 
 ### Segment — create an object matte
 
@@ -213,6 +223,7 @@ See the [visual workflow guide](docs/NODES.md) and
 | [Refine](docs/REFINE.md) | Trimap preparation and matting providers | Install a matting model such as ViTMatte Small. |
 | [Inpaint](docs/INPAINT.md) | LaMa object-removal providers | Install a LaMa model such as LaMa ONNX Fast. |
 | [Generative Fill](docs/GENERATIVE_FILL.md) | Mage and FLUX masked editing workers | Choose a model and click **Install / Repair Model**. Mage is the factory default. |
+| [LTX Alpha Gen](docs/LTX_ALPHA.md), [Clean Plate](docs/LTX_CLEAN_PLATE.md) and [Inpaint (Beta)](docs/LTX_INPAINT.md) | Video matte, object removal and prompted edits | Open **Model Manager…** from the node. Choose a transformer and install, or use **Manual Setup** to verify weights you already have. |
 | [Point Tracker](docs/TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
 | [Planar Tracker](docs/TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
 | [WAFT SmartVector](docs/WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |
@@ -265,7 +276,7 @@ updates, moving the repository, and unattended model selection.
 
 ## Cache contract
 
-The five server-backed nodes use the same artist-facing Folder / Name / Version layout. Segment, Refine, Inpaint and Generative Fill write PNG results; optional DLSS writes float EXR results. Standalone WAFT uses ordinary Nuke Write rendering:
+The server-backed nodes share the Folder / Name / Version controls. Segment, Refine, Inpaint and Generative Fill write PNG results. DLSS and the three LTX nodes write EXRs. Standalone WAFT renders through a normal Nuke Write.
 
 ```text
 <Cache Folder>/

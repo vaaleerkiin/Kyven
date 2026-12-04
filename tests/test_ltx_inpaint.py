@@ -175,7 +175,7 @@ def test_nuke_inpaint_submits_native_exr_mask_and_selected_crop(tmp_path, monkey
     values = {"kyven_kind": "ltx_inpaint", "kyven_uuid": "shot-id", "cache_root": str(tmp_path),
               "alpha_name": "shot", "cache_version": "v001", "crop_to_alpha": crop, "context_padding": 88,
               "temporal_window": "57", "temporal_overlap": "50%", "working_size": "640", "seed": 42,
-              "guide_padding": 16, "prompt": "wooden floor", "edge_color_match": .4}
+              "guide_padding": 16, "prompt": "wooden floor", "edge_color_match": .4, "plate_match": .25}
     knobs = {k: Mock(value=Mock(return_value=v)) for k, v in values.items()}
     node.knobs.return_value = knobs
     node.__getitem__.side_effect = knobs.__getitem__
@@ -198,6 +198,7 @@ def test_nuke_inpaint_submits_native_exr_mask_and_selected_crop(tmp_path, monkey
     assert request.source_pattern.suffix == request.mask_pattern.suffix == ".exr"
     assert request.first_frame == request.last_frame == 1001
     assert request.prompt == "wooden floor" and request.guide_padding == 16 and request.edge_color_match == .4
+    assert request.plate_match == .25
 
 
 @pytest.mark.parametrize("changes", [{"guide_padding": -1}, {"guide_padding": True}, {"guide_padding": 129},

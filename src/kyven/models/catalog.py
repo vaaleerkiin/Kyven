@@ -57,10 +57,14 @@ class ModelSpec:
     def snapshot(self, models_dir: Path, available_vram_mb: int | None = None) -> dict[str, Any]:
         path = self.path(models_dir)
         extra = {}
+        size = self.size_bytes
         if self.download_type == "ltx_library":
             from kyven.ltx_alpha import assets, runtime
             source = assets.preferred_source(models_dir, self.model_id)
-            extra.update(download_type="ltx_library", library_folder=source)
+            precision = assets.selected_precision(models_dir, self.model_id)
+            size = sum(w.size for w in assets.weights(self.model_id, precision).values())
+            extra.update(download_type="ltx_library", library_folder=source, precision=precision,
+                         models_dir=str(models_dir.resolve()))
             try:
                 runtime.configuration(models_dir, model_id=self.model_id)
                 installed = True
@@ -82,7 +86,7 @@ class ModelSpec:
             "task": self.task,
             "display_name": self.display_name,
             "provider": self.provider,
-            "size_bytes": self.size_bytes,
+            "size_bytes": size,
             "parameters_millions": self.parameters_millions,
             "recommended_vram_mb": self.recommended_vram_mb,
             "supports_cpu": self.supports_cpu,

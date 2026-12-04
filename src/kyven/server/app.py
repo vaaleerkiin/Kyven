@@ -27,7 +27,7 @@ from kyven.segment.providers.registry import ProviderRegistry
 from kyven.server.jobs import JobManager
 
 MAX_REQUEST_BYTES = 1024 * 1024
-SERVER_API_VERSION = 62
+SERVER_API_VERSION = 63
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,7 +236,8 @@ def _handler_type(
                     operation_id = model_operations.submit(
                         "download", str(payload.get("model_id", "")), source=payload.get("source"),
                         license_accepted=payload.get("license_accepted", False),
-                        download_missing=payload.get("download_missing", False), hf_token=payload.get("hf_token"))
+                        download_missing=payload.get("download_missing", False), hf_token=payload.get("hf_token"),
+                        precision=payload.get("precision"))
                     self._send(HTTPStatus.ACCEPTED, {"operation_id": operation_id})
                     return
                 if path == "/v1/models/remove":

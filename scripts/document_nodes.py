@@ -30,6 +30,8 @@ from kyven_nuke import (
     dlss_node,
     generative_fill_node,
     inpaint_node,
+    ltx_alpha_node,
+    ltx_clean_plate_node,
     node,
     refine_node,
     tracking_node,
@@ -41,6 +43,7 @@ dlss_node._schedule_live = lambda *args, **kwargs: None
 
 # Editorial descriptions for native controls that have no tooltip.
 CONTROL_HELP = {
+    "ltx_model_manager": "Open the installer for the selected LTX tool or Clean Plate method.",
     "context_padding": "Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail.",
     "tracking_manager": "Open Model Manager to install the tracking weights.",
     "set_reference": "Use the playhead frame as the reference for this solve.",
@@ -104,6 +107,8 @@ def capture(current, standard: set[str]) -> dict:
             label, value = "Points", "Point editor"
         if knob.name() == "checkpoint":
             value = "Model folder / tapir / " + Path(str(value)).name
+        if knob.name() == "cache_root" and current.knob("kyven_kind") and current["kyven_kind"].value().startswith("ltx_"):
+            value = "Kyven cache / " + Path(str(value)).name
         if knob.name() == "area_shapes":
             value = "Roto shape editor"
         controls.append({"name": knob.name(), "label": label,
@@ -153,6 +158,9 @@ def main() -> None:
         ("Generative Fill / Mage", "GENERATIVE_FILL.md",
          generative_fill_node.create_generative_fill_node),
         ("DLSS", "DLSS.md", dlss_node.create_dlss_node),
+        ("LTX Alpha Gen", "LTX_ALPHA.md", ltx_alpha_node.create_ltx_alpha_node),
+        ("LTX Clean Plate", "LTX_CLEAN_PLATE.md", ltx_clean_plate_node.create_ltx_clean_plate_node),
+        ("LTX Inpaint (Beta)", "LTX_INPAINT.md", ltx_clean_plate_node.create_ltx_inpaint_node),
     ]
     for title, guide, create in factories:
         for selected in nuke.selectedNodes():

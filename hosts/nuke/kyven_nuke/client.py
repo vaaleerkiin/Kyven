@@ -68,9 +68,11 @@ class NukeKyvenClient:
         return self._request("GET", "/v1/health")
 
     def models(self):
-        return list(self._request("GET", "/v1/models")["models"])
+        # A fresh server validates its installed runtimes on the first catalog read.
+        return list(self._request("GET", "/v1/models", timeout_seconds=max(30.0, self.timeout_seconds))["models"])
 
-    def start_model_download(self, model_id, source=None, license_accepted=False, download_missing=False, hf_token=None):
+    def start_model_download(self, model_id, source=None, license_accepted=False, download_missing=False, hf_token=None,
+                             precision=None):
         payload = {"model_id": model_id}
         if source is not None:
             payload["source"] = source
@@ -80,6 +82,8 @@ class NukeKyvenClient:
             payload["download_missing"] = True
         if hf_token:
             payload["hf_token"] = hf_token
+        if precision is not None:
+            payload["precision"] = precision
         response = self._request("POST", "/v1/models/download", payload)
         return str(response["operation_id"])
 

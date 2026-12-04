@@ -44,7 +44,7 @@ it must not be committed or logged.
 | `POST` | `/v1/jobs/dlss` | Queue optional local DLSS reconstruction with external motion/control guides |
 | `POST` | `/v1/jobs/ltx-alpha` | Queue [temporal Alpha Gen](LTX_ALPHA.md) using the offline LTX worker |
 | `POST` | `/v1/jobs/ltx-clean-plate` | Queue [Clean Plate](LTX_CLEAN_PLATE.md) and composite the generated RGB inside per-frame alpha |
-| `POST` | `/v1/jobs/ltx-inpaint` | Queue [LTX Inpaint](LTX_INPAINT.md) with a per-frame edit alpha and optional prompt |
+| `POST` | `/v1/jobs/ltx-inpaint` | Queue [LTX Inpaint (Beta)](LTX_INPAINT.md) with a per-frame edit alpha and optional prompt |
 | `POST` | `/v1/preview/trimap` | Build trimap on CPU without ViTMatte |
 | `POST` | `/v1/preview/refine-tiles` | Draw exact Refine RUN/SKIP tile plan on CPU; no model loading |
 | `POST` | `/v1/preview/mask-postprocess` | Rebuild matte from raw SAM output on CPU |
@@ -61,11 +61,13 @@ unloading is queued behind active inference so it cannot race a running kernel. 
 the same inference queue before deleting the exact catalog-owned file. Downloads stream to a
 temporary file and activate atomically only after byte-size and SHA-256 verification.
 
-For either LTX model, Model Manager sends its model ID, the one-install Hugging Face read token,
-and the download consent to `POST /v1/models/download`. The server chooses `ltx/` inside the
-configured models directory by default. An optional `source` supplies existing weights.
-The server installs the shared compute runtime under its runtime directory and keeps the supplied
-token out of subprocess environments and operation snapshots. [LTX setup](LTX_CLEAN_PLATE.md#model-manager)
+For all three LTX tools, `POST /v1/models/download` accepts a model ID and an optional
+`precision` of `int8`, `nvfp4` or `bf16`. A new installation defaults to `int8`. A repair
+keeps the selected precision. Set `download_missing` and `license_accepted` to true for a
+download. Supply a one-install Hugging Face read token or configure `HF_TOKEN` on the server.
+**Verify Local Files** sets `download_missing` to false. The server verifies the weights
+under its models directory in `ltx/` or in an optional existing `source` folder, and prepares
+the private worker. [LTX setup](LTX_CLEAN_PLATE.md#model-manager)
 
 `GET /v1/health` also reports the loaded provider IDs and queued/running/completed job counts. During
 a managed cold start, Nuke reports the current startup phase and elapsed/timeout seconds in the node
@@ -178,7 +180,7 @@ It contains the deterministic cache key and result metadata. A repeated request 
 manifest and every required image/NPZ before returning a cache hit; missing or corrupt media forces
 a safe recalculation.
 
-The Nuke adapter and server use API version 62. `GET /v1/jobs/{id}` returns `progress`
+The Nuke adapter and server use API version 63. `GET /v1/jobs/{id}` returns `progress`
 (0.0-1.0) and `progress_message`. Segment video requests may include `rois`, with exactly one
 `{frame, x0, y0, x1, y1}` entry per range frame. The server crops inference inputs and restores
 returned masks to the original dimensions. Restart Nuke after updating Kyven so the adapter does not

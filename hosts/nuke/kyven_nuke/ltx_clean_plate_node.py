@@ -5,9 +5,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from kyven.ltx_clean_plate.request import DEFAULT_PROMPT
+from kyven.ltx_clean_plate.request import FILL_METHODS, FILL_MODELS, CleanPlateRequest
 from kyven.ltx_inpaint.request import LtxInpaintRequest
-from kyven_nuke import config, frame_range
+from kyven_nuke import config, frame_range, ltx_clean_plate_guide
 from kyven_nuke import node as host
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import configure_ocio, project_rgb, set_data_io
@@ -86,12 +86,79 @@ def create_ltx_inpaint_node() -> Any:
     return _create_rgb_node(inpaint=True)
 
 
+def label_inpaint_beta(node: Any) -> None:
+    node["kyven"].setLabel("LTX Inpaint (Beta)")
+    if not node["label"].value():
+        node["label"].setValue("Beta")
+
+
 def ensure_edge_color_control(node: Any) -> None:
     if "edge_color_match" in node.knobs():
         return
     knob = host._ensure_double_slider(node, "edge_color_match", "Edge Color Match", 0, 1, LtxInpaintRequest.edge_color_match)
     knob.setTooltip("Match the patch to clean colors around the alpha. Set to 0 for the original model colors.")
     host._place_knob_after(node, "edge_color_match", "guide_padding")
+
+
+def ensure_plate_match_control(node: Any) -> None:
+    if "plate_match" in node.knobs():
+        return
+    inpaint = node["kyven_kind"].value() == "ltx_inpaint"
+    label = "Recover Background" if inpaint else "Match Source Plate"
+    default = LtxInpaintRequest.plate_match if inpaint else CleanPlateRequest.plate_match
+    knob = host._ensure_double_slider(node, "plate_match", label, 0, 1, default)
+    knob.setTooltip("Recover background from aligned, uncovered source frames inside the matte. "
+                    "Use 1 for removal and 0 to keep a prompted replacement.")
+    host._place_knob_after(node, "plate_match", "edge_color_match" if inpaint else "prompt")
+
+
+def fill_method(node):
+    label = node["fill_method"].value()
+    return next(key for key, name in FILL_METHODS.items() if name == label)
+
+
+def update_fill_controls(node):
+    method = fill_method(node)
+    temporal_model = method != "auto"
+    for key in ("prompt", "temporal_window", "temporal_overlap", "seed", "plate_match"):
+        if key in node.knobs():
+            node[key].setVisible(temporal_model)
+    if "fill_method_tip" in node.knobs():
+        tip = ltx_clean_plate_guide.TIPS[method]
+        if node["fill_method_tip"].value() != tip:
+            node["fill_method_tip"].setValue(tip)
+
+
+def show_fill_manager():
+    from kyven_nuke.model_manager import show_model_manager
+    show_model_manager(FILL_MODELS[fill_method(host._nuke().thisNode())])
+
+
+def ensure_fill_controls(node, *, new=False):
+    if "fill_method" not in node.knobs():
+        nuke = host._nuke()
+        knob = nuke.Enumeration_Knob("fill_method", "Fill Method", list(FILL_METHODS.values()))
+        host._add_knob(nuke, node, knob)
+        knob.setValue(FILL_METHODS["auto" if new else "ltx"])
+        knob.setTooltip("Auto Remove tracks the background from the mask alone. Include frames that reveal it. "
+                        "For a moving surface, try Describe Background and describe what should fill the mask. "
+                        "LTX Clean Plate selects the original adapter.")
+        host._place_knob_after(node, "fill_method", "output_mode")
+    ltx_clean_plate_guide.ensure(node)
+    callback = node["knobChanged"]
+    previous = callback.value()
+    handler = ("    from kyven_nuke.ltx_clean_plate_node import update_fill_controls\n"
+               "    update_fill_controls(nuke.thisNode())")
+    hook = "if nuke.thisKnob().name() == 'fill_method':\n" + handler
+    old_hook = "if nuke.thisKnob().name() in ('fill_method', 'clean_guide_language'):\n" + handler
+    updated = previous.replace(old_hook, hook)
+    if hook not in updated:
+        updated += "\n" + hook
+    if updated != previous:
+        callback.setValue(updated)
+        node["ltx_model_manager"].setCommand(
+            "__import__('kyven_nuke.ltx_clean_plate_node', fromlist=['show_fill_manager']).show_fill_manager()")
+    update_fill_controls(node)
 
 
 def _create_rgb_node(*, inpaint: bool) -> Any:
@@ -103,6 +170,8 @@ def _create_rgb_node(*, inpaint: bool) -> Any:
     node.setName("KyvenLTX" + title.replace(" ", ""), uncollide=True)
     node["tile_color"].setValue(0x26374BFF)
     node.addKnob(nuke.Tab_Knob("kyven", "LTX " + title))
+    if inpaint:
+        label_inpaint_beta(node)
     add_node_branding(node, nuke)
     manager_control(node, "ltx-2.5-inpaint" if inpaint else "ltx-2.5-clean-plate")
 
@@ -128,11 +197,12 @@ def _create_rgb_node(*, inpaint: bool) -> Any:
             "Hide extra source pixels around the object from the model. Output coverage follows the original alpha.")
         ensure_edge_color_control(node)
     else:
-        add(nuke.Multiline_Eval_String_Knob("prompt", "Empty Scene"), DEFAULT_PROMPT).setTooltip(
-            "Describe the background that should be visible inside the mask.")
-    add(nuke.Boolean_Knob("crop_to_alpha", "Crop to Input Alpha"), inpaint).setTooltip(
+        add(nuke.Multiline_Eval_String_Knob("prompt", "Empty Scene"), "").setTooltip(
+            "Describe what fills the masked region, e.g. a bare oak tabletop with continuous wood grain.")
+    ensure_plate_match_control(node)
+    add(nuke.Boolean_Knob("crop_to_alpha", "Crop to Input Alpha"), True).setTooltip(
         "Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha.")
-    host._ensure_double_slider(node, "context_padding", "Context Padding (px)", 0, 1024, 128).setEnabled(inpaint)
+    host._ensure_double_slider(node, "context_padding", "Context Padding (px)", 0, 1024, 128)
     add(nuke.Enumeration_Knob("working_size", "Working Long Edge", ["384", "640", "960", "1280", "1920"]), "1920")
     add(nuke.Enumeration_Knob("temporal_window", "Temporal Window", ["9", "17", "25", "33", "41", "49", "57"]),
         "57" if inpaint else "49")
@@ -160,6 +230,8 @@ def _create_rgb_node(*, inpaint: bool) -> Any:
     node["cancel"].setEnabled(False)
     node.addKnob(nuke.Text_Knob("kyven_status", "Status", "Ready"))
     host._ensure_server_controls(node)
+    if not inpaint:
+        ensure_fill_controls(node, new=True)
     _graph(nuke, node)
     node.setInput(0, source)
     if nuke.GUI:

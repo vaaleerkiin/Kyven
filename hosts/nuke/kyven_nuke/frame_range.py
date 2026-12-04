@@ -86,8 +86,15 @@ def upgrade_loaded():
                 from .ltx_alpha_node import ensure_controls
                 ensure_controls(node)
             if "kyven_kind" in knobs and node["kyven_kind"].value() == "ltx_inpaint":
-                from .ltx_clean_plate_node import ensure_edge_color_control
+                from .ltx_clean_plate_node import ensure_edge_color_control, label_inpaint_beta
+                label_inpaint_beta(node)
                 ensure_edge_color_control(node)
+            if "kyven_kind" in knobs and node["kyven_kind"].value() in ("ltx_clean_plate", "ltx_inpaint"):
+                from .ltx_clean_plate_node import ensure_plate_match_control
+                ensure_plate_match_control(node)
+            if "kyven_kind" in knobs and node["kyven_kind"].value() == "ltx_clean_plate":
+                from .ltx_clean_plate_node import ensure_fill_controls
+                ensure_fill_controls(node)
             if "source_range" in knobs and "planar" not in knobs and not node["knobChanged"].value():
                 install_map_callback(node)
 

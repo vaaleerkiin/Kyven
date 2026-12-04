@@ -15,7 +15,7 @@ from kyven_nuke.runtime import ensure_server
 LTX_TASKS = {
     "ltx_alpha": ("Alpha Gen", "ltx-2.5-alpha-gen"),
     "ltx_clean_plate": ("Clean Plate", "ltx-2.5-clean-plate"),
-    "ltx_inpaint": ("Inpaint", "ltx-2.5-inpaint"),
+    "ltx_inpaint": ("Inpaint (Beta)", "ltx-2.5-inpaint"),
 }
 
 
@@ -119,6 +119,9 @@ def _attach(node: Any, result: dict) -> None:
 def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
     nuke = host._nuke()
     label, model_id = LTX_TASKS[kind]
+    if kind == "ltx_clean_plate":
+        from kyven.ltx_clean_plate.request import FILL_MODELS
+        model_id = FILL_MODELS[payload.get("fill_method", "ltx")]
 
     def main_thread(function, *args):
         if nuke.GUI:
@@ -149,8 +152,15 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
             canvas_w, canvas_h = result["canvas"]
             out_w, out_h = result["source_size"]
             detail = f"{width}×{height} image, {canvas_w}×{canvas_h} canvas, {out_w}×{out_h} EXR"
-            windows = result["temporal_windows"]
-            detail += f", {windows} temporal window{'s' if windows != 1 else ''}"
+            if result.get("fill_method") == "auto":
+                anchors = len(result["anchor_frames"])
+                aligned = result["tracked_frames"]
+                detail += f", {anchors} inpainted keyframe{'s' if anchors != 1 else ''}, {aligned} aligned frame{'s' if aligned != 1 else ''}"
+                if result["photographed_frames"]:
+                    detail += f" ({len(result['photographed_frames'])} from clear footage)"
+            else:
+                windows = result["temporal_windows"]
+                detail += f", {windows} temporal window{'s' if windows != 1 else ''}"
             if result.get("empty_guide"):
                 detail += ", empty guide used full frame"
             if result.get("empty_mask"):
@@ -210,7 +220,16 @@ def process(current: bool = False) -> None:
             payload.update(mask_pattern=str(mask_pattern(node)),
                            context_padding=round(node["context_padding"].value()))
         if rgb_output:
-            payload.update(mask_pattern=str(mask_pattern(node)), prompt=node["prompt"].value())
+            from kyven_nuke.ltx_clean_plate_node import ensure_plate_match_control
+            ensure_plate_match_control(node)
+            payload.update(mask_pattern=str(mask_pattern(node)), prompt=node["prompt"].value(),
+                           plate_match=float(node["plate_match"].value()))
+        if kind == "ltx_clean_plate":
+            from kyven_nuke.ltx_clean_plate_node import ensure_fill_controls, fill_method
+            ensure_fill_controls(node)
+            payload["fill_method"] = fill_method(node)
+            if payload["fill_method"] == "auto":
+                payload.update(prompt="", plate_match=1.0)
         if kind == "ltx_inpaint":
             from kyven_nuke.ltx_clean_plate_node import ensure_edge_color_control
             ensure_edge_color_control(node)
