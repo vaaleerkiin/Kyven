@@ -91,7 +91,8 @@ def upgrade_loaded():
                 ensure_edge_color_control(node)
             if "kyven_kind" in knobs and node["kyven_kind"].value() in ("ltx_clean_plate", "ltx_inpaint"):
                 from . import ltx_controls
-                from .ltx_clean_plate_node import ensure_plate_match_control
+                from .ltx_clean_plate_node import ensure_plate_match_control, upgrade_output_mask
+                upgrade_output_mask(node)
                 ensure_plate_match_control(node)
                 ltx_controls.ensure(node)
             if "kyven_kind" in knobs and node["kyven_kind"].value() == "ltx_clean_plate":

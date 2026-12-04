@@ -38,8 +38,16 @@ def input_specs(node, frame):
     return [(writer, Path(str(pattern) % frame)) for writer, pattern in input_patterns(node)]
 
 
+def upgrade_output_mask(node):
+    # Older groups also masked the copy by Source alpha, hiding valid edits.
+    result = node.node("CleanCoveredRGB")
+    if result is not None and result["maskChannelInput"].value() in ("alpha", "rgba.alpha"):
+        result["maskChannelInput"].setValue("none")
+
+
 def attach(node, result):
     bind_output_reads(node, result, (("CleanRGBRead", "output_pattern"), ("CleanSupportRead", "support_pattern")))
+    upgrade_output_mask(node)
     node["clean_first"].setValue(result["first_frame"])
     node["clean_last"].setValue(result["last_frame"])
     node["clean_ready"].setValue(True)
@@ -68,7 +76,7 @@ def _graph(nuke, node):
         working = nuke.nodes.OCIOColorSpace(name="Clean709ToWorking", inputs=[rgb], disable=True)
         # The server already blended fractional coverage. Only switch the edited pixels back into Nuke.
         result = nuke.nodes.Copy(name="CleanCoveredRGB", inputs=[src, working, support])
-        result["maskChannelInput"].setValue("rgba.alpha")
+        result["maskChannelMask"].setValue("rgba.alpha")
         for i, channel in enumerate(("red", "green", "blue")):
             result[f"from{i}"].setValue(f"rgba.{channel}")
             result[f"to{i}"].setValue(f"rgba.{channel}")

@@ -2,7 +2,7 @@
 
 **Kyven → LTX → Clean Plate** removes a masked subject with the LTX Clean Plate adapter. Connect the clip to **Source** and the object matte to **Mask**. Click **Process Current Frame** for one frame or **Process Frame Range** for a shot. Both buttons use the same model. You can leave **Empty Scene** blank. Choose **Output → Source** to compare the result with the input.
 
-White covers what should disappear, including motion blur, contact shadows and any reflections you want to remove. Feather onto clean surroundings. Black preserves the source exactly. A disconnected Mask uses Source alpha. For opaque footage, connect a separate object matte. **Refresh Frames** picks up upstream pixel edits.
+White covers what should disappear, including motion blur, contact shadows and any reflections you want to remove. Feather onto clean surroundings. Black preserves the source exactly. A connected **Mask** controls the full RGB edit, including pixels where Source alpha is zero. With Mask disconnected, the node uses Source alpha. The output A channel carries the original Source alpha. To inspect the removal matte, view the Mask input in Nuke. **Refresh Frames** picks up upstream pixel edits.
 
 Results depend on the shot. Play the removal and look along the moving silhouette for a halo or leftover shadow. Exact lettering, painted lines and hidden texture are easiest to recover when another frame shows them clearly.
 

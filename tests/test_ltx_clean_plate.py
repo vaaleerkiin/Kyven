@@ -257,7 +257,8 @@ def test_nuke_composite_connects_the_original_and_copies_only_covered_rgb(monkey
     host._graph(nuke, MagicMock())
     copy = made["CleanCoveredRGB"]
     assert copy.inputs == [made["Source"], made["Clean709ToWorking"], made["CleanSupportRead"]]
-    copy["maskChannelInput"].setValue.assert_called_once_with("rgba.alpha")
+    copy["maskChannelMask"].setValue.assert_called_once_with("rgba.alpha")
+    copy["maskChannelInput"].setValue.assert_not_called()
     for index, name in enumerate(("red", "green", "blue")):
         for field in ("from", "to"):
             copy[f"{field}{index}"].setValue.assert_called_once_with(f"rgba.{name}")

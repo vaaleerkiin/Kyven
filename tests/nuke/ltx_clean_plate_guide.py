@@ -10,6 +10,7 @@ import nuke
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
 from kyven_nuke import frame_range, ltx_clean_plate_node
+from kyven_nuke.color_management import set_data_io
 
 
 def check_guide(node):
@@ -46,6 +47,34 @@ def old_method(node, value):
     node["knobChanged"].setValue(
         node["knobChanged"].value() + "\nif nuke.thisKnob().name() == 'fill_method':"
         "\n    from kyven_nuke.ltx_clean_plate_node import update_fill_controls\n    update_fill_controls(nuke.thisNode())")
+
+
+def check_masked_rgb(folder):
+    fmt = nuke.addFormat("64 32 0 0 64 32 1 KyvenCleanMaskTest")
+    plate = nuke.nodes.Constant(format=fmt.name())
+    plate["color"].setValue([0.25, 0.5, 1.5, 1])
+    source = nuke.nodes.Expression(inputs=[plate], channel0="rgba.alpha", expr0="x < 16 ? 0 : (x < 32 ? 0.25 : 1)")
+    mask = nuke.nodes.Expression(inputs=[plate], channel0="rgba.alpha", expr0="y < 8 ? 0 : (y < 16 ? 0.5 : 1)")
+    support = nuke.nodes.Expression(inputs=[mask], channel0="rgba.alpha", expr0="a > 0")
+    # The server already blended the soft band. Use a sentinel outside it to test the mask socket.
+    rgb = nuke.nodes.Expression(inputs=[source], channel0="rgba.red", expr0="y < 8 ? 4 : (y < 16 ? 0.625 : 1)")
+    result = {"first_frame": 1, "last_frame": 1}
+    for key, image, channels in (("output_pattern", rgb, "rgba"), ("support_pattern", support, "alpha")):
+        pattern = (folder / (key + ".%04d.exr")).as_posix()
+        write = nuke.nodes.Write(inputs=[image], file=pattern, file_type="exr", channels=channels)
+        set_data_io(write)
+        nuke.execute(write, 1, 1)
+        result[key] = pattern
+    for create in (ltx_clean_plate_node.create_ltx_clean_plate_node, ltx_clean_plate_node.create_ltx_inpaint_node):
+        node = create()
+        node.setInput(0, source)
+        node.setInput(1, mask)
+        ltx_clean_plate_node.attach(node, result)
+        for x, alpha in ((4.5, 0), (24.5, 0.25), (48.5, 1)):
+            for y, red in ((4.5, 0.25), (12.5, 0.625), (24.5, 1)):
+                assert node.sample("rgba.red", x, y, frame=1) == red
+                assert node.sample("rgba.alpha", x, y, frame=1) == alpha
+        nuke.delete(node)
 
 
 source = nuke.nodes.Constant()
@@ -98,6 +127,9 @@ beta["output_mode"].setValues(["Inpaint", "Source"])
 beta["output_mode"].setValue("Source")
 
 with tempfile.TemporaryDirectory() as work:
+    check_masked_rgb(Path(work))
+    for group in (current, beta):
+        group.node("CleanCoveredRGB")["maskChannelInput"].setValue("rgba.alpha")
     # Keep a genuine old LTX result. A different saved mode or a LaMa
     # publication carrying its method record must be rendered again.
     for group, folder in [(current, "clean"), (translated, "old-auto"), (legacy, "old-description")]:
@@ -119,6 +151,9 @@ with tempfile.TemporaryDirectory() as work:
     frame_range.upgrade_loaded()
     current, legacy, translated = map(nuke.toNode, names)
     beta = nuke.toNode(beta_name)
+    for group in (current, beta):
+        assert group.node("CleanCoveredRGB")["maskChannelInput"].value() == "none"
+        assert group.node("CleanCoveredRGB")["maskChannelMask"].value() == "alpha"
     assert beta["kyven"].label() == "LTX Inpaint (Beta)" and beta["label"].value() == "Artist shot note"
     assert beta["output_mode"].values() == ["Inpaint (Beta)", "Source"] and beta["output_mode"].value() == "Source"
     for node in (current, legacy, translated):

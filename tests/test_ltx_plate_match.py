@@ -55,6 +55,17 @@ def test_single_frame_matches_edge_without_copying_the_foreground(monkeypatch):
     assert np.max(np.ptp(matched[mask == 1], axis=1)) < .0001
 
 
+def test_edge_match_preserves_a_continuous_door_frame_crossing_a_soft_matte():
+    y, x = np.indices((144, 192))
+    background = np.full((144, 192, 3), [.15, .12, .09], np.float32)
+    background[(y < 46) | ((x > 92) & (x < 100))] = [.65, .60, .52]
+    mask = np.clip(45 - np.hypot(x - 92, y - 78), 0, 1).astype(np.float32)
+    source = background.copy()
+    source[mask == 1] = [.04, .76, .12]
+    matched = plate_match._shoulder(source, background, mask)
+    np.testing.assert_array_equal(matched, background)
+
+
 def test_camera_cut_prevents_cross_shot_source_samples():
     pytest.importorskip("cv2")
     rng = np.random.default_rng(81)

@@ -26,27 +26,31 @@ def _gray(rgb):
 
 
 def _shoulder(source, generated, mask):
-    """Transfer low-frequency color across the seam using only exposed source outside the matte."""
+    """Correct a color offset at the seam where the two local color ranges are disjoint."""
     known = (mask == 0) & np.isfinite(source).all(axis=2)
     core = (mask > .98) & np.isfinite(generated).all(axis=2)
-    if not known.any() or not core.any():
-        return generated.copy()
-    known_weight = ndimage.gaussian_filter(known.astype(np.float32), 7)
-    core_weight = ndimage.gaussian_filter(core.astype(np.float32), 7)
-    anchors = (mask > 0) & (known_weight > .08) & (core_weight > .08)
+    window = 19
+    anchors = (mask > 0) & ndimage.maximum_filter(known, window) & ndimage.maximum_filter(core, window)
     if not anchors.any():
         return generated.copy()
     distance, nearest = ndimage.distance_transform_edt(~anchors, return_indices=True)
     fade = np.clip(1 - distance / 56, 0, 1).astype(np.float32)
+
+    def local_range(values, valid):
+        low = ndimage.minimum_filter(np.where(valid, values, np.inf), window)[anchors]
+        high = ndimage.maximum_filter(np.where(valid, values, -np.inf), window)[anchors]
+        return low, high
+
+    # A door frame or a shadow crossing the matte can have different means on
+    # either side even when it lines up perfectly. Move only the gap between
+    # the observed and generated ranges. Overlapping ranges need no correction.
+    shift = np.zeros(mask.shape, dtype=np.float32)
     out = generated.copy()
     for i in range(3):
-        outer = ndimage.gaussian_filter(np.where(known, source[..., i], 0), 7) / np.maximum(known_weight, 1e-5)
-        inner = ndimage.gaussian_filter(np.where(core, generated[..., i], 0), 7) / np.maximum(core_weight, 1e-5)
-        # Avoid extending contrast transitions across an unrelated high-detail boundary.
-        variation = ndimage.gaussian_filter(np.where(known, np.abs(source[..., i] - outer), 0), 7) / np.maximum(known_weight, 1e-5)
-        trust = 1 / (1 + (variation / (.016 + .09 * np.abs(outer))) ** 2)
-        delta = ((outer - inner) * trust)[tuple(nearest)]
-        out[..., i] += mask * fade * ndimage.gaussian_filter(delta, 5)
+        outer_low, outer_high = local_range(source[..., i], known)
+        inner_low, inner_high = local_range(generated[..., i], core)
+        shift[anchors] = np.maximum(outer_low - inner_high, 0) - np.maximum(inner_low - outer_high, 0)
+        out[..., i] += mask * fade * ndimage.gaussian_filter(shift[tuple(nearest)], 5)
     return out
 
 
