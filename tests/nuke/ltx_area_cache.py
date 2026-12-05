@@ -16,8 +16,7 @@ plate = nuke.nodes.Constant(format=fmt.name())
 plate["color"].setValue([0.75, 0.125, 0.5, 0.0])
 mask = nuke.nodes.Expression(inputs=[plate], channel0="rgba.alpha",
                              expr0="frame != 1 && x >= frame*32 && x < frame*32+4 && y >= 7 && y < 22 ? 0.00001 : -0.5")
-factories = (ltx_alpha_node.create_ltx_alpha_node, ltx_clean_plate_node.create_ltx_clean_plate_node,
-             ltx_clean_plate_node.create_ltx_inpaint_node)
+factories = (ltx_alpha_node.create_ltx_alpha_node, ltx_clean_plate_node.create_ltx_clean_plate_node)
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     for create in factories:
         node = create()

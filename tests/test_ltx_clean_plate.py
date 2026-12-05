@@ -112,14 +112,13 @@ def test_source_matching_reuses_generation_and_preserves_original_exrs(shot):
 
 def test_removing_an_object_needs_no_typed_prompt(shot):
     from kyven.ltx_clean_plate.request import DEFAULT_PROMPT
-    from kyven.ltx_inpaint.request import LtxInpaintRequest
 
     payload, service, calls = shot
     req = CleanPlateRequest.from_payload({**payload, "prompt": "  "})
     assert req.prompt == DEFAULT_PROMPT
     service.run(req, CancellationToken())
     assert service.run(CleanPlateRequest.from_payload(payload), CancellationToken())["cached"]
-    assert len(calls) == 1 and LtxInpaintRequest.from_payload({**payload, "prompt": "  "}).prompt == ""
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("last", [1001, 1003])

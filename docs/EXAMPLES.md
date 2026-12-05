@@ -5,7 +5,7 @@
 
 ## Animated comparisons
 
-The [LTX video gallery](NODES.md#ltx-alpha-gen) shows a moving shot through Alpha Gen, Clean Plate and LTX Inpaint (Beta). The [node gallery](NODES.md) also shows one registered frame with a moving divider for
+The [LTX video gallery](NODES.md#ltx-alpha-gen) shows a moving shot through Alpha Gen and Clean Plate. The [node gallery](NODES.md) also shows one registered frame with a moving divider for
 Segment, Refine, Inpaint, Generative Fill and DLSS. On the site you can pause
 the divider or drag it to inspect a particular edge. Each reference board opens
 at full size. The sections below describe the inputs and outputs.
@@ -21,7 +21,7 @@ disappearing behind a shoe and a planar grid following the floor.
 
 In ActionVFX scene **PF0061-01, Clip 1**, a handheld camera pans as a runner crosses a parking lot. Kyven Server processed **49 consecutive HD frames**, numbered **21–69** from the start of the supplied MP4, at **24000/1001 fps**. The comparisons follow the edited areas. Each test produces a new 1920 × 1080 EXR for every source frame. [Original footage from ActionVFX](https://www.actionvfx.com/practice-footage/man-running-from-ground-cracks)
 
-The animated overview samples alternate frames. The MP4 comparisons retain all 49 frames. Each chapter of the breakdown plays twice at the source rate. [Play the five-part breakdown](images/demos/ltx-pf0061/breakdown.mp4) · [Watch all six panels in sync](images/demos/ltx-pf0061/overview.mp4)
+The archived overview includes LTX Inpaint (Beta) and samples alternate frames. The MP4 comparisons retain all 49 frames. Each chapter of the breakdown plays twice at the source rate. [Play the five-part breakdown](images/demos/ltx-pf0061/breakdown.mp4) · [Watch all six panels in sync](images/demos/ltx-pf0061/overview.mp4)
 
 | Test | What to inspect | Full-rate comparison |
 |---|---|---|
@@ -74,15 +74,13 @@ The second trial uses the same eight occluded input frames. From frame 29 onward
 
 ### Reproduce the parking-lot examples
 
-The current motion test compares LTX Clean Plate with three prompts on LTX Inpaint (Beta). It writes separate `slight-motion-ltx` and `slight-reveal-ltx` files. For the archived Auto Remove measurements above, use the code from the original capture. [Archived benchmark and source revision](https://github.com/vaaleerkiin/Kyven/blob/70764615f179cc2515cdf4c3d30aaeb014655df6/scripts/check_ltx_removal_motion.py)
+The historical Inpaint tests and their capture scripts are available in the [original release tree](https://github.com/vaaleerkiin/Kyven/tree/4e908363cabc34e8c66773cae5697ad7f7d58c52/scripts). For the archived Auto Remove measurements above, use the code from the original capture. [Archived benchmark and source revision](https://github.com/vaaleerkiin/Kyven/blob/70764615f179cc2515cdf4c3d30aaeb014655df6/scripts/check_ltx_removal_motion.py)
 
-Place the original Rec.709 HD MP4 on disk and use a Kyven installation with the three LTX adapters and SAM 2.1 Small. The single-frame comparison also uses Big-LaMa Native through the separate Inpaint service. Make FFmpeg available on PATH or set the `FFMPEG` environment variable to its executable. Run these commands from the checkout.
+Place the original Rec.709 HD MP4 on disk and use a Kyven installation with the Alpha Gen and Clean Plate adapters and SAM 2.1 Small. Make FFmpeg available on PATH or set the `FFMPEG` environment variable to its executable. Run these commands from the checkout.
 
 ```powershell
 .venv/Scripts/python.exe scripts/capture_ltx_examples.py --clip 'D:/shots/PF0061-01_Clip-1_REC709_HD.mp4'
 .venv/Scripts/python.exe scripts/build_ltx_examples.py
-.venv/Scripts/python.exe scripts/check_ltx_mask_only.py
-.venv/Scripts/python.exe scripts/check_ltx_removal_motion.py --prepare --report --runner
 ```
 
 ## Street photograph reference boards

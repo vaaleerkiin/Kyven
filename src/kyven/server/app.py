@@ -175,10 +175,6 @@ def _handler_type(
                     job_id = manager.submit_ltx_clean_plate(payload)
                     self._send(HTTPStatus.ACCEPTED, {"job_id": job_id, "status": manager.get(job_id)["status"]})
                     return
-                if path == "/v1/jobs/ltx-inpaint":
-                    job_id = manager.submit_ltx_inpaint(payload)
-                    self._send(HTTPStatus.ACCEPTED, {"job_id": job_id, "status": manager.get(job_id)["status"]})
-                    return
                 if path in {"/v1/jobs/generative-fill", "/v1/jobs/prompt-enhance"}:
                     job_id = (manager.submit_generative_fill(payload)
                               if path.endswith("generative-fill")

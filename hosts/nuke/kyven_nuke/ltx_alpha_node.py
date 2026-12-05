@@ -19,7 +19,6 @@ from kyven_nuke.runtime import ensure_server
 LTX_TASKS = {
     "ltx_alpha": ("LTX Alpha Gen", "ltx-2.5-alpha-gen"),
     "ltx_clean_plate": ("LTX Clean Plate", "ltx-2.5-clean-plate"),
-    "ltx_inpaint": ("LTX Inpaint (Beta)", "ltx-2.5-inpaint"),
 }
 
 
@@ -241,6 +240,9 @@ def process(current: bool = False) -> None:
     nuke = host._nuke()
     node = nuke.thisNode()
     kind = node["kyven_kind"].value()
+    if kind == "ltx_inpaint":
+        host._set_status(node.fullName(), "LTX Inpaint was retired. Use Generative Fill for new edits.")
+        return
     rgb_output = kind != "ltx_alpha"
     label, _ = LTX_TASKS[kind]
     name = node.fullName()
@@ -276,11 +278,6 @@ def process(current: bool = False) -> None:
                            plate_match=float(node["plate_match"].value()))
         if kind == "ltx_clean_plate":
             payload["fill_method"] = "ltx"
-        if kind == "ltx_inpaint":
-            from kyven_nuke.ltx_clean_plate_node import ensure_edge_color_control
-            ensure_edge_color_control(node)
-            payload["guide_padding"] = round(node["guide_padding"].value())
-            payload["edge_color_match"] = float(node["edge_color_match"].value())
         host._start_progress(name, label, "Starting Kyven Server")
         if nuke.GUI:
             threading.Thread(target=_submit, args=(name, payload, kind), name="kyven-ltx", daemon=True).start()

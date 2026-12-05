@@ -7,9 +7,9 @@ For a first shot, follow [Installation](INSTALLATION.md), then use the table bel
 
 ## LTX video tools
 
-[![Play the original shot, Alpha Gen matte, Clean Plate and three LTX Inpaint (Beta) edits](images/demos/ltx-pf0061/overview.jpg)](images/demos/ltx-pf0061/overview.mp4)
+[![Play the runner, removal mask and rebuilt background](images/demos/ltx-pf0061/clean-plate.jpg)](images/demos/ltx-pf0061/clean-plate.mp4)
 
-Use **LTX Alpha Gen** for a first roto pass, **LTX Clean Plate** to remove a masked object and **LTX Inpaint (Beta)** to preview a replacement or addition. [Play the six-panel comparison](images/demos/ltx-pf0061/overview.mp4) · [Install the LTX models](LTX_CLEAN_PLATE.md#model-manager)
+Use **LTX Alpha Gen** for a first roto pass and **LTX Clean Plate** to remove a masked object. [Play the Alpha Gen matte](images/demos/ltx-pf0061/alpha.mp4) · [Install the LTX models](LTX_CLEAN_PLATE.md#model-manager)
 
 ## Choose a tool
 
@@ -18,7 +18,6 @@ Use **LTX Alpha Gen** for a first roto pass, **LTX Clean Plate** to remove a mas
 | An object matte | [Segment](SEGMENT.md) | Place a positive point and inspect **Alpha** on one frame. Use SAM 2 tracking to follow the object through the shot. |
 | A first roto pass from RGB video | [LTX Alpha Gen](LTX_ALPHA.md) | Play the matte in **Alpha** and inspect hands, hair and motion blur. |
 | A clean background behind a masked object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Mask the object and its shadow. Render one frame or a range with the same LTX model. Include any frames that reveal the background. |
-| A preview of a replacement or addition | [LTX Inpaint (Beta)](LTX_INPAINT.md) | Mask the edit and describe the result. Inspect the shape and color after occlusions. |
 | A soft edge from an existing matte | [Refine](REFINE.md) | Inspect **Trimap**. Gray should cover the uncertain edge. If Segment already supplies an Edge Guide, turn off **Generate Trimap from Mask**. |
 | A clean plate | [Inpaint](INPAINT.md) | Supply the removal region in Mask alpha. Compare **Result** with Source along the boundary. |
 | An edit described in words | [Generative Fill](GENERATIVE_FILL.md) | Enter the prompt and mask the permitted area. Generate one frame and inspect **Difference**. |

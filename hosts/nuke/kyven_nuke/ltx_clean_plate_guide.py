@@ -26,9 +26,8 @@ GUIDE = (
     "<b>A sign or pattern must match exactly</b><br>"
     "Use a clean frame that shows it. Line it up with your shot.<br><br>"
     "<b>Add or replace an object</b><br>"
-    "Use LTX → Inpaint (Beta). Mask the area you want to change.<br>"
-    "In Prompt, describe the object you want to see.<br>"
-    "Leave Recover Background at 0."
+    "Use Kyven → Generative Fill. Mask the area you want to change.<br>"
+    "In Prompt, describe the object you want to see."
 )
 
 

@@ -6,7 +6,7 @@
 
 **Status:** active pre-alpha, developed primarily for Nuke on Windows. Inference
 stays on your workstation. The shared local server also runs optional
-[LTX Alpha Gen](docs/LTX_ALPHA.md) for temporal mattes, [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) for background reconstruction and [LTX Inpaint (Beta)](docs/LTX_INPAINT.md) for prompted edits inside an alpha. Standalone WAFT runs through Nuke's native Inference nodes.
+[LTX Alpha Gen](docs/LTX_ALPHA.md) for temporal mattes and [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) for background reconstruction. Standalone WAFT runs through Nuke's native Inference nodes.
 
 ## LTX video tools
 
@@ -23,14 +23,6 @@ Generate a first roto pass from the RGB clip. A rough mask can guide the crop. W
 <a href="docs/images/demos/ltx-pf0061/clean-plate.mp4"><img src="docs/images/demos/ltx-pf0061/clean-plate.jpg" alt="Play LTX Clean Plate showing the runner, removal mask and rebuilt background"></a>
 
 Mask the object and its shadow. Click **Process Current Frame** for a still or **Process Frame Range** for a shot. Both use the LTX Clean Plate model. Include frames that reveal the background so **Match Source Plate** can recover photographed detail. [Play Clean Plate](docs/images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](docs/LTX_CLEAN_PLATE.md)
-
-### LTX Inpaint (Beta)
-
-<a href="docs/images/demos/ltx-pf0061/change.mp4"><img src="docs/images/demos/ltx-pf0061/change.jpg" alt="Play LTX Inpaint (Beta) changing a runner’s sweatshirt into a bright jacket"></a>
-
-Mask the area and describe what should appear there. Use it to preview a change or addition. The jacket follows the runner, but the traffic cone’s reflective bands change width after an occlusion. [Change the jacket](docs/images/demos/ltx-pf0061/change.mp4) · [Add a cone](docs/images/demos/ltx-pf0061/add.mp4) · [Remove the runner](docs/images/demos/ltx-pf0061/remove.mp4) · [LTX Inpaint (Beta) guide](docs/LTX_INPAINT.md)
-
-For installation, open **Model Manager…** from the LTX node. **INT8 ConvRot** is the tested default. **Manual Setup** shows each download and destination folder. [Install the LTX models](docs/LTX_CLEAN_PLATE.md#model-manager)
 
 ## Real examples
 
@@ -228,7 +220,7 @@ effects and can provide the external Motion required by temporal **DLSS**.
 See the [visual workflow guide](docs/NODES.md) and
 [Nuke control reference](docs/NODE_CONTROLS.md) for connections and output choices.
 
-On video, use **Source + Alpha** from **LTX Alpha Gen** as a starting mask. Connect the original clip to **Source** on the next node. Send the matte to **Mask** on **LTX Clean Plate** to remove the subject, or on **LTX Inpaint (Beta)** to preview a replacement.
+On video, use **Source + Alpha** from **LTX Alpha Gen** as a starting mask. Connect the original clip to **Source** on the next node. Send the matte to **Mask** on **LTX Clean Plate** to remove the subject.
 
 ## Start here
 
@@ -238,7 +230,7 @@ On video, use **Source + Alpha** from **LTX Alpha Gen** as a starting mask. Conn
 | [Refine](docs/REFINE.md) | Trimap preparation and matting providers | Install a matting model such as ViTMatte Small. |
 | [Inpaint](docs/INPAINT.md) | LaMa object-removal providers | Install a LaMa model such as LaMa ONNX Fast. |
 | [Generative Fill](docs/GENERATIVE_FILL.md) | Mage and FLUX masked editing workers | Choose a model and click **Install / Repair Model**. Mage is the factory default. |
-| [LTX Alpha Gen](docs/LTX_ALPHA.md), [Clean Plate](docs/LTX_CLEAN_PLATE.md) and [Inpaint (Beta)](docs/LTX_INPAINT.md) | Video matte, object removal and prompted edits | Open **Model Manager…** from the node. Choose a transformer and install, or use **Manual Setup** to verify weights you already have. |
+| [LTX Alpha Gen](docs/LTX_ALPHA.md) and [Clean Plate](docs/LTX_CLEAN_PLATE.md) | Video mattes and object removal | Open **Model Manager…** from the node. Choose a transformer and install, or use **Manual Setup** to verify weights you already have. |
 | [Point Tracker](docs/TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
 | [Planar Tracker](docs/TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
 | [WAFT SmartVector](docs/WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |
@@ -291,7 +283,7 @@ updates, moving the repository, and unattended model selection.
 
 ## Cache contract
 
-The server-backed nodes share the Folder / Name / Version controls. Segment, Refine, Inpaint and Generative Fill write PNG results. DLSS and the three LTX nodes write EXRs. Standalone WAFT renders through a normal Nuke Write.
+The server-backed nodes share the Folder / Name / Version controls. Segment, Refine, Inpaint and Generative Fill write PNG results. DLSS and the two LTX nodes write EXRs. Standalone WAFT renders through a normal Nuke Write.
 
 ```text
 <Cache Folder>/
@@ -352,7 +344,6 @@ Most-used guides:
 - [Refine](docs/REFINE.md)
 - [LTX Alpha Gen](docs/LTX_ALPHA.md)
 - [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md)
-- [LTX Inpaint (Beta)](docs/LTX_INPAINT.md)
 - [Inpaint](docs/INPAINT.md)
 - [Generative Fill](docs/GENERATIVE_FILL.md)
 - [DLSS (optional RTX)](docs/DLSS.md)

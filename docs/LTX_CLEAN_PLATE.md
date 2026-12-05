@@ -6,7 +6,7 @@ White covers what should disappear, including motion blur, contact shadows and a
 
 Results depend on the shot. Play the removal and look along the moving silhouette for a halo or leftover shadow. Exact lettering, painted lines and hidden texture are easiest to recover when another frame shows them clearly.
 
-Open **Guide** for the steps to remove an object, handle a moving shot or fix a leftover shadow. To add or replace an object, use **LTX Inpaint (Beta)**. For a LaMa fill, use the separate **Kyven → Inpaint** node. [Read the Guide text from the Nuke node](images/nodes/ltx-clean-plate-guide.png) · [LaMa Inpaint](INPAINT.md)
+Open **Guide** for the steps to remove an object, handle a moving shot or fix a leftover shadow. To add or replace an object, use [Generative Fill](GENERATIVE_FILL.md). For a LaMa fill, use the separate **Kyven → Inpaint** node. [Read the Guide text from the Nuke node](images/nodes/ltx-clean-plate-guide.png) · [LaMa Inpaint](INPAINT.md)
 
 ## Choose a method for the shot
 
@@ -19,7 +19,7 @@ Open **Guide** for the steps to remove an object, handle a moving shot or fix a 
 | A large camera move separates a near railing from a distant wall | Process the range and inspect straight edges in motion | If the two depths slide against each other, split the matte by surface and align a clean reference to each plane. |
 | The hidden background moves independently, such as rippling water or blowing fabric | Describe the background in **Empty Scene** | Try “small ripples moving left across dark water.” Review the motion across the range. |
 | Exact lettering or a unique pattern is hidden throughout | Use a photographed clean reference from another take and align it in Nuke | A generated fill can suggest plausible detail. Exact letters and patterns need a reference. |
-| An object should change or a new object should appear | **LTX → Inpaint (Beta)** | Mask the edit and describe the desired object or material. Leave **Recover Background** at 0. |
+| An object should change or a new object should appear | **Kyven → Generative Fill** | Mask the edit and describe the desired object or material. |
 
 LTX Clean Plate generates a background from the source RGB. **Empty Scene** accepts an optional description of the material, structure or movement behind the subject. Kyven uses the matte for cropping, source matching and compositing. [Single-frame comparison with Kyven Inpaint](EXAMPLES.md#single-frame-removal-with-only-a-mask)
 
@@ -49,7 +49,7 @@ The runner crosses the curb, tree trunks and parking lines as the camera pans. T
 
 The moving penumbra extends beyond the runner’s shoes. The final input combines the body matte with a soft pavement matte. The shadow comparison holds the cleaned runner constant and toggles only the additional pavement coverage. The downloadable sequence contains one full-frame, alpha-only EXR for each frame 21–69. Connect a Nuke Read of this sequence to **Mask**. [Compare the cast shadow](images/demos/ltx-pf0061/cast-shadow.mp4) · [Download the Nuke matte](images/demos/ltx-pf0061/runner-and-shadow-matte.zip)
 
-[Play the Clean Plate result](images/demos/ltx-pf0061/clean-plate.mp4) · [Play the same removal with LTX Inpaint (Beta)](images/demos/ltx-pf0061/remove.mp4) · [Capture settings](EXAMPLES.md#parking-lot-chase)
+[Play the Clean Plate result](images/demos/ltx-pf0061/clean-plate.mp4) · [Capture settings](EXAMPLES.md#parking-lot-chase)
 
 ## Model Manager
 
@@ -57,7 +57,7 @@ The moving penumbra extends beyond the runner’s shoes. The final input combine
 
 To install LTX Clean Plate on a Windows x64 workstation with a compatible NVIDIA driver, open **Model Manager…**, paste a Hugging Face read token, and click **Install**. Leave **Existing weights folder** empty for a new installation. Kyven checks access to the required repositories and installs its own Python, CUDA PyTorch and LTX compute libraries. It downloads the missing weights to the Kyven models directory under `ltx/`. The button also accepts a token supplied to the server through `HF_TOKEN`.
 
-If you already have weights, select their folder. Kyven reads matching files in place. A complete library needs no token. The three LTX tools reuse the same encoder, video VAE, worker and any matching transformer. Each tool has its own adapter. **Remove Selected** unlinks that tool and keeps the weights on disk.
+If you already have weights, select their folder. Kyven reads matching files in place. A complete library needs no token. Both LTX tools reuse the same encoder, video VAE, worker and any matching transformer. Each tool has its own adapter. **Remove Selected** unlinks that tool and keeps the weights on disk.
 
 **Transformer precision** selects the transformer for this tool. The sizes below are for that file on disk. The dialog also shows the total size of all missing weights.
 

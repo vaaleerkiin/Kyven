@@ -30,7 +30,7 @@ def check_dialog(models, precision, manual=False, recovery=False):
             assert token.isVisible() == (not manual)
             token.setText("hf_test_fixture")
             browser = dialog.findChild(QtWidgets.QTextBrowser)
-            weight = assets.weights(runtime.INPAINT_ID, precision)["transformer"]
+            weight = assets.weights(runtime.CLEAN_ID, precision)["transformer"]
             assert weight.url("resolve") in browser.toHtml()
             assert str(models / "ltx" / "diffusion_models") in browser.toPlainText()
             assert "folder:transformer" in browser.toHtml() and Path(weight.file).name in browser.toPlainText()
@@ -42,7 +42,7 @@ def check_dialog(models, precision, manual=False, recovery=False):
                 dialog.reject()
 
     QtCore.QTimer.singleShot(0, submit)
-    model = {"model_id": runtime.INPAINT_ID, "display_name": "LTX Inpaint (Beta)", "models_dir": str(models)}
+    model = {"model_id": runtime.CLEAN_ID, "display_name": "LTX Clean Plate", "models_dir": str(models)}
     result = ltx_models.choose_install(model, precision=precision if recovery else None,
                                        manual=recovery, failure="Download interrupted" if recovery else "")
     if errors:

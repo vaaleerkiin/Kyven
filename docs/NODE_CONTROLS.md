@@ -433,44 +433,6 @@ Inputs: `0` Source, `1` Mask.
 | **First** | Range = Custom | First included frame. |
 | **Last** | Range = Custom | Last included frame. |
 
-## LTX Inpaint (Beta)
-
-[Task guide](LTX_INPAINT.md)
-
-Inputs: `0` Source, `1` Mask.
-
-| Control | Initial value / action | What it does |
-| --- | --- | --- |
-| **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
-| **Output** (`output_mode`) | Inpaint (Beta) |  Choices: Inpaint (Beta); Source. |
-| **Prompt** (`prompt`) | Empty | Describe what should appear inside the alpha. Leave empty to infer from the surrounding shot. |
-| **Guide Expansion (px)** (`guide_padding`) | 16.0 | Hide extra source pixels around the object from the model. Output coverage follows the original alpha. |
-| **Edge Color Match** (`edge_color_match`) | 1.0 | Match the patch to clean colors around the alpha. Set to 0 for the original model colors. |
-| **Recover Background** (`plate_match`) | 0.0 | Recover background from aligned, uncovered source frames inside the matte. Use 1 for removal and 0 to keep a prompted replacement. |
-| **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha. |
-| **Show Area** (`show_area`) | False | Show the crop for the selected range in the Viewer. It includes the mask on every frame and Context Padding. Keep the node panel open and Viewer overlays on (Q). For a single frame, set First and Last to that frame. |
-| **Context Padding (px)** (`context_padding`) | 128.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
-| **Working Long Edge** (`working_size`) | 1920 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 384; 640; 960; 1280; 1920. |
-| **Temporal Window** (`temporal_window`) | 57 | Frames per model window. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
-| **Temporal Overlap** (`temporal_overlap`) | 50% |  Choices: 50%; 25%. |
-| **Seed** (`seed`) | 42 |  |
-| **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Folder** (`cache_root`) | Kyven cache / ltx-inpaint |  |
-| **Plate Name** (`alpha_name`) | KyvenLTXInpaint |  |
-| **Version** (`cache_version`) | v001 |  |
-| **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
-| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source or mask. |
-| **Process Current Frame** (`process_frame`) | Action |  |
-| **Process Frame Range** (`process_range`) | Action |  |
-| **Cancel** (`cancel`) | Action |  |
-| **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
-| **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
-
-| Additional range control | Shown when | What it does |
-| --- | --- | --- |
-| **First** | Range = Custom | First included frame. |
-| **Last** | Range = Custom | Last included frame. |
-
 ## Point Tracker
 
 [Task guide](TRACKING.md)

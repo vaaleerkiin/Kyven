@@ -4,7 +4,7 @@
 [Refine](REFINE.md) · [Inpaint](INPAINT.md) · [Generative Fill](GENERATIVE_FILL.md) ·
 [Troubleshooting](TROUBLESHOOTING.md)
 
-Segment, Refine, Inpaint, Generative Fill and DLSS process their inputs on the local server. Under **Kyven → LTX**, use **Alpha Gen** for a video matte, **Clean Plate** for removal and **Inpaint (Beta)** for a prompted edit. WAFT runs inside Nuke. The two trackers have their own solve and export controls. [LTX examples](EXAMPLES.md#parking-lot-chase) · [Tracking workflow](TRACKING.md) · [WAFT setup](WAFT.md)
+Segment, Refine, Inpaint, Generative Fill and DLSS process their inputs on the local server. Under **Kyven → LTX**, use **Alpha Gen** for a video matte and **Clean Plate** for removal. WAFT runs inside Nuke. The two trackers have their own solve and export controls. [LTX examples](EXAMPLES.md#parking-lot-chase) · [Tracking workflow](TRACKING.md) · [WAFT setup](WAFT.md)
 
 ## Choose a node
 
@@ -17,7 +17,6 @@ Segment, Refine, Inpaint, Generative Fill and DLSS process their inputs on the l
 | Remove an object and rebuild background | **Kyven Inpaint** | [Inpaint](INPAINT.md) |
 | Create a first-pass foreground matte from video | **Kyven → LTX → Alpha Gen** | [LTX Alpha Gen](LTX_ALPHA.md) |
 | Remove a masked object across a shot | **Kyven → LTX → Clean Plate** | [LTX Clean Plate](LTX_CLEAN_PLATE.md) |
-| Preview an addition or replacement inside an alpha | **Kyven → LTX → Inpaint (Beta)** | [LTX Inpaint (Beta)](LTX_INPAINT.md) |
 | Edit masked content using a text instruction | **Kyven Generative Fill** | [Generative Fill](GENERATIVE_FILL.md) |
 | Apply optional RTX neural reconstruction | **Kyven DLSS** | [DLSS](DLSS.md) |
 | Generate motion or smart vectors from a sequence | **WAFT SmartVector** | [WAFT](WAFT.md) |
@@ -170,7 +169,7 @@ Output selection uses native Nuke branches and never reruns a model.
 - DLSS: Result (reconstructed RGB with source alpha and auxiliary channels), Source.
 
 - LTX Alpha Gen writes an EXR matte. **Source + Alpha** puts it on the plate and **Cutout** shows it premultiplied.
-- LTX Clean Plate and LTX Inpaint (Beta) write full-size EXRs. **Source** lets you compare the edit with the input. [LTX video examples](EXAMPLES.md#parking-lot-chase)
+- LTX Clean Plate writes full-size EXRs. **Source** lets you compare the edit with the input. [LTX video examples](EXAMPLES.md#parking-lot-chase)
 
 See the [Segment](SEGMENT.md), [Refine](REFINE.md), [Inpaint](INPAINT.md),
 [Generative Fill](GENERATIVE_FILL.md) and [DLSS](DLSS.md) guides for exact output

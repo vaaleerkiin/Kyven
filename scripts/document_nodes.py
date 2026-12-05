@@ -160,7 +160,6 @@ def main() -> None:
         ("DLSS", "DLSS.md", dlss_node.create_dlss_node),
         ("LTX Alpha Gen", "LTX_ALPHA.md", ltx_alpha_node.create_ltx_alpha_node),
         ("LTX Clean Plate", "LTX_CLEAN_PLATE.md", ltx_clean_plate_node.create_ltx_clean_plate_node),
-        ("LTX Inpaint (Beta)", "LTX_INPAINT.md", ltx_clean_plate_node.create_ltx_inpaint_node),
     ]
     for title, guide, create in factories:
         for selected in nuke.selectedNodes():

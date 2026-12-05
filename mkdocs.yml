@@ -1,5 +1,5 @@
 site_name: Kyven Tools
-site_description: Local AI tools for Foundry Nuke, including LTX Alpha Gen, LTX Clean Plate and LTX Inpaint (Beta). Real shots, node guides and installation.
+site_description: Local AI tools for Foundry Nuke, including LTX Alpha Gen and LTX Clean Plate. Real shots, node guides and installation.
 site_url: https://vaaleerkiin.github.io/Kyven/
 repo_url: https://github.com/vaaleerkiin/Kyven
 repo_name: vaaleerkiin/Kyven
@@ -78,7 +78,7 @@ nav:
       - LTX video tools:
           - LTX Alpha Gen: LTX_ALPHA.md
           - LTX Clean Plate: LTX_CLEAN_PLATE.md
-          - LTX Inpaint (Beta): LTX_INPAINT.md
+          - Retired LTX Inpaint: LTX_INPAINT.md
       - Inpaint: INPAINT.md
       - Generative Fill: GENERATIVE_FILL.md
       - Mage: MAGE_FILL.md

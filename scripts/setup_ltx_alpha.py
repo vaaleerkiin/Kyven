@@ -22,7 +22,7 @@ if __name__ == "__main__":
     action.add_argument("--install", action="store_true", help="Install into Kyven storage, using HF_TOKEN for missing weights")
     action.add_argument("--if-installed", action="store_true", help="Refresh caches for linked LTX nodes")
     parser.add_argument("--models-dir", type=Path, default=ROOT / "models", help="Kyven model root")
-    variants = {"alpha": runtime.PROVIDER_ID, "clean-plate": runtime.CLEAN_ID, "inpaint": runtime.INPAINT_ID}
+    variants = {"alpha": runtime.PROVIDER_ID, "clean-plate": runtime.CLEAN_ID}
     parser.add_argument("--variant", choices=variants, default="alpha")
     args = parser.parse_args()
     try:
