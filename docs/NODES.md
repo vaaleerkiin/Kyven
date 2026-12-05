@@ -9,7 +9,7 @@ for raw images, settings, display transforms and scope. Quality depends on the s
 
 For temporal matting, background reconstruction and prompted changes on the same footage, watch the [LTX parking lot chase](EXAMPLES.md#parking-lot-chase).
 
-For object removal, use **LTX → Clean Plate** on one frame or a range. For a replacement or addition, use **LTX → Inpaint (Beta)** with a description of the result. The shot guide covers locked cameras, slight drift, visible background, moving surfaces and hidden lettering. [Clean Plate shot guide](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot)
+For object removal, use **LTX → Clean Plate** on one frame or a range. For a replacement or addition, use **LTX → Inpaint (Beta)** with a description of the result. [Clean Plate guide](LTX_CLEAN_PLATE.md)
 
 | I need… | Node | What comes out | Sequence behavior |
 | --- | --- | --- | --- |

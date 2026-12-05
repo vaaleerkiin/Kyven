@@ -26,7 +26,7 @@ restarting when you need to report a reproducible failure.
 
 - **A node asks for a model.** Open its **Model Manager…**. Select the transformer and install, or open **Manual Setup** to see the file links and folders. Click **Verify Local Files** after placing the weights. [LTX setup](LTX_CLEAN_PLATE.md#model-manager)
 - **Alpha Gen misses a fast hand.** Play the matte over a checkerboard. A rough mask can guide the crop. Inspect motion blur and correct the matte where needed. [Alpha Gen guide](LTX_ALPHA.md)
-- **Clean Plate leaves an outline or shadow.** Cover soft edges and the full shadow. Include frames that reveal the background, set **Match Source Plate** to 1 and click **Process Frame Range**. [Clean Plate shot guide](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot)
+- **Clean Plate leaves an outline or shadow.** Include frames that reveal the background behind the subject and click **Process Frame Range**. Use **Output → Source** to compare the original outline and shadow with the result. [Clean Plate guide](LTX_CLEAN_PLATE.md)
 - **LTX Inpaint (Beta) changes an object after an occlusion.** Check the full shot. This is a known limit for additions and replacements. The cone example shows its reflective bands changing as it comes back into view. [LTX Inpaint (Beta) examples](LTX_INPAINT.md)
 
 ## Mage reports RAM graph capacity exceeded
