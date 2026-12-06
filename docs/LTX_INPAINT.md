@@ -1,14 +1,23 @@
-# LTX Inpaint (Beta)
+---
+search:
+  exclude: true
+---
+
+# LTX Inpaint compatibility
+
+Previously saved groups remain supported. For a new masked video edit, see [MiniMax H3 Inpaint](MINIMAX_INPAINT.md).
 
 Use this node to preview a replacement or addition. It renders in Nuke. An object's shape, markings or color can change between frames, especially when it reappears after an occlusion. In the example below, the cone's reflective bands change width.
 
-Choose **Kyven → LTX → Inpaint (Beta)**. Connect the plate to **Source** and a soft roto to **Mask**, or use the alpha embedded in Source. White selects the edit and gray blends the generated RGB with the original in linear light. Include the object's shadow and reflections in the mask if they should disappear.
+Open the saved Nuke group. Connect the plate to **Source** and a soft roto to **Mask**, or use the alpha embedded in Source. White selects the edit and gray blends the generated RGB with the original in linear light. Include the object's shadow and reflections in the mask if they should disappear.
 
 Enter what should appear in the painted area under **Prompt**, such as “Empty honey-colored wooden floor, with the floorboards continuing across the frame.” An empty prompt uses the surrounding plate and the text embedding prepared during installation. Use **Process Current Frame** for a quick check and **Output → Source** to compare.
 
-An empty prompt lets LTX invent a replacement. In the static cone test it filled the mask with a person. For removal on a moving camera, use **LTX → Clean Plate** with a mask that follows the object. For a prompted edit with this Inpaint adapter, describe the material, object or motion you want inside the mask. [Choose by shot](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot) · [Compare the three prompts on video](EXAMPLES.md#slight-camera-motion)
+An empty prompt lets LTX invent a replacement. In the static cone test it filled the mask with a person. For removal on a moving camera, use **LTX → Clean Plate** and click **Process Frame Range**. For a prompted edit with this Inpaint adapter, describe the material, object or motion you want inside the mask. [Clean Plate guide](LTX_CLEAN_PLATE.md)
 
-**Crop to Input Alpha** is enabled by default. It takes the union of the masks over the requested frame range and adds 128 pixels of context. **Guide Expansion** hides an additional 16 source pixels around the matte from the model. The final EXR uses the original soft matte. Small crops keep their native resolution, with removable border padding to multiples of 32. The default temporal window is 57 frames with 50% overlap.
+**Crop Mode** defaults to **Auto Crop by Alpha**. It takes the union of the masks over the requested frame range and adds 128 pixels of context. **Guide Expansion** hides an additional 16 source pixels around the matte from the model. The final EXR uses the original soft matte. Small crops keep their native resolution, with removable border padding to multiples of 32. The default temporal window is 57 frames with 50% overlap.
+
+Choose **Full Frame** to give the model the whole image, or **Manual ROI** to draw a fixed rectangle in the Viewer. The edit uses the input mask inside the padded rectangle. Outside it the output keeps the source pixels.
 
 The node shows the source resolution for the current frame. Turn on **Show Area** to see the selected range's crop in the Viewer and read its size beside the model image size. Large crops scale down to fit **Working Long Edge** and a 1088 px short edge. For a longer **Temporal Window**, try 105 or 145 frames. **Custom** supports 9 to 993 frames in steps of eight. Longer windows need more GPU memory.
 

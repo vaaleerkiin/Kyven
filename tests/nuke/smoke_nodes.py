@@ -239,9 +239,10 @@ def run():
     segment["key_frame"].setValue(1)
     node._set_correction_frames(segment, {2})
     with patch.object(nuke, "thisNode", return_value=segment), patch.object(node.threading, "Thread") as start:
-        node.propagate_video("both")
+        segment["process_range"].execute()
     tracking = start.call_args.kwargs["args"][1]
     check("Segment sends key and correction points to tracking",
+          tracking["direction"] == "both" and
           [(c["frame"], c["points"][0]["x"]) for c in tracking["corrections"]] == [(1, 4), (2, 8)])
     check("Segment sends animated processing ROI to tracking",
           [(r["frame"], r["x0"]) for r in tracking["rois"]] == [(1, 1), (2, 3)])

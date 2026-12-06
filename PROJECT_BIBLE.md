@@ -13,7 +13,7 @@ motion and alpha/control guides. It cannot replace or weaken the core CPU/4 GB b
 
 ## Architecture
 
-The optional LTX video tools run on Kyven Server. [LTX Alpha Gen](docs/LTX_ALPHA.md) creates a foreground matte, [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) removes a masked subject and [LTX Inpaint (Beta)](docs/LTX_INPAINT.md) previews a prompted edit. Model Manager installs their shared worker and selected weights.
+The optional LTX video tools run on Kyven Server. [LTX Alpha Gen](docs/LTX_ALPHA.md) creates a foreground matte and [LTX Clean Plate](docs/LTX_CLEAN_PLATE.md) generates a full-frame background. Model Manager installs their shared worker and selected weights. [MiniMax H3 Inpaint](docs/MINIMAX_INPAINT.md) handles masked video edits through a separate local ComfyUI runtime.
 
 The owner-requested standalone WAFT Cattery plugin is authorized by
 [ADR 0008](docs/adr/0008-standalone-waft.md). It keeps its embedded models and
@@ -55,7 +55,7 @@ It retains the existing lower-memory tools and has no ComfyUI dependency. See
 Kyven Server schedules the optional video-only [Alpha Gen](docs/LTX_ALPHA.md) and
 [Clean Plate](docs/LTX_CLEAN_PLATE.md) nodes. The two workers share local INT8 weights.
 Alpha Gen follows the 57-frame temporal fusion reference. Clean Plate defaults to
-49-frame windows and composites RGB through the original per-frame alpha.
+49-frame windows and writes full-frame RGB, with temporal source color matching enabled by default.
 
 The owner also authorized an experimental MOSS SFT INT8 + Edit backend on
 2026-11-25. It has a separate pinned runtime and quantized model bundle, keeps

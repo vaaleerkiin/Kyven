@@ -107,8 +107,10 @@ def capture(current, standard: set[str]) -> dict:
             label, value = "Points", "Point editor"
         if knob.name() == "checkpoint":
             value = "Model folder / tapir / " + Path(str(value)).name
-        if knob.name() == "cache_root" and current.knob("kyven_kind") and current["kyven_kind"].value().startswith("ltx_"):
-            value = "Kyven cache / " + Path(str(value)).name
+        if knob.name() == "cache_root" and value:
+            cache_path = Path(str(value))
+            if cache_path.is_relative_to(ROOT):
+                value = cache_path.relative_to(ROOT).as_posix()
         if knob.name() == "area_shapes":
             value = "Roto shape editor"
         controls.append({"name": knob.name(), "label": label,
@@ -160,7 +162,7 @@ def main() -> None:
         ("DLSS", "DLSS.md", dlss_node.create_dlss_node),
         ("LTX Alpha Gen", "LTX_ALPHA.md", ltx_alpha_node.create_ltx_alpha_node),
         ("LTX Clean Plate", "LTX_CLEAN_PLATE.md", ltx_clean_plate_node.create_ltx_clean_plate_node),
-        ("LTX Inpaint (Beta)", "LTX_INPAINT.md", ltx_clean_plate_node.create_ltx_inpaint_node),
+        ("MiniMax H3 Inpaint", "MINIMAX_INPAINT.md", ltx_clean_plate_node.create_minimax_inpaint_node),
     ]
     for title, guide, create in factories:
         for selected in nuke.selectedNodes():

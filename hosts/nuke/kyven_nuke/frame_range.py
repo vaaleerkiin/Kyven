@@ -66,9 +66,12 @@ def upgrade(nuke, node):
 
 def upgrade_loaded():
     import nuke
+    from .node import upgrade_cache_fields
 
     for node in nuke.allNodes("Group", recurseGroups=True):
         knobs = node.knobs()
+        if "kyven" in knobs and not ("kyven_kind" in knobs and knobs["kyven_kind"].value() == "minimax_inpaint"):
+            upgrade_cache_fields(node)
         if "kyven" in knobs and "planar" in knobs and "guide_section" in knobs:
             from .tracking_node import ensure_tracker_header, ensure_tracking_models
             ensure_tracker_header(node, node["planar"].value())
@@ -89,17 +92,28 @@ def upgrade_loaded():
                 from .ltx_clean_plate_node import ensure_edge_color_control, label_inpaint_beta
                 label_inpaint_beta(node)
                 ensure_edge_color_control(node)
-            if "kyven_kind" in knobs and node["kyven_kind"].value() in ("ltx_clean_plate", "ltx_inpaint"):
+            if "kyven_kind" in knobs and node["kyven_kind"].value() == "ltx_inpaint":
                 from . import ltx_controls
                 from .ltx_clean_plate_node import ensure_plate_match_control, upgrade_output_mask
                 upgrade_output_mask(node)
                 ensure_plate_match_control(node)
                 ltx_controls.ensure(node)
             if "kyven_kind" in knobs and node["kyven_kind"].value() == "ltx_clean_plate":
+                from . import ltx_controls
                 from .ltx_clean_plate_node import ensure_fill_controls
                 ensure_fill_controls(node)
+                ltx_controls.ensure(node)
+            if "kyven_kind" in knobs and node["kyven_kind"].value() == "minimax_inpaint":
+                from . import ltx_controls
+                from .ltx_clean_plate_node import ensure_minimax_method
+                ensure_minimax_method(node)
+                ltx_controls.ensure(node)
             if "source_range" in knobs and "planar" not in knobs and not node["knobChanged"].value():
                 install_map_callback(node)
+        if ("kyven_logo" in knobs and "kyven" in knobs and
+                not ("kyven_kind" in knobs and node["kyven_kind"].value() == "minimax_inpaint")):
+            from .panel_layout import apply
+            apply(node)
 
 
 def install_map_callback(node):

@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from kyven.atomic_io import replace_with_retry
-from kyven_nuke import config, frame_range, input_cache, ltx_controls
+from kyven.minimax_h3.request import EDIT_METHODS
+from kyven_nuke import frame_range, input_cache, ltx_controls
 from kyven_nuke import node as host
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import configure_source_exports, set_data_io
@@ -20,10 +21,13 @@ LTX_TASKS = {
     "ltx_alpha": ("LTX Alpha Gen", "ltx-2.5-alpha-gen"),
     "ltx_clean_plate": ("LTX Clean Plate", "ltx-2.5-clean-plate"),
     "ltx_inpaint": ("LTX Inpaint (Beta)", "ltx-2.5-inpaint"),
+    "minimax_inpaint": ("MiniMax H3 Inpaint", "minimax-h3-compact"),
 }
 
 
 def _cache(node: Any) -> Path:
+    if node["kyven_kind"].value() != "minimax_inpaint":
+        return host._cache_root_path(node)
     folder = str(node["cache_root"].value()).strip()
     if not folder:
         raise ValueError("Choose a Cache Folder for this LTX shot.")
@@ -44,7 +48,7 @@ def mask_pattern(node: Any) -> Path:
 
 def input_patterns(node: Any) -> list:
     specs = [(node.node("KyvenSourceWrite"), source_pattern(node))]
-    if "crop_to_alpha" in node.knobs() and node["crop_to_alpha"].value():
+    if ltx_controls.crop_mode(node) == "Auto Crop by Alpha":
         guide = node.node("LTXMaskOnSource" if node.input(1) is not None else "Source")
         support = node.node("LTXCropSupport")
         if support.input(0) != guide:
@@ -209,7 +213,7 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
             error = job.get("error") or {}
             record["error"] = error or job["status"]
             host._set_status(name, " ".join(filter(None, (host._job_error_text(job), error.get("suggested_action")))))
-            if nuke.GUI and error.get("code") in ("dependency_missing", "model_not_found"):
+            if nuke.GUI and kind != "minimax_inpaint" and error.get("code") in ("dependency_missing", "model_not_found"):
                 from kyven_nuke.model_manager import show_model_manager
                 show_model_manager(model_id)
 
@@ -260,23 +264,37 @@ def process(current: bool = False) -> None:
         first, last = (int(nuke.frame()),) * 2 if current else frame_range.resolve(nuke, node)
         if not input_cache.prepare_range(nuke, node, first, last, cancelled=lambda: host._range_cancelled(name)):
             return
+        clean = kind == "ltx_clean_plate"
+        mode = ltx_controls.crop_mode(node)
+        size = node["working_size"].value()
         payload = {"source_pattern": str(source_pattern(node)), "output_dir": str(_cache(node) / ("plates" if rgb_output else "mattes")),
                    "first_frame": first, "last_frame": last, "fps": float(nuke.root()["fps"].value()),
-                   "crop_mode": "auto" if node["crop_to_alpha"].value() else "full",
+                   "crop_mode": "full",
                    "window": ltx_controls.window_frames(node), "seed": int(node["seed"].value()),
                    "overlap_percent": int(node["temporal_overlap"].value().rstrip("%")),
-                   "long_edge": int(node["working_size"].value())}
-        if node["crop_to_alpha"].value():
-            payload.update(mask_pattern=str(mask_pattern(node)),
-                           context_padding=round(node["context_padding"].value()))
-        if rgb_output:
+                   "long_edge": "native" if size == "Native" else int(size)}
+        if mode != "Full Frame":
+            payload["context_padding"] = round(ltx_controls.padding_knob(node).value())
+        if mode == "Auto Crop by Alpha":
+            payload.update(crop_mode="alpha" if clean else "auto", mask_pattern=str(mask_pattern(node)))
+        if mode == "Manual ROI":
+            from math import ceil, floor
+
+            x, y, r, t = node["clean_roi"].value()
+            height = node.input(0).height()
+            payload.update(crop_mode="manual", roi=[floor(x), height-ceil(t), ceil(r), height-floor(y)])
+        if clean:
+            payload.update(prompt=node["prompt"].value(), color_match=bool(node["color_match"].value()))
+        if kind == "minimax_inpaint":
+            method = node.knob("minimax_method")
+            payload.update(mask_pattern=str(mask_pattern(node)), prompt=node["prompt"].value(),
+                           guide_padding=round(node["guide_padding"].value()), steps=int(node["sampling_steps"].value()),
+                           edit_method=EDIT_METHODS[method.value()] if method is not None else "fun_controlnet")
+        if kind == "ltx_inpaint":
             from kyven_nuke.ltx_clean_plate_node import ensure_plate_match_control
             ensure_plate_match_control(node)
             payload.update(mask_pattern=str(mask_pattern(node)), prompt=node["prompt"].value(),
                            plate_match=float(node["plate_match"].value()))
-        if kind == "ltx_clean_plate":
-            payload["fill_method"] = "ltx"
-        if kind == "ltx_inpaint":
             from kyven_nuke.ltx_clean_plate_node import ensure_edge_color_control
             ensure_edge_color_control(node)
             payload["guide_padding"] = round(node["guide_padding"].value())
@@ -330,16 +348,14 @@ def create_ltx_alpha_node() -> Any:
     knob(nuke.Int_Knob("range_last", "Last"), int(nuke.root()["last_frame"].value()))
     frame_range.update(node)
     frame_range.install_map_callback(node)
-    knob(nuke.File_Knob("cache_root", "Cache Folder"), (config.cache_dir() / "ltx-alpha").as_posix())
-    knob(nuke.String_Knob("alpha_name", "Matte Name"), node.name())
-    knob(nuke.String_Knob("cache_version", "Version"), "v001")
+    host._ensure_artist_cache_fields(node, name_field="alpha_name")
     for key, label, action in (
         ("cache_frames", "Cache Frames", "input_cache.cache_frames()"),
         ("refresh_frames", "Refresh Frames", "input_cache.cache_frames(refresh=True)"),
         ("process_frame", "Process Current Frame", "ltx_alpha_node.process(current=True)"),
         ("process_range", "Process Frame Range", "ltx_alpha_node.process()"),
         ("cancel", "Cancel", "node.cancel_current_job()"),
-        ("create_read", "Create Matte Read", "node.create_read_from_current_matte()"),
+        ("create_read", "Create Result Read", "node.create_read_from_current_matte()"),
     ):
         module, call = action.split(".", 1)
         command = f"__import__('kyven_nuke.{module}', fromlist=['{module}']).{call}"

@@ -127,4 +127,42 @@
       movie(img, img.src.replace(/\.gif$/, ".mp4"), img.src.replace(/\.gif$/, ".jpg"));
     }
   }
+  const gallery = document.querySelector(".node-panel-gallery");
+  if (gallery) {
+    // Scale a captured Nuke pixel equally in both columns, even for wide legacy panels.
+    const referenceWidth = 915; // Width of the LTX Alpha Gen review panel in capture pixels.
+    for (const img of gallery.querySelectorAll(".node-panel-pair img")) {
+      function sizeCapture() {
+        img.closest("a").style.setProperty("--capture-width", (100 * img.naturalWidth / referenceWidth) + "%");
+      }
+      if (img.complete && img.naturalWidth) sizeCapture();
+      else img.addEventListener("load", sizeCapture, {once: true});
+    }
+    const panels = Array.from(gallery.querySelectorAll(".node-panel-example"));
+    const label = document.createElement("label");
+    label.className = "node-panel-picker";
+    label.append("Node ");
+    const select = document.createElement("select");
+    panels.forEach(panel => {
+      const heading = panel.querySelector("h2");
+      select.add(new Option(heading.firstChild.textContent.trim(), heading.id));
+    });
+    select.add(new Option("All panels", "all"));
+    label.append(select);
+    gallery.prepend(label);
+    function showSelection() {
+      const id = location.hash.slice(1);
+      select.value = Array.from(select.options).some(option => option.value === id)
+        ? id : select.options[0].value;
+      panels.forEach(panel => {
+        panel.hidden = select.value !== "all" && panel.querySelector("h2").id !== select.value;
+      });
+    }
+    select.addEventListener("change", () => {
+      history.replaceState(null, "", "#" + select.value);
+      showSelection();
+    });
+    window.addEventListener("hashchange", showSelection);
+    showSelection();
+  }
 })();

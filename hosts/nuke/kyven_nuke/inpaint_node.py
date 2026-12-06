@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from kyven_nuke import frame_range
-from kyven_nuke.branding import add_node_branding
+from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.client import NukeKyvenClientError
 from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
 from kyven_nuke.input_cache import current_input, prepare_range, use_input
@@ -598,6 +598,8 @@ def _apply(
     working = metadata.get("working_size")
     if working:
         suffix += f" | working {working[0]}x{working[1]}"
+    if metadata.get("focused_addition"):
+        suffix += " | small addition crop"
     if metadata.get("oom_retried"):
         suffix += " | reduced after RAM/VRAM limit"
     if metadata.get("detail_fallback"):
@@ -626,6 +628,7 @@ def _prepare_input_export_graph(node: Any) -> None:
         or "fill_mage_detail_strength" not in node.knobs()
         or node.knob("fill_expand_sampling") is None
         or node.knob("flux_background_guide") is None
+        or node.knob("mage_focus_small_additions") is None
         or node["mask_section"].visible()
     ):
         from kyven_nuke.generative_fill_node import _ensure_fill_graph
@@ -1227,7 +1230,7 @@ def _repair_inpaint_interface(node: Any) -> None:
 
     if "kyven" not in node.knobs():
         node.addKnob(nuke.Tab_Knob("kyven", "Kyven Inpaint"))
-    add(nuke.Text_Knob("kyven_title", "", '<font size="5" color="#dce9f2"><b>KYVEN / INPAINT</b></font><br><font color="#91a3b0">LaMa | Source + Mask | API 32</font>'))
+    add(nuke.Text_Knob("kyven_title", "", title_markup("Inpaint", "LaMa | Source + Mask | API 32")))
     if "model_section" not in node.knobs():
         _add_section(nuke, node, "model_section", "MODEL AND PERFORMANCE")
     if "model" not in node.knobs():
@@ -1305,12 +1308,7 @@ def _repair_inpaint_interface(node: Any) -> None:
     if "cache_section" not in node.knobs():
         _add_section(nuke, node, "cache_section", "CACHE")
     if "cache_location" not in node.knobs():
-        _ensure_artist_cache_fields(
-            node,
-            name_field="inpaint_name",
-            name_label="Inpaint Name",
-            name_default="inpaint",
-        )
+        _ensure_artist_cache_fields(node, name_field="inpaint_name")
     add(nuke.PyScript_Knob("create_result_read", "Create Result Read", "kyven_nuke.inpaint_node.create_read_from_current_result()"))
     _ensure_cache_version_control(node)
     add(nuke.PyScript_Knob("delete_node_cache", "Delete Node Cache", "kyven_nuke.inpaint_node.delete_this_node_cache()"), start_line=False)
@@ -1343,11 +1341,11 @@ def _apply_inpaint_api26_defaults(node: Any) -> None:
         node["output_mode"].setValue(0)
 
 
-def create_inpaint_node() -> Any:
+def create_inpaint_node(*, for_fill: bool = False) -> Any:
     nuke = _nuke(); selected = nuke.selectedNodes(); source = selected[0] if selected else None; mask = selected[1] if len(selected) > 1 else None
     node = _create_group_at_cursor(nuke, "KyvenInpaint"); node.setInput(SOURCE_INPUT, source); node.setInput(MASK_INPUT, mask)
     node["label"].setValue("[value kyven_status]"); node.addKnob(nuke.Tab_Knob("kyven", "Kyven Inpaint")); add_node_branding(node, nuke)
-    _add_knob(nuke, node, nuke.Text_Knob("kyven_title", "", '<font size="5" color="#dce9f2"><b>KYVEN / INPAINT</b></font><br><font color="#91a3b0">LaMa | Source + Mask | API 32</font>'))
+    _add_knob(nuke, node, nuke.Text_Knob("kyven_title", "", title_markup("Inpaint", "LaMa | Source + Mask | API 32")))
     _add_section(nuke, node, "model_section", "MODEL AND PERFORMANCE")
     _add_knob(nuke, node, nuke.Enumeration_Knob("model", "Model", list(INPAINT_MODEL_LABELS)))
     node["model"].setValue(default_model_index("inpaint", INPAINT_MODEL_IDS))
@@ -1384,12 +1382,7 @@ def create_inpaint_node() -> Any:
     _add_knob(nuke, node, nuke.Text_Knob("output_help", "", "Result is opaque RGB with an inward-softened edge. Result + Mask Alpha and Result Premult use the exact mask sent to LaMa. Generated Patch is rebuilt from the live Nuke Source and only uses returned RGB inside that mask."))
     uid = nuke.String_Knob("kyven_uuid", "UUID"); uid.setValue(uuid.uuid4().hex); uid.setVisible(False); node.addKnob(uid)
     _add_section(nuke, node, "cache_section", "CACHE")
-    _ensure_artist_cache_fields(
-        node,
-        name_field="inpaint_name",
-        name_label="Inpaint Name",
-        name_default="inpaint",
-    )
+    _ensure_artist_cache_fields(node, name_field="inpaint_name")
     _add_knob(nuke, node, nuke.PyScript_Knob("create_result_read", "Create Result Read", "kyven_nuke.inpaint_node.create_read_from_current_result()"))
     _ensure_cache_version_control(node)
     _add_knob(nuke, node, nuke.PyScript_Knob("delete_node_cache", "Delete Node Cache", "kyven_nuke.inpaint_node.delete_this_node_cache()"), start_line=False)
@@ -1429,6 +1422,9 @@ def create_inpaint_node() -> Any:
     _set_operation_controls(node, False)
     from kyven_nuke.tooltips import apply_tooltips
     apply_tooltips(node, "inpaint")
+    if not for_fill:
+        from .panel_layout import apply
+        apply(node)
     return node
 
 
@@ -1452,7 +1448,7 @@ def upgrade_selected_inpaint_node() -> None:
     _repair_inpaint_interface(node)
     if legacy_api:
         _apply_inpaint_api26_defaults(node)
-    if "cache_location" in node.knobs():
+    if "cache_location" in node.knobs() and not _uses_artist_cache(node):
         isolated_cache = _cache_root(node)
         node["cache_location"].setValue(str(isolated_cache))
     _ensure_inpaint_mask_sliders(node)
@@ -1503,11 +1499,6 @@ def upgrade_selected_inpaint_node() -> None:
     _ensure_server_controls(node)
     _restyle_inpaint_cache(node)
     add_node_branding(node, nuke)
-    if "kyven_title" in node.knobs():
-        node["kyven_title"].setValue(
-            '<font size="5" color="#dce9f2"><b>KYVEN / INPAINT</b></font><br>'
-            '<font color="#91a3b0">LaMa | Source + Mask | API 32</font>'
-        )
     if "mask_help" in node.knobs():
         node["mask_help"].setValue(
             "When Preprocess is enabled, LaMa receives Invert + Threshold + Model Grow. Preview "
@@ -1522,3 +1513,5 @@ def upgrade_selected_inpaint_node() -> None:
         )
     if "kyven_status" in node.knobs():
         node["kyven_status"].setValue("Inpaint UI upgraded. Cached results were preserved.")
+    from .panel_layout import apply
+    apply(node)

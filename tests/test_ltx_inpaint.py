@@ -112,6 +112,21 @@ def paint_shot(tmp_path, monkeypatch):
     return payload, LtxInpaintService(registry, tmp_path), provider
 
 
+def test_manual_roi_limits_the_edit_and_its_support(paint_shot):
+    payload, service, provider = paint_shot
+    options = dict(crop_mode="manual", roi=[31, 16, 36, 27], context_padding=0)
+    result = service.run(LtxInpaintRequest.from_payload({**payload, **options}), CancellationToken())
+    assert provider.generate.call_args.args[1]["processing_roi"] == options["roi"]
+    _, support = images.read_exr(result["support_pattern"] % 1)
+    _, dst = images.read_exr(result["output_pattern"] % 1)
+    _, src = images.read_exr(payload["source_pattern"] % 1)
+    outside = np.ones(support["A"].shape, dtype=bool)
+    outside[16:27, 31:36] = False
+    assert not support["A"][outside].any() and support["A"][~outside].any()
+    for channel in "RGB":
+        np.testing.assert_array_equal(dst[channel][outside], src[channel][outside])
+
+
 def test_server_routes_the_inpaint_job_and_caches_complete_native_output(paint_shot, tmp_path):
     payload, service, provider = paint_shot
     manager = JobManager(SegmentService(service.registry), ltx_inpaint_service=service)

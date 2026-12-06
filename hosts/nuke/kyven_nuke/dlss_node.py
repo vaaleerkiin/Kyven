@@ -27,6 +27,7 @@ from kyven_nuke.node import (
     _artist_cache_name,
     _begin_node_operation,
     _cache_root_path,
+    _reserve_next_version,
     _create_group_at_cursor,
     _disable_live_for_manual_process,
     _ensure_artist_cache_fields,
@@ -756,31 +757,27 @@ def create_result_read() -> None:
 
 
 def new_cache_version() -> None:
-    import re
-
     node = _nuke().thisNode()
     if node["kyven_busy"].value():
         return
-    old = str(node["cache_version"].value())
-    match = re.fullmatch(r"(.*?)(\d+)", old)
-    prefix, value = (match[1], int(match[2]) + 1) if match else (old + "_", 1)
-    while True:
-        candidate = f"{prefix}{value:03d}"
-        parent = _dlss_cache_root(node).parent
-        if not (parent / candidate).exists():
-            break
-        value += 1
-    node["cache_version"].setValue(candidate)
+    try:
+        version = _reserve_next_version(_dlss_cache_root(node))
+    except (RuntimeError, OSError) as exc:
+        node["kyven_status"].setValue(str(exc))
+        return
+    node["cache_version"].setValue(version)
 
 
 def upgrade_selected_dlss_node() -> None:
     from kyven_nuke.dlss_interface import restyle_dlss_node
+    from .panel_layout import apply
 
     for node in _nuke().selectedNodes():
         if "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "dlss":
             restyle_dlss_node(node, upgrade=True)
             _ensure_output_graph(node)
             refresh_runtime(node)
+            apply(node)
 
 
 def create_dlss_node() -> Any:
@@ -808,7 +805,7 @@ def create_dlss_node() -> Any:
     default_worker = config.runtime_dir() / "dlss" / "bin" / WORKER_NAME
     add("File_Knob", "worker", "DLSS Worker", str(default_worker),
         tooltip="Managed by Model Manager. Kyven uses its own worker inside the project.")
-    _ensure_artist_cache_fields(node, name_field="dlss_name", name_label="Name", name_default="dlss")
+    _ensure_artist_cache_fields(node, name_field="dlss_name")
     add("Text_Knob", "guide_help", "", "Source / Motion / Depth / Mask. Alpha is a DLSS control guide.")
     add("Boolean_Knob", "temporal", "Temporal (external vectors required)", False)
     _ensure_live_controls(node, "dlss")
@@ -893,4 +890,6 @@ def create_dlss_node() -> Any:
     _ensure_output_graph(node)
     refresh_runtime(node)
     _schedule_live(node)
+    from .panel_layout import apply
+    apply(node)
     return node

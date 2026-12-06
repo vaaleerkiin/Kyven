@@ -12,7 +12,7 @@ predicted position and check the first measured frame after it reappears.
 ## Set up the shot
 
 1. Connect the plate to **Source**. Choose a **Reference Frame** where the feature is sharp and visible. **Set to Current** uses the playhead.
-2. Set **Cache Folder**. The field starts empty. **Track Name** and **Version** identify the solve inside that folder. For example, a folder of `D:/shots/010/cache`, a name of `roof` and a version of `v001` give `D:/shots/010/cache/roof/v001/tracking.json`. Kyven creates its working folders and writes the input frames itself.
+2. Set **Cache Folder**. The field starts empty. **Cache Name** and **Version** identify the solve inside that folder. For example, a folder of `D:/shots/010/cache`, a name of `roof` and a version of `v001` give `D:/shots/010/cache/roof/v001/tracking.json`. Kyven creates its working folders and writes the input frames itself.
 3. Choose **Range**. **Global** uses the project range and is the default. **Input** follows Source. **Custom** exposes First and Last. Include the reference frame in the range.
 4. Choose **Method**. **Classical** runs on the CPU. **AI Hybrid** combines local tracking with the selected point model. Open **Model Manager** to install BootsTAPIR or TAPNext++. New nodes select AI Hybrid when the selected checkpoint is installed. **Process Resolution** sets the AI working size, with **Auto** using the model default.
 
@@ -79,7 +79,7 @@ Exports use short names such as **KyvenRoto** and **KyvenCornerPin**. Repeated e
 | --- | --- |
 | Prepare input frames before solving | **Cache Frames** writes missing frames in the selected version. Tracking also prepares the frames it needs. |
 | The upstream image or matte changed | **Refresh Frames**, then track again. |
-| Reopen a saved result | Restore the same Source, mask inputs, Cache Folder, Track Name and Version. Click **Load Tracked Result**. |
+| Reopen a saved result | Restore the same Source, mask inputs, Cache Folder, Cache Name and Version. Click **Load Tracked Result**. |
 | Try a different setup and keep the previous solve | Click **New Cache Version**. Kyven keeps the reference setup and selects the next available version. |
 | Open an older tracker panel | Select the node and choose **Kyven → Tracking → Upgrade Selected Tracking UI**. |
 

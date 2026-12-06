@@ -55,4 +55,19 @@
 }
 .kyven-comparison-bar button { min-width: 3rem; cursor: pointer; }
 .kyven-comparison-bar :disabled { opacity: .55; }
+
+.md-typeset .node-panel-picker { display: flex; align-items: center; gap: .6rem; font-weight: 600; }
+.node-panel-picker select {
+  font: inherit; color: var(--md-default-fg-color); background: var(--md-default-bg-color);
+  border: 1px solid var(--md-default-fg-color--lighter); border-radius: .2rem; padding: .3rem .6rem;
+}
+.md-typeset .node-panel-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; align-items: start; }
+.md-typeset .node-panel-pair figure { margin: 0; min-width: 0; width: 100%; }
+.md-typeset .node-panel-pair figcaption { margin: 0 0 .35rem; text-align: left; font-style: normal; font-weight: 600; }
+.md-typeset .node-panel-pair figure p { margin: 0; overflow-x: auto; }
+.md-typeset .node-panel-pair a { display: block; width: var(--capture-width, 100%); cursor: zoom-in; }
+.md-typeset .node-panel-pair img { display: block; width: 100%; height: auto; margin: 0; }
+@media (max-width: 600px) {
+  .md-typeset .node-panel-pair { grid-template-columns: 1fr; }
+}
 .md-typeset .kyven-comparison figcaption { margin: .35rem 0 0; font-size: .72rem; font-style: normal; color: var(--md-default-fg-color--light); }

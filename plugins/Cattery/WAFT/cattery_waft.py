@@ -60,6 +60,11 @@ def _select_model(node, rebuild=True):
     try:
         gpu = bool(node['useGPUIfAvailable'].value())
         half = gpu and node['precision'].getValue() == 0
+        if node.knob('kyven_title') is not None:
+            precision = 'FP16' if half else 'FP32'
+            node['kyven_title'].setValue(
+                '<font size="5" color="#dce9f2"><b>KYVEN / WAFT</b></font><br>'
+                f'<font color="#91a3b0">WAFT-a1 · {precision}</font>')
         filename = 'WAFT.cat' if half else 'WAFT_FP32.cat'
         path = (Path(__file__).resolve().parent / filename).as_posix()
         for name in ('Inference1', 'Inference2'):
@@ -87,7 +92,7 @@ def style_node(node):
     if 'WAFT' in node.knobs():
         node['WAFT'].setLabel('Kyven WAFT')
     if 'kyven_title' in node.knobs():
-        node['kyven_title'].setValue('<font size="5" color="#dce9f2"><b>KYVEN WAFT</b></font>')
+        node['kyven_title'].setValue('<font size="5" color="#dce9f2"><b>KYVEN / WAFT</b></font>')
         node['kyven_title'].clearFlag(nuke.STARTLINE)
     for name in (
         'kyven_logo', 'model_section', 'model_info', 'precision', 'useGPUIfAvailable',
@@ -111,7 +116,7 @@ def on_create():
         logo = (Path(__file__).resolve().parent / 'kyven_logo.png').as_posix()
         node['kyven_logo'].setValue(
             '<a href="https://github.com/vaaleerkiin/Kyven" title="Open Kyven on GitHub">'
-            f'<img src="{logo}" width="48" height="48"></a>'
+            f'<img src="{logo}" width="28" height="28"></a>'
         )
     _select_model(node, rebuild=False)
     inference = node.node('Inference1')

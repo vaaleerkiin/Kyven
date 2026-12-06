@@ -145,6 +145,14 @@ try:
               and requested == [node, node])
         node["fill_mage_detail_pass"].setValue(True)
         context._apply_refresh(name, context._preview_updates[name])
+        node["mage_focus_small_additions"].setValue(False)
+        context._apply_refresh(name, context._preview_updates[name])
+        original_prompt = node["prompt"].getText()
+        node["prompt"].setValue("Add a key.")
+        context._apply_refresh(name, context._preview_updates[name])
+        check("the small addition option and edit instruction both refresh the active preview",
+              node["show_fill_context"].value() and len(requested) == 5)
+        node["prompt"].setValue(original_prompt)
     finally:
         context.threading.Timer, context._request_preview = timer, request
     crop_mode = str(node["crop_mode"].value())
@@ -355,10 +363,15 @@ try:
     nuke.scriptOpen(script.as_posix())
     reopened = nuke.toNode(name)
     check("controls survive reopen", reopened["fill_color_match"].value() == .37
-          and reopened["edge_softness"].value() == 3)
+          and reopened["edge_softness"].value() == 3 and not reopened["mage_focus_small_additions"].value())
     check("paired cache survives reopen", post.native_ready(reopened))
     check("the multiline prompt survives reopen", reopened["prompt"].getText() == "Remove the mark.\nKeep the background.")
     check("context checkbox reopens switched off", not reopened["show_fill_context"].value())
+    from kyven_nuke.color_management import refresh_project_color
+    reopened.removeKnob(reopened["mage_focus_small_additions"])
+    refresh_project_color(nuke)
+    check("loading an older Fill exposes small additions and keeps its paired cache",
+          reopened["mage_focus_small_additions"].value() and post.native_ready(reopened))
     report["ok"] = True
 except Exception:  # noqa: BLE001 - persist failures from the separate Nuke process
     report.update(ok=False, traceback=traceback.format_exc())

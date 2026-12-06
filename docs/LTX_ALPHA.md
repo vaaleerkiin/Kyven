@@ -10,22 +10,25 @@ Use the matte as a first roto pass. Play it over a checkerboard and inspect fast
 
 The camera pans with a runner through a parking lot. A loose animated box locates the crop. Alpha Gen predicts the silhouette from the RGB sequence. Watch the gap between the legs as the feet cross, then step through the fast hand gesture around frame 45. The matte keeps the separation between the legs more consistently than the outline of the swinging hand.
 
-[Play all 49 frames](images/demos/ltx-pf0061/alpha.mp4) · [Compare the five tests on this shot](EXAMPLES.md#parking-lot-chase)
+[Play all 49 frames](images/demos/ltx-pf0061/alpha.mp4) · [See the capture settings](EXAMPLES.md#parking-lot-chase)
 
 ## In Nuke
 
-1. Connect the original plate to **Source**. Choose **Global**, **Input** or **Custom** for the inclusive frame range.
-2. Set **Cache Folder**, **Matte Name** and **Version**. Click **Process Frame Range**. **Process Current Frame** is a quick single-image check.
-3. Use **Alpha** to inspect the matte in RGB, **Source + Alpha** for the original plate carrying the matte, and **Cutout** to inspect the premultiplied result. **Create Matte Read** exposes the half-float EXR sequence as a regular Nuke Read with one raw `A` channel at the source dimensions and frame numbers.
-4. After changing upstream pixels, use **Refresh Frames** before processing again. **Cache Frames** prepares the selected range on its own. The active render shows progress and supports cancellation. Completed mattes are readable after stopping the server or reopening the script.
+1. Open **Model Manager…** on the node and [install the Alpha Gen adapter](#local-worker-setup).
+2. Connect the original plate to **Source**. Choose **Global**, **Input** or **Custom** for the inclusive frame range.
+3. Set **Cache Folder**, **Cache Name** and **Version**. Click **Process Frame Range**. **Process Current Frame** is a quick single-image check.
+4. Use **Alpha** to inspect the matte in RGB, **Source + Alpha** for the original plate carrying the matte, and **Cutout** to inspect the premultiplied result. **Create Result Read** exposes the half-float EXR sequence as a regular Nuke Read with one raw `A` channel at the source dimensions and frame numbers.
+5. After changing upstream pixels, use **Refresh Frames** before processing again. **Cache Frames** prepares the selected range on its own. The active render shows progress and supports cancellation. Completed mattes are readable after stopping the server or reopening the script.
 
 The Nuke adapter uses the shared project-color transform when exporting model RGB as sRGB. Only this model input undergoes the transform. **Source + Alpha** takes RGB and auxiliary channels from the connected plate, including HDR values.
 
 On the 57-frame 1920 × 1080 test clip, caching the RGB plate and crop mask took 5.4 seconds, down from 44.1 seconds. A second **Cache Frames** pass reused all 57 pairs in under 0.1 seconds. These timings cover input caching only.
 
-## Crop to Input Alpha
+## Processing area
 
-Enable **Crop to Input Alpha** to spend inference time on the area around a rough matte. Connect the guide to **Mask**, or leave that socket empty to use the alpha on **Source**. The guide can be a loose roto shape. Alpha Gen uses the guide to locate the crop and predicts the silhouette from the RGB pixels within it.
+**Full Frame** processes the whole source. For a fixed processing rectangle, select **Manual ROI** and draw it in the Viewer. **Context Padding (px)** expands that rectangle. **Show Area** displays the final bounds used for the shot.
+
+Set **Crop Mode** to **Auto Crop by Alpha** to spend inference time on the area around a rough matte. Connect the guide to **Mask**, or leave that socket empty to use the alpha on **Source**. The guide can be a loose roto shape. Alpha Gen uses the guide to locate the crop and predicts the silhouette from the RGB pixels within it.
 
 **Context Padding (px)** adds 128 source pixels on each side by default. Kyven takes the union of positive alpha across the requested frames, adds the padding and clips the box to the plate. The same box applies throughout the range, including frames where the guide is empty. The output EXR has the original size, with the predicted alpha at its source coordinates and zero outside the box. An entirely empty guide falls back to the full frame. An opaque full-frame guide also uses the full frame. A subject crossing most of the picture will give a larger crop.
 

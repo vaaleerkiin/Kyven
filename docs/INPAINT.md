@@ -31,7 +31,7 @@ while Kyven restores the result to the untouched full input format.
 ## Quick start
 
 1. Connect Source and a removal Mask as shown below. White marks the area to replace.
-2. Choose an installed model, Cache Folder, Inpaint Name and Version.
+2. Choose an installed model, Cache Folder, Cache Name and Version.
 3. Enable **Preview Model Mask** to inspect the actual model mask; adjust preprocessing and ROI as needed, then turn preview off.
 4. Press **Process Current Frame**, inspect Result and adjust the mask or edge controls. Process a range after the test frame looks right.
 
@@ -148,8 +148,8 @@ For a sequence, switch **Frame Scope** to **Frame Range**, select the bounds, th
 
 | Output | Result |
 | --- | --- |
-| **Result** | Final reconstructed RGB with opaque alpha; default |
-| **Result + Mask Alpha** | Final RGB carrying the effective Inpaint mask in alpha |
+| **Result** | Final reconstructed RGB with opaque alpha |
+| **Result + Mask Alpha** | Final RGB carrying the effective Inpaint mask in alpha. Factory default. |
 | **Result Premult** | Result + Mask Alpha after Premult |
 | **Generated Patch** | Full-format RGB rebuilt in Nuke from the live Source, with returned generated pixels only inside the binary model mask; use its alpha for an external Merge |
 | **Difference** | Absolute change between Result and Source |
@@ -157,16 +157,16 @@ For a sequence, switch **Frame Scope** to **Frame Range**, select the bounds, th
 
 ## Cache
 
-New Inpaint nodes use three artist fields: **Cache Folder**, **Inpaint Name**, and **Version**.
+New Inpaint nodes use three artist fields: **Cache Folder**, **Cache Name**, and **Version**.
 The version root contains only the public result sequence
-`<Inpaint Name>_<Version>.%04d.png` and `_kyven_work/`. Source exports are stored under
+`<Cache Name>_<Version>.%04d.png` and `_kyven_work/`. Source exports are stored under
 `_kyven_work/source/`; masks, generated patches, manifests, and other implementation files remain
 inside `_kyven_work/`. Current Frame and Frame Range share the same public sequence. Changing any
 of the three fields reconnects an existing matching sequence.
 
 The work directory stores exported inputs, the exact `inpaint_model_mask.%04d.png` seen in
 preview, the full-format `inpaint_patch.%04d.png`, and its effective Inpaint mask. Two nodes using
-the same Folder, Inpaint Name, and Version intentionally share and may overwrite the same result.
+the same Folder, Cache Name, and Version intentionally share and may overwrite the same result.
 Legacy Inpaint nodes retain their existing isolated UUID cache.
 
 - **Create Result Read** creates a normal Nuke Read for the cached frame or sequence.

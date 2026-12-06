@@ -327,7 +327,8 @@ class Runtime:
         with Image.open(payload["mask"]) as image:
             mask = image.convert("L")
         maximum = min(settings["working_size"], 512) if payload.get("low_memory") else settings["working_size"]
-        attempts = list(fill_canvases(original.size, maximum, settings["oom_retry"]))
+        attempts = list(fill_canvases(original.size, maximum, settings["oom_retry"],
+                                      focused_addition=settings.get("mage_focus_small_additions", False)))
         operation = mage_edit_operation(settings["prompt"])
         with tempfile.TemporaryDirectory(prefix="kyven-mage-fill-") as directory:
             root = Path(directory)

@@ -10,6 +10,8 @@ from kyven.ltx_clean_plate.request import CleanPlateRequest
 @dataclass(frozen=True)
 class LtxInpaintRequest(CleanPlateRequest):
     task_name: ClassVar = "LTX Inpaint (Beta)"
+    uses_mask: ClassVar[bool] = True
+    long_edge: int = 1920
     prompt: str = ""
     crop_mode: str = "auto"
     window: int = 57

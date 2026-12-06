@@ -22,6 +22,109 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     for create in factories:
         node = create()
         node.setInput(0, plate)
+        assert node["cache_root"].value() == "" and node["alpha_name"].value() == node.name()
+        assert node["cache_version"].value() == "v001"
+        with patch.object(nuke, "message"), patch.object(ltx_alpha_node, "_submit") as submit:
+            for action in ("cache_frames", "refresh_frames", "process_frame", "new_cache_version"):
+                node[action].execute()
+                assert "Cache Folder" in node["kyven_status"].value(), (node.name(), action)
+                assert not node["kyven_busy"].value() and node["cache_version"].value() == "v001"
+            submit.assert_not_called()
+        node["cache_root"].setValue(temp)
+        previous = ltx_alpha_node._cache(node)
+        previous.mkdir(parents=True)
+        (previous.parent / "v002").mkdir()
+        node["new_cache_version"].execute()
+        assert node["cache_version"].value() == "v003"
+        assert ltx_alpha_node._cache(node).is_dir() and previous.is_dir()
+        node["cache_version"].setValue("v001")
+        node["cache_root"].setValue(str(Path(temp) / "manual-roi-check"))
+        menu = node["ltx_crop_mode"]
+        window = node["temporal_window"].value()
+        node["temporal_window"].setValue("Custom")
+        assert node["custom_temporal_window"].visible()
+        node["temporal_window"].setValue(window)
+        assert not node["custom_temporal_window"].visible()
+        assert menu.label() == "Crop Mode" and list(menu.values()) == ["Full Frame", "Auto Crop by Alpha", "Manual ROI"]
+        default = menu.value()
+        names = list(node.knobs())
+        sections = ["range_section", "panel_actions", "output_section", "cache_section", "status_section"]
+        assert sorted(sections, key=names.index) == sections
+        assert not node["clean_roi"].visible() and node["alpha_name"].label() == "Cache Name"
+        menu.setValue("Manual ROI")
+        node["clean_roi"].setValue([32, 8, 84, 36])
+        assert node["clean_roi"].visible()
+        ltx_controls.padding_knob(node).setValue(2)
+        node["show_area"].setValue(True)
+        ltx_controls.refresh(node)
+        assert tuple(node["ltx_area_bounds"].value()) == (30, 6, 86, 38)
+        with patch.object(ltx_alpha_node, "_submit") as submit:
+            node["process_frame"].execute()
+            sent = submit.call_args.args[1]
+            assert (sent["crop_mode"], sent["roi"], sent["context_padding"]) == ("manual", [32, 60, 84, 88], 2)
+            assert ("mask_pattern" in sent) == (node["kyven_kind"].value() == "ltx_inpaint")
+        ltx_alpha_node.host._finish_progress(node.fullName())
+        ltx_alpha_node.host._set_busy(node.fullName(), False)
+        menu.setValue(default)
+        assert not node["clean_roi"].visible()
+        node["show_area"].setValue(False)
+        if node["kyven_kind"].value() == "ltx_clean_plate":
+            node["cache_root"].setValue(temp)
+            nuke.frame(3)
+            node["show_area"].setValue(True)
+            ltx_controls.refresh(node)
+            assert "Full frame" in node["ltx_area_info"].value()
+            assert tuple(node["ltx_area_bounds"].value()) == (0, 0, 192, 96)
+            assert input_cache.prepare_range(nuke, node, 1, 3)
+            src = ltx_alpha_node.source_pattern(node)
+            assert not Path(str(ltx_alpha_node.mask_pattern(node)) % 3).exists()
+            with patch.object(ltx_alpha_node, "ensure_server") as connect:
+                client = connect.return_value
+                client.submit_ltx_clean_plate.return_value = "single-frame-test"
+                result = {"first_frame": 3, "last_frame": 3, "source_size": (192, 96), "content_size": (192, 96),
+                          "canvas": (192, 96), "output_pattern": str(src),
+                          "temporal_windows": 1, "cached": False}
+                client.wait.return_value = {"status": "succeeded", "result": result}
+                node["process_frame"].execute()
+                sent = client.submit_ltx_clean_plate.call_args.args[0]
+                assert sent["long_edge"] == "native" and sent["first_frame"] == sent["last_frame"] == 3
+                assert sent["color_match"] and "mask_pattern" not in sent and "plate_match" not in sent
+                assert "LTX Clean Plate for frame 3." in node["kyven_status"].value()
+                assert all(node.node("CleanRGBRead")[key].value() == 3 for key in ("first", "last"))
+                report = src.with_name("last-job.json")
+                job = json.loads(report.read_text())
+                assert job["stage"] == "output attached" and job["model"] == "ltx-2.5-clean-plate"
+                assert job["job_id"] == "single-frame-test" and "error" not in job
+                previous = node.node("CleanRGBRead")["file"].value()
+                result["output_pattern"] = str(src.with_name("missing.%04d.exr"))
+                node["process_frame"].execute()
+                job = json.loads(report.read_text())
+                assert job["server_status"] == "succeeded" and job["stage"] == "Nuke output"
+                assert "missing.0003.exr" in job["error"] and "missing.0003.exr" in node["kyven_status"].value()
+                assert node.node("CleanRGBRead")["file"].value() == previous
+            node["clean_crop_mode"].setValue("Manual ROI")
+            node["clean_roi"].setValue([32, 8, 84, 36])
+            node["clean_crop_padding"].setValue(0)
+            ltx_controls.refresh(node)
+            assert tuple(node["ltx_area_bounds"].value()) == (32, 8, 84, 36)
+            with patch.object(ltx_alpha_node, "_submit") as submit:
+                node["process_frame"].execute()
+                sent = submit.call_args.args[1]
+                assert sent["crop_mode"] == "manual" and sent["roi"] == [32, 60, 84, 88]
+                assert "mask_pattern" not in sent
+            ltx_alpha_node.host._finish_progress(node.fullName())
+            ltx_alpha_node.host._set_busy(node.fullName(), False)
+            node.setInput(1, mask)
+            node["clean_crop_mode"].setValue("Auto Crop by Alpha")
+            ltx_controls.refresh(node)
+            with patch.object(ltx_alpha_node, "_submit") as submit:
+                node["process_frame"].execute()
+                sent = submit.call_args.args[1]
+                assert sent["crop_mode"] == "alpha" and Path(sent["mask_pattern"] % 3).is_file()
+            ltx_alpha_node.host._finish_progress(node.fullName())
+            ltx_alpha_node.host._set_busy(node.fullName(), False)
+            nuke.delete(node)
+            continue
         node.setInput(1, mask)
         node["cache_root"].setValue(temp)
         node["range_mode"].setValue("Custom")
@@ -75,36 +178,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             assert len(render.call_args.args[0]) == 1 and render.call_args.args[1] == [(2, 2, 1)]
             assert sentinel == (Path(str(src) % 1).stat().st_mtime_ns, Path(str(masks) % 2).stat().st_mtime_ns)
             assert input_cache.prepare_range(nuke, node, 1, 3) and render.call_count == 2
-        if node["kyven_kind"].value() == "ltx_clean_plate":
-            with patch.object(ltx_alpha_node, "ensure_server") as connect:
-                client = connect.return_value
-                client.submit_ltx_clean_plate.return_value = "single-frame-test"
-                result = {"first_frame": 3, "last_frame": 3, "source_size": (192, 96), "content_size": (192, 96),
-                          "canvas": (192, 96), "output_pattern": str(src), "support_pattern": str(masks),
-                          "temporal_windows": 1, "cached": False}
-                client.wait.return_value = {"status": "succeeded", "result": result}
-                node["process_frame"].execute()
-                sent = client.submit_ltx_clean_plate.call_args.args[0]
-                assert sent["fill_method"] == "ltx" and sent["first_frame"] == sent["last_frame"] == 3
-                assert "LTX Clean Plate for frame 3." in node["kyven_status"].value()
-                assert all(node.node("CleanRGBRead")[key].value() == 3 for key in ("first", "last"))
-                report = src.with_name("last-job.json")
-                job = json.loads(report.read_text())
-                assert job["stage"] == "output attached" and job["model"] == "ltx-2.5-clean-plate"
-                assert job["job_id"] == "single-frame-test" and "error" not in job
-                support = node.node("CleanSupportRead")["file"].value()
-                result["support_pattern"] = str(masks.with_name("missing.%04d.exr"))
-                node["process_frame"].execute()
-                job = json.loads(report.read_text())
-                assert job["server_status"] == "succeeded" and job["stage"] == "Nuke output"
-                assert "missing.0003.exr" in job["error"] and "missing.0003.exr" in node["kyven_status"].value()
-                assert node.node("CleanSupportRead")["file"].value() == support
         with patch.object(ltx_alpha_node, "_submit") as submit:
             node["process_range"].execute()
             _, sent, task = submit.call_args.args
             assert (sent["window"], sent["first_frame"], sent["last_frame"]) == (257, 1, 3)
-            if task == "ltx_clean_plate":
-                assert sent["fill_method"] == "ltx" and node.knob("fill_method") is None
         if node["kyven_kind"].value() == "ltx_alpha":
             def cancel_after_first(writers, ranges, execute=original_execute):
                 start = ranges[0][0]

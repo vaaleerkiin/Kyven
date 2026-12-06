@@ -79,6 +79,9 @@ class KyvenClient:
     def submit_ltx_inpaint(self, payload: dict[str, Any]) -> str:
         return str(self._request("POST", "/v1/jobs/ltx-inpaint", payload)["job_id"])
 
+    def submit_minimax_inpaint(self, payload: dict[str, Any]) -> str:
+        return str(self._request("POST", "/v1/jobs/minimax-inpaint", payload)["job_id"])
+
     def submit_generative_fill(self, payload: dict[str, Any]) -> str:
         return str(self._request("POST", "/v1/jobs/generative-fill", payload)["job_id"])
 

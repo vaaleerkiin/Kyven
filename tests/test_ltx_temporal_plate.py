@@ -13,21 +13,40 @@ def channels(rgb):
     return {key: rgb[..., i].copy() for i, key in enumerate("RGB")}
 
 
-def temporal_shot(tmp_path, footage, masks, fills):
+def temporal_shot(tmp_path, footage, masks, fills, *, external_mask=False):
     h, w = masks[0].shape
     rgb_pattern = str(tmp_path / "clean.%04d.exr")
     support_pattern = str(tmp_path / "support.%04d.exr")
+    mask_pattern = str(tmp_path / "mask.%04d.exr") if external_mask else None
     raw = []
     for i, (src, mask, fill) in enumerate(zip(footage, masks, fills)):
         rgb = src + mask[..., None] * (fill - src)
         raw.append(rgb)
-        exr.File({}, channels(rgb)).write(rgb_pattern % i)
+        alpha = np.ones_like(mask) if external_mask else mask
+        exr.File({}, {**channels(rgb), "A": alpha}).write(rgb_pattern % i)
         exr.File({}, {"A": (mask > 0).astype(np.float16)}).write(support_pattern % i)
+        if mask_pattern:
+            exr.File({}, {"A": mask}).write(mask_pattern % i)
     base = {"source_size": (w, h), "processing_roi": (0, 0, w, h), "output_pattern": rgb_pattern,
             "support_pattern": support_pattern}
     matcher = PlateMatcher(lambda f: ({}, channels(footage[f]), masks[f]), 0, len(raw)-1,
                            (w, h), CancellationToken())
-    return TemporalPlate(matcher, base, tmp_path), raw
+    return TemporalPlate(matcher, base, tmp_path, mask_pattern=mask_pattern), raw
+
+
+@pytest.mark.parametrize("external_mask", [False, True])
+def test_static_feather_is_composited_once_when_the_background_never_opens(tmp_path, external_mask):
+    scene = np.full((80, 144, 3), [.18, .24, .32], np.float32)
+    mask = np.zeros(scene.shape[:2], np.float32)
+    mask[16:64, 32:112] = 1
+    mask[16:64, 24:32] = .25
+    mask[16:64, 112:120] = .5
+    source = scene.copy()
+    source[mask > 0] = [.82, .06, .12]
+    temporal, raw = temporal_shot(tmp_path, [source] * 5, [mask] * 5, [scene] * 5, external_mask=external_mask)
+    out = channels(raw[2])
+    temporal.apply(2, channels(source), out, mask, 1)
+    np.testing.assert_allclose(np.stack(list(out.values()), axis=2), raw[2], atol=2e-6)
 
 
 def test_flicker_on_a_tracked_background_respects_the_cut_and_strength(tmp_path):

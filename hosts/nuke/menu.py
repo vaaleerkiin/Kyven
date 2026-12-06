@@ -32,7 +32,7 @@ menu.addCommand("DLSS (Optional RTX)", kyven_nuke.create_dlss_node, icon=LOGO_IC
 ltx = menu.addMenu("LTX", icon=LOGO_ICON)
 ltx.addCommand("Alpha Gen", kyven_nuke.create_ltx_alpha_node, icon=LOGO_ICON)
 ltx.addCommand("Clean Plate", kyven_nuke.create_ltx_clean_plate_node, icon=LOGO_ICON)
-ltx.addCommand("Inpaint (Beta)", kyven_nuke.create_ltx_inpaint_node, icon=LOGO_ICON)
+menu.addCommand("MiniMax H3 Inpaint", kyven_nuke.create_minimax_inpaint_node, icon=LOGO_ICON)
 trackers = menu.addMenu("Tracking", icon=LOGO_ICON)
 trackers.addCommand("Point Tracker", tracking_node.create_point_tracker, icon=LOGO_ICON)
 trackers.addCommand("Planar Tracker", tracking_node.create_planar_tracker, icon=LOGO_ICON)

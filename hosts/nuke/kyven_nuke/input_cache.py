@@ -46,7 +46,7 @@ def _state(node: Any, frame: int) -> dict:
     if "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "dlss":
         from kyven_nuke.dlss_inputs import snapshot_state
         state["dlss_input"] = snapshot_state(node, frame)
-    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint"}:
+    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"}:
         source = node.input(0)
         state["ltx_source"] = source.fullName() if source is not None else ""
     return state
@@ -57,6 +57,8 @@ def _snapshot_state(node: Any, frame: int, path: Path) -> dict:
     if "ltx_source" in state and path.name.startswith("crop-alpha."):
         mask = node.input(1)
         state["ltx_mask"] = mask.fullName() if mask is not None else None
+    elif "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "minimax_inpaint":
+        state.pop("invert_mask", None)
     return state
 
 
@@ -230,20 +232,23 @@ def ensure_controls(node: Any) -> None:
         if name in node.knobs():
             node[name].setTooltip("Process fills missing input snapshots automatically. Ready frames are reused. "
                                   "Refresh Frames after upstream edits.")
-    anchor = "range_last" if "range_last" in node.knobs() else "last_frame"
-    for name in ("input_cache_scope", "cache_frames", "refresh_frames"):
-        _place_knob_after(node, name, anchor)
-        anchor = name
-    if _fixed_range(node):
+    if "panel_actions" not in node.knobs():
+        anchor = "range_last" if "range_last" in node.knobs() else "last_frame"
+        for name in ("input_cache_scope", "cache_frames", "refresh_frames"):
+            _place_knob_after(node, name, anchor)
+            anchor = name
+        if _fixed_range(node):
+            node["input_cache_scope"].setVisible(False)
+            anchor = "live_help" if "live_help" in node.knobs() else "live_mode"
+            for name in ("range_processing_label", "range_mode", *frame_range.bounds_names(node),
+                         "cache_frames", "refresh_frames", "process_range", "cancel",
+                         "current_processing_label", "process_frame"):
+                if name in node.knobs():
+                    _place_knob_after(node, name, anchor)
+                    anchor = name
+            node["process_frame"].setFlag(nuke.STARTLINE)
+    elif _fixed_range(node):
         node["input_cache_scope"].setVisible(False)
-        anchor = "live_help" if "live_help" in node.knobs() else "live_mode"
-        for name in ("range_processing_label", "range_mode", *frame_range.bounds_names(node),
-                     "cache_frames", "refresh_frames", "process_range", "cancel",
-                     "current_processing_label", "process_frame"):
-            if name in node.knobs():
-                _place_knob_after(node, name, anchor)
-                anchor = name
-        node["process_frame"].setFlag(nuke.STARTLINE)
     from kyven_nuke.tooltips import apply_tooltips
     apply_tooltips(node)
     update_scope_controls(node)
@@ -258,7 +263,7 @@ def _specs(node: Any, frame: int, first: int, last: int) -> list:
     if kind == "ltx_alpha":
         from kyven_nuke.ltx_alpha_node import input_specs
         return input_specs(node, frame)
-    if kind in {"ltx_clean_plate", "ltx_inpaint"}:
+    if kind in {"ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"}:
         from kyven_nuke.ltx_clean_plate_node import input_specs
         return input_specs(node, frame)
     if kind == "refine":
@@ -295,7 +300,7 @@ def prepare_range(nuke: Any, node: Any, first: int, last: int,
     from kyven_nuke.node import _set_status
     if last < first or last - first >= 100000:
         raise RuntimeError("Input cache range must contain 1 to 100000 frames.")
-    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint"}:
+    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"}:
         from kyven_nuke.ltx_input_cache import prepare
         with input_index.batch():
             return prepare(nuke, node, first, last, refresh, cancelled)

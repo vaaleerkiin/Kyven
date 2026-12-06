@@ -23,8 +23,9 @@ _schedule_live = dlss_node._schedule_live
 
 
 class Knob:
-    def __init__(self, name, label="", choices=None):
+    def __init__(self, name, label="", choices=None, kind="Knob"):
         self._name, self._value = name, ""
+        self._label, self._kind = label, kind
         self.choices = choices if isinstance(choices, list) else None
         self.command = choices if isinstance(choices, str) else ""
         self.owner = None
@@ -33,6 +34,15 @@ class Knob:
 
     def name(self):
         return self._name
+
+    def Class(self):
+        return self._kind
+
+    def label(self):
+        return self._label
+
+    def setLabel(self, label):
+        self._label = label
 
     def value(self):
         return self._value
@@ -99,6 +109,15 @@ class Node:
 
     def knobs(self):
         return self._knobs
+
+    def allKnobs(self):
+        return list(self._knobs.values())
+
+    def knob(self, name):
+        return self._knobs.get(name)
+
+    def name(self):
+        return self._name
 
     def addKnob(self, knob):
         knob.owner = self
@@ -174,8 +193,11 @@ class FakeNuke:
 
     def __getattr__(self, name):
         if name.endswith("_Knob"):
-            return Knob
+            return lambda *args: Knob(*args, kind=name)
         raise AttributeError(name)
+
+    def addKnobChanged(self, callback, nodeClass):
+        self.panel_callback = callback
 
     def selectedNodes(self):
         return [self.source]

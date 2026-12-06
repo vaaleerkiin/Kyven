@@ -32,6 +32,8 @@ from kyven.ltx_clean_plate.request import CleanPlateRequest
 from kyven.ltx_clean_plate.service import CleanPlateService
 from kyven.ltx_inpaint.request import LtxInpaintRequest
 from kyven.ltx_inpaint.service import LtxInpaintService
+from kyven.minimax_h3.request import MiniMaxRequest
+from kyven.minimax_h3.service import MiniMaxService
 from kyven.refine.models import RefineRequest
 from kyven.refine.service import RefineService
 from kyven.segment.models import (
@@ -109,6 +111,7 @@ class JobManager:
         alpha_service: AlphaService | None = None,
         clean_plate_service: CleanPlateService | None = None,
         ltx_inpaint_service: LtxInpaintService | None = None,
+        minimax_service: MiniMaxService | None = None,
     ) -> None:
         self._service = service
         self._video_service = video_service
@@ -118,6 +121,7 @@ class JobManager:
         self._alpha_service = alpha_service
         self._clean_plate_service = clean_plate_service
         self._ltx_inpaint_service = ltx_inpaint_service
+        self._minimax_service = minimax_service
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyven-gpu")
         self._jobs: dict[str, JobRecord] = {}
         self._active_fingerprints: dict[str, str] = {}
@@ -587,6 +591,11 @@ class JobManager:
             raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "LTX Inpaint (Beta) service is unavailable.")
         return self._enqueue_ltx("ltx_inpaint", payload, LtxInpaintRequest.from_payload(payload))
 
+    def submit_minimax_inpaint(self, payload: dict[str, Any]) -> str:
+        if self._minimax_service is None:
+            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "MiniMax H3 Inpaint service is unavailable.")
+        return self._enqueue_ltx("minimax_inpaint", payload, MiniMaxRequest.from_payload(payload))
+
     def _enqueue_ltx(self, kind, payload, request):
         try:
             revision = []
@@ -599,7 +608,9 @@ class JobManager:
         return self._enqueue(kind, {**payload, "source_revision": revision}, request, self._run_external)
 
     def _run_external(self, record: JobRecord) -> None:
-        if isinstance(record.request, LtxInpaintRequest):
+        if isinstance(record.request, MiniMaxRequest):
+            service, label = self._minimax_service, record.request.task_name
+        elif isinstance(record.request, LtxInpaintRequest):
             service, label = self._ltx_inpaint_service, record.request.task_name
         elif isinstance(record.request, CleanPlateRequest):
             service, label = self._clean_plate_service, "Clean Plate"

@@ -49,6 +49,15 @@ def test_reference_and_low_memory_canvas(payload):
     assert next(iter(draft.sources())).name == "rgb.1001.png"
 
 
+def test_manual_region_clips_pads_and_ignores_mask_files(payload):
+    request = AlphaRequest.from_payload({**payload, "crop_mode": "manual", "roi": [-10, 4, 25, 30],
+                                         "context_padding": 2, "mask_pattern": payload["source_pattern"].replace("rgb.", "missing.")})
+    assert _geometry(request, CancellationToken())["processing_roi"] == [0, 2, 27, 32]
+    assert list(request.inputs()) == list(request.sources())
+    with pytest.raises(KyvenError, match="intersect"):
+        _geometry(AlphaRequest.from_payload({**payload, "crop_mode": "manual", "roi": [80, 2, 90, 8]}), CancellationToken())
+
+
 @pytest.mark.parametrize(("window", "frames", "reference", "reduced"), [
     (57, 57, 1, 1), (57, 58, 2, 2), (57, 89, 2, 2), (57, 90, 3, 2),
     (57, 105, 3, 2), (33, 65, 3, 2), (17, 41, 3, 3), (9, 25, 3, 3),
@@ -354,6 +363,11 @@ def test_moving_crop_cache_and_full_frame_fallback(payload, linked, tmp_path):
     with pytest.raises(KyvenError, match="guide.1002"):
         run()
     assert run(crop_mode="full")["processing_roi"] == [0, 0, 77, 41]
+    manual = {"crop_mode": "manual", "roi": [4, 6, 25, 30]}
+    fixed = run(**manual)
+    assert fixed["processing_roi"] == [1, 3, 28, 33] and run(**manual)["cached"]
+    assert run(**manual, context_padding=0)["cache_key"] != fixed["cache_key"]
+    assert run(crop_mode="manual", roi=[6, 6, 27, 30])["cache_key"] != fixed["cache_key"]
 
 
 def test_embedded_alpha_defines_the_crop_and_clips_context_at_source_border(payload):

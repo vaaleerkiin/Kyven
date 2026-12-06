@@ -37,6 +37,12 @@ try:
     check("Nuke generator button routes to Kyven", "generative_fill_node" in node["process_frame"].value())
     check("8 GB default working size", node["working_size"].value() == 512)
     check("Mage default model", "Mage" in node["model"].value())
+    focus = node["mage_focus_small_additions"]
+    check("Mage Auto enables the small addition crop by default", focus.visible() and focus.value())
+    node["crop_mode"].setValue("manual")
+    check("manual ROI hides the small addition crop", not focus.visible())
+    node["crop_mode"].setValue("auto")
+    check("returning to Auto restores the small addition option", focus.visible() and focus.value())
     check("Mage processing resolution reaches 2048", node["working_size"].maximum() == 2048)
     check("distilled four-step default", node["steps"].value() == 4)
     check("two active model choices", len(node["model"].values()) == 2)
@@ -74,6 +80,7 @@ try:
     fill._ensure_model_control(node)
     check("FLUX still enables LanPaint", node["thinking_steps"].enabled())
     check("FLUX offers background reconstruction", node["flux_background_guide"].visible())
+    check("FLUX hides Mage small addition cropping", not node["mage_focus_small_additions"].visible())
     check("background reconstruction starts off", not node["flux_background_guide"].value())
     node["flux_background_guide"].setValue(True)
     paths = [destination.with_name(f"{name}.png") for name in
@@ -99,6 +106,17 @@ try:
     node["knobChanged"].setValue(callback)
     fill._ensure_model_control(node)
     check("old Mage label migrates without selecting FLUX", fill._model_id(node) == fill.MAGE_PROVIDER_ID)
+
+    node["prompt"].setValue("Добавь ключ.")
+    check("an addition reaches the worker with Auto Crop enabled",
+          fill._payload(node, source, *paths, "alpha")["fill"].get("mage_focus_small_additions") is True)
+    node["mage_focus_small_additions"].setValue(False)
+    check("turning off small additions restores the previous request",
+          "mage_focus_small_additions" not in fill._payload(node, source, *paths, "alpha")["fill"])
+    node["mage_focus_small_additions"].setValue(True)
+    node["prompt"].setValue("Replace the key with a coin.")
+    check("replacements keep the previous request",
+          "mage_focus_small_additions" not in fill._payload(node, source, *paths, "alpha")["fill"])
 
     check("Result is the default", node["output_mode"].value() == "Result")
     check("inference grow does not select output mask",

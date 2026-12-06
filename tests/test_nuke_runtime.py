@@ -7,6 +7,17 @@ from pathlib import Path
 import pytest
 
 
+def test_real_nuke_minimax_inpaint():
+    executable = os.environ.get("KYVEN_NUKE_EXECUTABLE")
+    if not executable:
+        pytest.skip("Set KYVEN_NUKE_EXECUTABLE for licensed Nuke integration checks")
+    script = Path(__file__).parent / "nuke/minimax_inpaint.py"
+    result = subprocess.run([executable, "--safe", "--nukex", "-i", "-t", str(script)],
+        capture_output=True, text=True, errors="replace", timeout=90, check=False,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    assert result.returncode == 0 and "MiniMax H3 Nuke node passed" in result.stdout, result.stdout + result.stderr
+
+
 def test_real_nuke_ltx_range_crop_cache_and_windows():
     executable = os.environ.get("KYVEN_NUKE_EXECUTABLE")
     if not executable:

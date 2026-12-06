@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from kyven_nuke import config, frame_range
-from kyven_nuke.branding import add_node_branding
+from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.client import NukeKyvenClientError
 from kyven_nuke.color_management import set_data_io
 from kyven_nuke.input_cache import current_input, prepare_range, use_input
@@ -51,9 +51,6 @@ _PROCESS_CONTROL_NAMES = (
     "process_range",
     "improve_prompt",
     "show_fill_context",
-    "propagate_backward",
-    "propagate_both",
-    "propagate_forward",
 )
 
 
@@ -603,7 +600,11 @@ def _operation_node(node_name: str) -> Any | None:
 
 def _set_operation_controls(node: Any, busy: bool) -> None:
     knobs = node.knobs()
-    for name in _PROCESS_CONTROL_NAMES:
+    controls = _PROCESS_CONTROL_NAMES
+    if _uses_artist_cache(node):
+        controls += ("cache_root", _artist_cache_name_field(node), "cache_version",
+                     "new_cache_version", "cache_frames", "refresh_frames", "delete_node_cache")
+    for name in controls:
         knob = knobs.get(name)
         if knob is not None and hasattr(knob, "setEnabled"):
             knob.setEnabled(not busy)
@@ -925,6 +926,9 @@ def _apply_video_result(node_name: str, job: dict[str, Any]) -> None:
     node = _operation_node(node_name)
     if node is None:
         return
+    if job["status"] == "cancelled":
+        node["kyven_status"].setValue("Tracking cancelled.")
+        return
     if job["status"] != "succeeded":
         node["kyven_status"].setValue(f"Propagation failed: {_job_error_text(job)}")
         return
@@ -954,10 +958,13 @@ def _submit_and_wait(node_name: str, payload: dict[str, Any]) -> None:
     nuke = _nuke()
     try:
         client = ensure_server(progress_callback=_server_progress(node_name))
+        if _range_cancelled(node_name):
+            nuke.executeInMainThread(_set_status, args=(node_name, "Processing cancelled."))
+            return
         nuke.executeInMainThreadWithResult(_release_segment_matte_file, args=(node_name,))
         job_id = client.submit_segment(payload)
         nuke.executeInMainThread(_set_job_id, args=(node_name, job_id))
-        job = client.wait(job_id)
+        job = client.wait(job_id, cancel_requested=lambda: _range_cancelled(node_name))
         nuke.executeInMainThread(_apply_result, args=(node_name, job))
     except Exception as exc:  # noqa: BLE001 - background boundary must report to the host UI
         nuke.executeInMainThread(_set_status, args=(node_name, f"Failed: {exc}"))
@@ -972,6 +979,9 @@ def _submit_video_and_wait(node_name: str, payload: dict[str, Any]) -> None:
     last_contact = started
     try:
         client = ensure_server(progress_callback=_server_progress(node_name))
+        if _range_cancelled(node_name):
+            nuke.executeInMainThread(_set_status, args=(node_name, "Tracking cancelled."))
+            return
         nuke.executeInMainThreadWithResult(_release_segment_matte_file, args=(node_name,))
         job_id = client.submit_video(payload)
         nuke.executeInMainThread(_set_job_id, args=(node_name, job_id))
@@ -1003,15 +1013,15 @@ def _submit_video_and_wait(node_name: str, payload: dict[str, Any]) -> None:
                 _progress_cancelled,
                 args=(node_name,),
             )
-            if cancelled and not cancellation_sent:
+            if job["status"] in ("succeeded", "failed", "cancelled"):
+                break
+            if (cancelled or _range_cancelled(node_name)) and not cancellation_sent:
                 client.cancel(job_id)
                 cancellation_sent = True
                 nuke.executeInMainThread(
                     _set_status,
                     args=(node_name, "Cancelling SAM 2 propagation..."),
                 )
-            if job["status"] in ("succeeded", "failed", "cancelled"):
-                break
             if time.monotonic() - started > 3600.0:
                 raise RuntimeError(f"Timed out waiting for Kyven job {job_id}.")
             time.sleep(0.2)
@@ -1046,6 +1056,10 @@ _ARTIST_CACHE_NAME_FIELDS = ("roto_name", "refine_name", "inpaint_name", "dlss_n
 
 def _artist_cache_name_field(node: Any) -> str | None:
     knobs = node.knobs() if hasattr(node, "knobs") else {}
+    if "alpha_name" in knobs and "kyven_kind" in knobs and node["kyven_kind"].value() in {
+        "ltx_alpha", "ltx_clean_plate", "ltx_inpaint"
+    }:
+        return "alpha_name"
     return next((name for name in _ARTIST_CACHE_NAME_FIELDS if name in knobs), None)
 
 
@@ -1062,13 +1076,7 @@ def _artist_cache_name(node: Any) -> str:
     field = _artist_cache_name_field(node)
     if field is None:
         raise RuntimeError("Enter a cache Name before processing.")
-    label = {
-        "roto_name": "Roto Name",
-        "refine_name": "Refine Name",
-        "inpaint_name": "Inpaint Name",
-        "dlss_name": "DLSS Name",
-    }[field]
-    return _cache_path_component(node[field].value(), label)
+    return _cache_path_component(node[field].value(), "Cache Name")
 
 
 def _cache_work_root(node: Any) -> Path:
@@ -1202,16 +1210,8 @@ def _apply_artist_cache_fields(node_name: str) -> None:
 
 def _cache_root_path(node: Any) -> Path:
     if _uses_artist_cache(node):
-        root_value = str(node["cache_root"].value()).strip()
-        roto_name = _artist_cache_name(node)
-        version = _cache_path_component(node["cache_version"].value(), "Version")
-        if not root_value:
-            raise RuntimeError("Choose Cache Folder before processing.")
-        cache_root = Path(os.path.expandvars(os.path.expanduser(root_value))).resolve()
-        target = (cache_root / roto_name / version).resolve()
-        if cache_root not in target.parents:
-            raise RuntimeError("Kyven cache path is outside the selected Cache Folder.")
-        return target
+        return _artist_version_path(node["cache_root"].value(), node[_artist_cache_name_field(node)].value(),
+                                    node["cache_version"].value())
 
     _ensure_unique_cache_uuid(node)
     cache_root = config.cache_dir().resolve()
@@ -1224,13 +1224,36 @@ def _cache_root_path(node: Any) -> Path:
     return target
 
 
+def _artist_version_path(folder: str, name: str, version: str) -> Path:
+    if not folder or not folder.strip():
+        raise RuntimeError("Choose Cache Folder before caching or processing.")
+    root = Path(os.path.expandvars(os.path.expanduser(folder.strip()))).resolve()
+    target = (root / _cache_path_component(name, "Cache Name") / _cache_path_component(version, "Version")).resolve()
+    if root not in target.parents:
+        raise RuntimeError("Kyven cache path is outside the selected Cache Folder.")
+    return target
+
+
+def _reserve_next_version(current: Path) -> str:
+    match = re.fullmatch(r"(.*?)([0-9]+)", current.name)
+    prefix, number, width = (match[1], int(match[2]), len(match[2])) if match else ("v", 0, 3)
+    while True:
+        number += 1
+        version = f"{prefix}{number:0{width}d}"
+        try:
+            (current.parent / version).mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            continue
+        return version
+
+
 def _cache_path_component(value: Any, label: str) -> str:
     """Validate one user-visible cache directory component."""
 
     component = str(value).strip()
     if not component:
         raise RuntimeError(f"Enter {label} before processing.")
-    if component in {".", ".."} or any(character in component for character in '<>:"/\\|?*'):
+    if component in {".", ".."} or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in component):
         raise RuntimeError(f"{label} must be a single valid folder name.")
     if component.endswith((".", " ")):
         raise RuntimeError(f"{label} cannot end with a dot or space.")
@@ -1305,7 +1328,7 @@ def create_read_from_current_matte() -> None:
     read["label"].setValue("Kyven cached matte")
     read.setXpos(node.xpos() + 140)
     read.setYpos(node.ypos() + 120)
-    node["kyven_status"].setValue(f"Created Matte Read: {read.name()}")
+    node["kyven_status"].setValue(f"Created Result Read: {read.name()}")
 
 
 def delete_node_cache() -> None:
@@ -1339,22 +1362,13 @@ def create_new_cache_version() -> None:
         return
     knobs = node.knobs()
     if _uses_artist_cache(node):
-        old_path = _cache_root_path(node)
-        current = str(node["cache_version"].value()).strip()
-        match = re.fullmatch(r"([A-Za-z_-]*?)([0-9]+)", current)
-        prefix, number, width = (
-            (match.group(1), int(match.group(2)), len(match.group(2)))
-            if match
-            else ("v", 0, 3)
-        )
-        while True:
-            number += 1
-            next_version = f"{prefix}{number:0{width}d}"
-            node["cache_version"].setValue(next_version)
-            new_path = _cache_root_path(node)
-            if not new_path.exists():
-                break
-        new_path.mkdir(parents=True, exist_ok=False)
+        try:
+            old_path = _cache_root_path(node)
+            next_version = _reserve_next_version(old_path)
+        except (RuntimeError, OSError) as exc:
+            node["kyven_status"].setValue(str(exc))
+            return
+        node["cache_version"].setValue(next_version)
         _disconnect_cached_matte(node)
         if "kyven_job_id" in knobs:
             node["kyven_job_id"].setValue("")
@@ -1395,7 +1409,9 @@ def _disconnect_cached_matte(node: Any) -> None:
     if "clean_ready" in node.knobs():
         node["clean_ready"].setValue(False)
         for read in ("CleanRGBRead", "CleanSupportRead"):
-            node.node(read)["file"].setValue("")
+            cached = node.node(read)
+            if cached is not None:
+                cached["file"].setValue("")
         return
     if "ltx_matte_ready" in node.knobs():
         node["ltx_matte_ready"].setValue(False)
@@ -1847,14 +1863,8 @@ def _sync_correction_rows(node: Any, frames: list[int]) -> None:
 def _arrange_tracking_controls(node: Any) -> None:
     if "add_correction" not in node.knobs():
         return
-    anchor = "add_correction"
     if "polish_key_frame" in node.knobs():
-        _place_knob_after(node, "polish_key_frame", anchor)
-        anchor = "polish_key_frame"
-    for name in ("propagate_backward", "propagate_both", "propagate_forward"):
-        if name in node.knobs():
-            _place_knob_after(node, name, anchor)
-            anchor = name
+        _place_knob_after(node, "polish_key_frame", "add_correction")
 
 
 def _snapshot_correction_prompts(node: Any, frame: int) -> None:
@@ -2088,7 +2098,7 @@ def cancel_current_job() -> None:
     except Exception:  # noqa: BLE001, S110 - there may be no active Nuke render
         pass
     job_id = node["kyven_job_id"].value()
-    if not job_id:
+    if not job_id or _is_segment(node):
         node["kyven_status"].setValue("Cancellation requested.")
         return
 
@@ -2366,25 +2376,14 @@ def _restyle_node_ui(node: Any) -> None:
         "reset_prompts": "Reset ROI to Input",
         "cancel": "Cancel",
         "set_key_frame": "Set Current as Key",
-        "propagate_forward": "Forward \u2192",
-        "propagate_backward": "\u2190 Backward",
-        "propagate_both": "\u2194 Both Directions",
         "polish_key_frame": "Seamless Key Frame",
-        "create_matte_read": "Create Matte Read",
+        "create_matte_read": "Create Result Read",
         "delete_node_cache": "Delete Node Cache",
         "delete_all_cache": "Delete All Kyven Cache",
     }
     for name, label in labels.items():
         if name in node.knobs():
             node[name].setLabel(label)
-    tracking_commands = {
-        "propagate_forward": "kyven_nuke.node.propagate_video('forward')",
-        "propagate_backward": "kyven_nuke.node.propagate_video('backward')",
-        "propagate_both": "kyven_nuke.node.propagate_video('both')",
-    }
-    for name, command in tracking_commands.items():
-        if name in node.knobs():
-            node[name].setCommand(command)
     same_line = {
         "open_model_manager",
         "remove_positive_point",
@@ -2392,8 +2391,6 @@ def _restyle_node_ui(node: Any) -> None:
         "range_last",
         "cancel",
         "set_key_frame",
-        "propagate_both",
-        "propagate_forward",
         "delete_node_cache",
     }
     for name in same_line:
@@ -2403,24 +2400,17 @@ def _restyle_node_ui(node: Any) -> None:
         node["refresh_models"].setFlag(nuke.STARTLINE)
     if "delete_all_cache" in node.knobs():
         node["delete_all_cache"].setFlag(nuke.STARTLINE)
-    if "propagate_backward" in node.knobs():
-        node["propagate_backward"].setFlag(nuke.STARTLINE)
     if "polish_key_frame" in node.knobs():
         node["polish_key_frame"].setFlag(nuke.STARTLINE)
     _ensure_processing_layout(node)
     _arrange_tracking_controls(node)
-    if "kyven_title" in node.knobs():
-        node["kyven_title"].setValue(
-            '<font size="5" color="#dce9f2"><b>KYVEN / SEGMENT</b></font><br>'
-            '<font color="#91a3b0">SAM 2 | Local inference | API 32</font>'
-        )
     if "output_help" in node.knobs():
         node["output_help"].setValue(
             "<b>Alpha</b>: mask in RGB + alpha &nbsp; | &nbsp; "
             "<b>Source + Alpha</b>: original RGB, mask in alpha<br>"
             "<b>Cutout</b>: premultiplied foreground<br>"
             "<b>Source + Edge Guide</b>: original RGB, edge guide in alpha<br>"
-            "<b>Edge Guide</b>: white object, gray uncertain edge, black background &nbsp; | &nbsp; "
+            "<b>Edge Guide</b>: white object, gray uncertain edge, black background<br>"
             "<b>Bypass</b>: source unchanged"
         )
     if "roi_help" in node.knobs():
@@ -2435,33 +2425,31 @@ def _restyle_node_ui(node: Any) -> None:
         )
     if "live_help" in node.knobs():
         node["live_help"].setValue(
-            "Live follows timeline and prompt / ROI edits asynchronously.<br>"
-            "Disable Live before starting video tracking."
+            "Live updates the current frame when the timeline, points or ROI change.<br>"
+            "Manual processing turns Live off."
         )
     from kyven_nuke.tooltips import apply_tooltips
     apply_tooltips(node, "segment")
 
 
 def _ensure_processing_layout(node: Any) -> None:
-    """Keep the still action and the bounds used by video tracking."""
-
+    """Migrate old direction buttons and independent-frame range actions to one shot action."""
     from kyven_nuke.input_cache import ensure_controls
+
     nuke = _nuke()
-    if "current_processing_label" not in node.knobs():
-        _add_knob(
-            nuke,
-            node,
-            nuke.Text_Knob("current_processing_label", "", "<b>CURRENT FRAME</b>"),
-        )
-    if "process_range" in node.knobs():
-        node.removeKnob(node["process_range"])
-    if "range_processing_label" not in node.knobs():
-        _add_knob(nuke, node, nuke.Text_Knob("range_processing_label", "", "<b>TRACKING RANGE</b>"))
-    else:
-        node["range_processing_label"].setValue("<b>TRACKING RANGE</b>")
+    for name in ("propagate_forward", "propagate_backward", "propagate_both",
+                 "current_processing_label", "range_processing_label"):
+        legacy = node.knob(name)
+        if legacy is not None:
+            node.removeKnob(legacy)
+    action = node.knob("process_range")
+    if action is None:
+        action = nuke.PyScript_Knob("process_range", "Process Frame Range")
+        _add_knob(nuke, node, action)
+        _place_knob_after(node, "process_range", "process_frame")
+    action.setLabel("Process Frame Range")
+    action.setCommand("kyven_nuke.node.propagate_video('both')")
     ensure_controls(node)
-    if "cancel" in node.knobs():
-        node["cancel"].clearFlag(nuke.STARTLINE)
 
 
 def _ensure_output_controls(node: Any) -> None:
@@ -2576,27 +2564,20 @@ def _ensure_cache_controls(
     node: Any,
     *,
     name_field: str = "roto_name",
-    name_label: str = "Roto Name",
-    name_default: str = "segment",
 ) -> None:
     """Add shared cache versioning and maintenance controls."""
     nuke = _nuke()
     if "cache_section" not in node.knobs():
         _add_section(nuke, node, "cache_section", "CACHE")
     if "cache_location" not in node.knobs() and "cache_folder" not in node.knobs():
-        _ensure_artist_cache_fields(
-            node,
-            name_field=name_field,
-            name_label=name_label,
-            name_default=name_default,
-        )
+        _ensure_artist_cache_fields(node, name_field=name_field)
     if "create_matte_read" not in node.knobs():
         _add_knob(
             nuke,
             node,
             nuke.PyScript_Knob(
                 "create_matte_read",
-                "Create Matte Read",
+                "Create Result Read",
                 "kyven_nuke.node.create_read_from_current_matte()",
             ),
         )
@@ -2623,27 +2604,23 @@ def _ensure_cache_controls(
             ),
             start_line=False,
         )
-    node["new_cache_version"].setCommand(
-        "kyven_nuke.node.create_new_cache_version()"
-    )
 
 
 def _ensure_artist_cache_fields(
     node: Any,
     *,
     name_field: str,
-    name_label: str,
-    name_default: str,
+    folder_field: str = "cache_root",
 ) -> None:
     nuke = _nuke()
-    if "cache_root" not in node.knobs():
-        cache_root = nuke.File_Knob("cache_root", "Cache Folder")
+    if folder_field not in node.knobs():
+        cache_root = nuke.File_Knob(folder_field, "Cache Folder")
         cache_root.setValue("")
         cache_root.setTooltip("Choose the directory that will contain this cache.")
         _add_knob(nuke, node, cache_root)
     if name_field not in node.knobs():
-        cache_name = nuke.String_Knob(name_field, name_label)
-        cache_name.setValue(name_default)
+        cache_name = nuke.String_Knob(name_field, "Cache Name")
+        cache_name.setValue(node.name())
         cache_name.setTooltip("Nodes with the same Name and Version share this cache.")
         _add_knob(nuke, node, cache_name)
     if "cache_version" not in node.knobs():
@@ -2651,6 +2628,37 @@ def _ensure_artist_cache_fields(
         cache_version.setValue("v001")
         cache_version.setTooltip("Cache version, for example v001.")
         _add_knob(nuke, node, cache_version)
+
+
+def upgrade_cache_fields(node: Any) -> None:
+    """Keep saved fields and Reads while migrating groups with a legacy cache layout."""
+    knobs = node.knobs()
+    if "cache_section" not in knobs:
+        return
+    kind = knobs["kyven_kind"].value() if "kyven_kind" in knobs else ""
+    names = {"segment": "roto_name", "refine": "refine_name", "inpaint": "inpaint_name",
+             "generative_fill": "inpaint_name", "dlss": "dlss_name", "ltx_alpha": "alpha_name",
+             "ltx_clean_plate": "alpha_name", "ltx_inpaint": "alpha_name"}
+    folder = "cache_root"
+    if "planar" in knobs:
+        name = "track_name"
+    elif "map_cache" in knobs:
+        name, folder = "track_name", "map_cache"
+    else:
+        name = names.get(kind)
+    if not name or all(key in knobs for key in (folder, name, "cache_version")):
+        return
+    _ensure_artist_cache_fields(node, name_field=name, folder_field=folder)
+    anchor = "cache_section"
+    for key in (folder, name, "cache_version"):
+        _place_knob_after(node, key, anchor)
+        anchor = key
+    for key in ("cache_location", "cache_folder"):
+        if key in knobs:
+            # These displayed the old UUID cache. Existing Reads keep their paths.
+            knobs[key].setVisible(False)
+    if "kyven_uuid" in knobs:
+        _ensure_cache_version_control(node)
 
 
 def _ensure_cache_version_control(node: Any) -> None:
@@ -2672,13 +2680,13 @@ def _ensure_cache_version_control(node: Any) -> None:
             nuke.PyScript_Knob(
                 "new_cache_version",
                 "New Cache Version",
-                "kyven_nuke.node.create_new_cache_version()",
+                "from kyven_nuke.node import create_new_cache_version; create_new_cache_version()",
             ),
             start_line=False,
         )
     node["new_cache_version"].setLabel("New Cache Version")
     node["new_cache_version"].setCommand(
-        "kyven_nuke.node.create_new_cache_version()"
+        "from kyven_nuke.node import create_new_cache_version; create_new_cache_version()"
     )
     node["new_cache_version"].setTooltip(
         "Create a fresh cache folder for this node. The previous folder is preserved."
@@ -2914,6 +2922,11 @@ def _upgrade_roi_controls(node: Any) -> None:
         node["reset_prompts"].setCommand("kyven_nuke.node.reset_roi_to_input()")
 
 
+def _is_segment(node: Any) -> bool:
+    kind = node.knob("kyven_kind")
+    return kind.value() == "segment" if kind is not None else node.knob("propagate_forward") is not None
+
+
 def upgrade_selected_segment_node() -> None:
     """Add current UI and output features to an already-created Kyven Segment node."""
     nuke = _nuke()
@@ -2922,7 +2935,7 @@ def upgrade_selected_segment_node() -> None:
     except Exception:  # noqa: BLE001 - Nuke raises when nothing is selected
         nuke.message("Select an existing Kyven Segment node first.")
         return
-    if "propagate_forward" not in node.knobs():
+    if not _is_segment(node):
         nuke.message("Select an existing Kyven Segment node first.")
         return
     try:
@@ -2938,6 +2951,8 @@ def upgrade_selected_segment_node() -> None:
         _upgrade_roi_controls(node)
         _restyle_node_ui(node)
         sync_prompt_visibility(node)
+        from .panel_layout import apply
+        apply(node)
         cached_matte = _inside(node, "KyvenMatteRead")
         if cached_matte is not None:
             set_data_io(cached_matte)
@@ -2971,14 +2986,13 @@ def repair_segment_nodes() -> None:
             _ensure_cache_version_control(node)
             node_id = str(node["kyven_uuid"].value()).strip()
             artist_layout = _uses_artist_cache(node)
-            if not artist_layout and (not node_id or node_id in seen_ids):
+            if (not artist_layout or "alpha_name" in knobs) and (not node_id or node_id in seen_ids):
                 node_id = uuid.uuid4().hex
                 node["kyven_uuid"].setValue(node_id)
                 _disconnect_cached_matte(node)
-                cache_path = config.cache_dir().resolve() / node_id
                 for cache_knob in ("cache_location", "cache_folder"):
                     if cache_knob in knobs:
-                        node[cache_knob].setValue(str(cache_path))
+                        node[cache_knob].setValue(str(config.cache_dir().resolve() / node_id))
                 if "kyven_status" in knobs:
                     node["kyven_status"].setValue(
                         "Copied node isolated: a new cache was assigned."
@@ -2986,16 +3000,23 @@ def repair_segment_nodes() -> None:
             seen_ids.add(node_id)
             if "generate_trimap" in knobs:
                 refine_nodes.append(node)
-            if "propagate_forward" not in knobs or "kyven_uuid" not in knobs:
+            if not _is_segment(node):
                 continue
-            if node_id not in _active_node_operations and _restore_segment_matte_file(node):
-                node["kyven_busy"].setValue(False)
-                node["kyven_job_id"].setValue("")
-                _set_operation_controls(node, False)
+            _ensure_live_controls(node)
+            busy = node_id in _active_node_operations
+            if not busy:
+                _restore_segment_matte_file(node)
+                if "kyven_busy" in knobs:
+                    node["kyven_busy"].setValue(False)
+                if "kyven_job_id" in knobs:
+                    node["kyven_job_id"].setValue("")
             _ensure_correction_controls(node)
             _ensure_tracking_polish_control(node)
             _sync_confidence_trimap_read(node)
             _restyle_node_ui(node)
+            from .panel_layout import apply
+            apply(node)
+            _set_operation_controls(node, busy)
         except Exception:  # noqa: BLE001, S112 - one legacy node must not block the script
             continue
     if refine_nodes:
@@ -3025,8 +3046,7 @@ def create_segment_node() -> Any:
         nuke.Text_Knob(
             "kyven_title",
             "",
-            '<font size="5" color="#dce9f2"><b>KYVEN / SEGMENT</b></font><br>'
-            '<font color="#91a3b0">SAM 2 | Local inference | API 32</font>',
+            title_markup("Segment", "SAM 2 | Local inference | API 32"),
         ),
     )
 
@@ -3218,35 +3238,6 @@ def create_segment_node() -> Any:
     )
     _ensure_correction_controls(node)
     _ensure_tracking_polish_control(node)
-    _add_knob(
-        nuke,
-        node,
-        nuke.PyScript_Knob(
-            "propagate_forward",
-            "Forward",
-            "kyven_nuke.node.propagate_video('forward')",
-        ),
-    )
-    _add_knob(
-        nuke,
-        node,
-        nuke.PyScript_Knob(
-            "propagate_backward",
-            "Backward",
-            "kyven_nuke.node.propagate_video('backward')",
-        ),
-        start_line=False,
-    )
-    _add_knob(
-        nuke,
-        node,
-        nuke.PyScript_Knob(
-            "propagate_both",
-            "Both Directions",
-            "kyven_nuke.node.propagate_video('both')",
-        ),
-        start_line=False,
-    )
     _add_section(nuke, node, "output_section", "OUTPUT")
     _add_knob(
         nuke,
@@ -3319,4 +3310,6 @@ def create_segment_node() -> Any:
     _set_operation_controls(node, False)
     from kyven_nuke.tooltips import apply_tooltips
     apply_tooltips(node, "segment")
+    from .panel_layout import apply
+    apply(node)
     return node

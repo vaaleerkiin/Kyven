@@ -49,3 +49,13 @@ def mage_edit_operation(prompt: str) -> str:
     ):
         return "recolor"
     return "edit"
+
+
+def is_standalone_addition(prompt: str) -> bool:
+    """Keep the wider scene for instructions that also change existing objects."""
+    return mage_edit_operation(prompt) == "add" and not re.search(
+        r"(?:\b(?:and|then|also|и|затем|потом)\s+|[.,;]\s*)(?:(?:then|also|затем|потом)\s+)?"
+        r"(?:remove|erase|delete|replace|swap|change|modify|recolou?r|resize|reshape|"
+        r"убери|убрать|удали|удалить|замени|заменить|измени|изменить|перекрась|перекрасить)\b",
+        prompt, re.IGNORECASE,
+    )

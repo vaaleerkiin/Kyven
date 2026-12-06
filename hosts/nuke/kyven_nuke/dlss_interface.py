@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from kyven_nuke.branding import add_node_branding
+from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.node import _add_knob, _add_section, _nuke
 
 INTERFACE_VERSION = 10
@@ -28,12 +28,8 @@ def restyle_dlss_node(node: Any, *, upgrade: bool = False) -> None:
 
         old_version = int(node["dlss_ui_version"].value()) if "dlss_ui_version" in node.knobs() else 0
         ensure("Int_Knob", "dlss_ui_version", "Interface Version", INTERFACE_VERSION).setVisible(False)
-        ensure("Text_Knob", "kyven_title", "",
-               '<font size="5" color="#dce9f2"><b>KYVEN / DLSS</b></font><br>'
-               '<font color="#91a3b0">Neural Reconstruction | External Motion | API 38</font>')
-        node["kyven_title"].setValue(
-            '<font size="5" color="#dce9f2"><b>KYVEN / DLSS</b></font><br>'
-            '<font color="#91a3b0">Neural Reconstruction | External Motion | API 38</font>')
+        ensure("Text_Knob", "kyven_title", "").setValue(
+            title_markup("DLSS", "Neural Reconstruction | External Motion | API 38"))
         ensure("Enumeration_Knob", "model", "Model", "Kyven DLSS Neural Reconstruction",
                choices=["Kyven DLSS Neural Reconstruction"])
         ensure("PyScript_Knob", "refresh_models", "Refresh Models").setCommand(
@@ -88,7 +84,7 @@ def restyle_dlss_node(node: Any, *, upgrade: bool = False) -> None:
         ensure("PyScript_Knob", "create_result_read", "Create Result Read").setCommand(
             "kyven_nuke.dlss_node.create_result_read()")
         ensure("PyScript_Knob", "new_cache_version", "New Cache Version").setCommand(
-            "kyven_nuke.dlss_node.new_cache_version()")
+            "from kyven_nuke.dlss_node import new_cache_version; new_cache_version()")
         sections = {
             "model_section": "MODEL AND PERFORMANCE",
             "reconstruction_section": "NEURAL RECONSTRUCTION",

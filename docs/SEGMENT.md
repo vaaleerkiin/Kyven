@@ -35,9 +35,9 @@ the object across a sequence with SAM 2.
 1. Connect the plate or Source image.
 2. Put a positive point inside the object.
 3. Add negative points over unwanted areas.
-4. Choose **Cache Folder**, enter **Roto Name**, and set **Version** such as `v001`.
+4. Choose **Cache Folder**, enter **Cache Name**, and set **Version** such as `v001`.
 5. Press **Process Current Frame**.
-6. Leave **Output = Source + Alpha** for normal compositing, or choose **Alpha** to inspect the mask.
+6. Leave **Output Mode → Source + Alpha** for normal compositing, or choose **Alpha** to inspect the mask.
 
 The first run loads the selected SAM model. Later frames and jobs reuse the resident provider until
 another model family is selected or the server is stopped.
@@ -55,8 +55,9 @@ Segment has one Source input. Its main control groups are:
 | **Negative Points** | Remove nearby objects or background |
 | **Processing ROI** | Limit the pixels sent to SAM |
 | **Mask Post-Process** | Fill enclosed holes and build confidence trimap |
-| **Processing** | Process or preview the current frame and choose the tracking range |
-| **SAM 2 Video Tracking** | Propagate temporally from a key frame |
+| **SAM 2 Video Tracking** | Set the key and correction frames |
+| **Frame Range** | Choose the frames to track |
+| **Process** | Process the current frame, track the selected range, or cancel the running operation |
 | **Output** | Choose alpha, cutout, trimap, or bypass |
 | **Cache** | Choose the public destination and version |
 
@@ -83,10 +84,10 @@ are sampled at the primary key and at every saved correction frame.
 | Mode | How it works | Use it when |
 | --- | --- | --- |
 | **Process Current Frame** | Runs image segmentation at the playhead and replaces only that cached frame | Building or correcting a hero frame |
-| **Forward / Backward / Both Directions** | Builds one SAM 2 video-memory state and propagates from the key | Normal roto sequences |
+| **Process Frame Range** | Tracks from the key frame to both ends of the selected range using one SAM 2 video-memory state | Normal roto sequences |
 | **Live Current Frame** | Refreshes the current matte while moving or editing points | Setting up prompts before tracking |
 
-Under **Tracking Range**, **Range** starts at **Global** (the project range). Choose **Input** to follow Source, or **Custom** for a shorter tracking interval. Use **Process Current Frame** to test the playhead with the same prompts.
+Under **Frame Range**, **Range** starts at **Global** (the project range). Choose **Input** to follow Source, or **Custom** for a shorter tracking interval. Use **Process Current Frame** to test the playhead with the same prompts.
 
 Current Frame and tracking write the same public sequence. Processing one frame after tracking
 updates that frame and keeps the sequence connected to the same Read.
@@ -102,18 +103,17 @@ native progress window reports export/model stages, percentage, ETA, and coopera
 1. Move to a clear frame where the object is easy to identify.
 2. Place positive/negative points and optionally set a Processing ROI.
 3. Click **Set Current as Key**.
-4. Set **Range First** and **Range Last**.
+4. Choose **Range → Custom** and set **First** and **Last**, or choose **Input** for the source range.
 5. Move to difficult later frames, adjust points, and click **+ Correction at Current Frame**.
 6. Optionally enable **Seamless Key Frame**.
-7. Run **Backward**, **Both Directions**, or **Forward**.
+7. Click **Process Frame Range**. **Cancel** becomes available while the operation runs.
 
 The primary key and every correction condition the same tracking state before propagation. Saved
 corrections appear as frame rows. Editing a row's frame moves its point keyframes; removing the row
 removes those correction keys. Changing the primary Key Frame similarly moves the primary point
 keys rather than leaving hidden prompts behind.
 
-The direction controls which part of the selected range is written. Corrections inside the range are
-loaded into the state regardless of which direction button starts the job.
+For a one-sided pass, set the key at the first or last frame of a custom range.
 
 Nuke keeps high-quality JPEG inputs in the shared `_kyven_work/source/tracking_pool/`; tracking uses a temporary range view of that pool. Kyven
 offloads video frames and tracking state to system RAM where supported, writes lossless full-size PNG
@@ -137,7 +137,7 @@ When **Seamless Key Frame** is enabled, Kyven performs an optional cleanup after
 4. Propagate exactly one frame toward the primary key.
 5. Replace only the primary key matte and logits.
 
-With Both Directions, the next frame is preferred; at the end of a range, the previous frame is
+During range processing the next frame is preferred. At the end of a range the previous frame is
 used. A one-frame range is unchanged. The node Status reports the source frame, for example
 `seamless key from 1052`.
 
@@ -216,10 +216,10 @@ Segment uses three artist fields:
 
 ```text
 <Cache Folder>/
-└── <Roto Name>/
+└── <Cache Name>/
     └── <Version>/
-        ├── <Roto Name>_<Version>.1001.png
-        ├── <Roto Name>_<Version>.1002.png
+        ├── <Cache Name>_<Version>.1001.png
+        ├── <Cache Name>_<Version>.1002.png
         └── _kyven_work/
             ├── source/
             ├── manifests/
@@ -230,8 +230,8 @@ Segment uses three artist fields:
 ```
 
 The version root is intentionally clean for artists and applications that do not use Kyven. Two
-nodes with the same Folder, Roto Name, and Version deliberately read and write the same sequence.
-Changing any field reconnects an existing matching sequence. **Create Matte Read** creates a normal
+nodes with the same Folder, Cache Name, and Version deliberately read and write the same sequence.
+Changing any field reconnects an existing matching sequence. **Create Result Read** creates a normal
 Read; **Delete Node Cache** removes only the selected Name/Version after confirmation.
 
 ## CLI

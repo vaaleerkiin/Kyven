@@ -9,7 +9,7 @@ import nuke
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
-from kyven_nuke import frame_range, ltx_clean_plate_node
+from kyven_nuke import frame_range, ltx_alpha_node, ltx_clean_plate_node
 from kyven_nuke.color_management import set_data_io
 
 
@@ -25,8 +25,8 @@ def check_guide(node):
     for action in (
         "Connect the clip to Source",
         "Process Frame Range",
-        "Match Source Plate",
-        "LTX → Inpaint",
+        "Match Source Color",
+        "Create Result Read",
     ):
         assert action in body
     assert "Справка" not in body
@@ -65,7 +65,7 @@ def check_masked_rgb(folder):
         set_data_io(write)
         nuke.execute(write, 1, 1)
         result[key] = pattern
-    for create in (ltx_clean_plate_node.create_ltx_clean_plate_node, ltx_clean_plate_node.create_ltx_inpaint_node):
+    for create in (ltx_clean_plate_node.create_ltx_inpaint_node,):
         node = create()
         node.setInput(0, source)
         node.setInput(1, mask)
@@ -75,12 +75,35 @@ def check_masked_rgb(folder):
                 assert node.sample("rgba.red", x, y, frame=1) == red
                 assert node.sample("rgba.alpha", x, y, frame=1) == alpha
         nuke.delete(node)
+    clean = ltx_clean_plate_node.create_ltx_clean_plate_node()
+    clean.setInput(0, source)
+    assert clean.node("Mask") is None and clean.node("CleanSupportRead") is None
+    assert clean["working_size"].value() == "Native" and clean["color_match"].value()
+    ltx_clean_plate_node.attach(clean, {key: result[key] for key in ("first_frame", "last_frame", "output_pattern")})
+    assert clean.sample("rgba.red", 4.5, 4.5, frame=1) == 4
+    clean["create_plate_read"].execute()
+    assert any(read["file"].value() == result["output_pattern"] for read in nuke.allNodes("Read"))
+    clean["output_mode"].setValue("Source")
+    assert clean.sample("rgba.red", 4.5, 4.5, frame=1) == .25
+    nuke.delete(clean)
 
 
 source = nuke.nodes.Constant()
 current = ltx_clean_plate_node.create_ltx_clean_plate_node()
 current.setInput(0, source)
 check_guide(current)
+alpha = ltx_alpha_node.create_ltx_alpha_node()
+shared = {
+    "kyven_logo", "ltx_model_manager", "output_mode", "working_size", "show_area",
+    "ltx_size_help", "ltx_area_info", "ltx_area_bounds", "temporal_window",
+    "custom_temporal_window", "temporal_overlap", "seed", "range_mode", "range_first",
+    "range_last", "cache_root", "alpha_name", "cache_version", "cache_frames", "refresh_frames",
+    "process_frame", "process_range", "cancel", "kyven_status",
+}
+assert [name for name in current.knobs() if name in shared] == [name for name in alpha.knobs() if name in shared]
+assert alpha.knob("prompt") is None and current["prompt"].label() == "Prompt"
+assert not current["fill_method_tip"].visible()
+nuke.delete(alpha)
 current["prompt"].setValue("Ripples moving across the water.")
 old_method(current, "LTX Clean Plate")
 
@@ -92,7 +115,8 @@ legacy["prompt"].setValue("Dark oak grain")
 legacy["range_mode"].setValue("Custom")
 legacy["range_first"].setValue(8)
 legacy["range_last"].setValue(16)
-legacy["crop_to_alpha"].setValue(False)
+legacy.addKnob(nuke.Boolean_Knob("crop_to_alpha", "Crop to Input Alpha"))
+legacy["crop_to_alpha"].setValue(True)
 for name in ("clean_guide_body", "clean_guide", "fill_method_tip"):
     legacy.removeKnob(legacy[name])
 legacy.addKnob(nuke.Tab_Knob("artist_tab", "Artist"))
@@ -126,9 +150,16 @@ beta["label"].setValue("Artist shot note")
 beta["output_mode"].setValues(["Inpaint", "Source"])
 beta["output_mode"].setValue("Source")
 
-with tempfile.TemporaryDirectory() as work:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+    old_alpha = ltx_alpha_node.create_ltx_alpha_node()
+    old_alpha.removeKnob(old_alpha["ltx_crop_mode"])
+    old_alpha["crop_to_alpha"].setExpression("frame >= 2")
+    old_alpha_name = old_alpha.name()
+    current.removeKnob(current["ltx_crop_mode"])
+    current["clean_crop_mode"].setValue("Manual ROI")
+    current["clean_roi"].setValue([1, 3, 25, 30])
     check_masked_rgb(Path(work))
-    for group in (current, beta):
+    for group in (beta,):
         group.node("CleanCoveredRGB")["maskChannelInput"].setValue("rgba.alpha")
     # Keep a genuine old LTX result. A different saved mode or a LaMa
     # publication carrying its method record must be rendered again.
@@ -150,8 +181,13 @@ with tempfile.TemporaryDirectory() as work:
     frame_range.upgrade_loaded()
     frame_range.upgrade_loaded()
     current, legacy, translated = map(nuke.toNode, names)
+    old_alpha = nuke.toNode(old_alpha_name)
+    assert old_alpha["crop_to_alpha"].hasExpression()
+    assert old_alpha["ltx_crop_mode"].getValueAt(1) == 0 and old_alpha["ltx_crop_mode"].getValueAt(2) == 1
+    assert current["ltx_crop_mode"].value() == "Manual ROI"
+    assert tuple(current["clean_roi"].value()) == (1, 3, 25, 30)
     beta = nuke.toNode(beta_name)
-    for group in (current, beta):
+    for group in (beta,):
         assert group.node("CleanCoveredRGB")["maskChannelInput"].value() == "none"
         assert group.node("CleanCoveredRGB")["maskChannelMask"].value() == "alpha"
     assert beta["kyven"].label() == "LTX Inpaint (Beta)" and beta["label"].value() == "Artist shot note"
@@ -164,7 +200,7 @@ with tempfile.TemporaryDirectory() as work:
     assert not translated["clean_ready"].value() and not nuke.toNode(old_name)["clean_ready"].value()
     assert (Path(work) / "old-auto" / "method.json").is_file()
     assert legacy["prompt"].value() == "Dark oak grain"
-    assert not legacy["crop_to_alpha"].value() and frame_range.resolve(nuke, legacy) == (8, 16)
+    assert not legacy["crop_to_alpha"].visible() and frame_range.resolve(nuke, legacy) == (8, 16)
     order = list(legacy.knobs())
     assert order.index("artist_tab") < order.index("artist_note") < order.index("clean_guide")
     legacy["range_mode"].setValue("Input")

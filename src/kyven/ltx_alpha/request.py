@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import ClassVar
 
@@ -35,6 +35,9 @@ class AlphaRequest:
     source_suffixes: ClassVar = {".png", ".tif", ".tiff", ".jpg", ".jpeg"}
     mask_suffixes: ClassVar = {".png", ".tif", ".tiff"}
     task_name: ClassVar = "Alpha Gen"
+    crop_modes: ClassVar = ("full", "auto", "manual")
+    temporal_windows: ClassVar = TEMPORAL_WINDOWS
+    window_error: ClassVar[str] = "Choose a temporal window from 9 to 993 in steps of 8"
     source_pattern: Path
     output_dir: Path
     first_frame: int
@@ -47,6 +50,7 @@ class AlphaRequest:
     mask_pattern: Path | None = None
     context_padding: int = 128
     overlap_percent: int = 50
+    roi: tuple[int, int, int, int] | None = None
 
     @classmethod
     def from_payload(cls, payload: dict) -> AlphaRequest:
@@ -57,8 +61,15 @@ class AlphaRequest:
                              "output_dir": Path(payload["output_dir"])})
             if not request.output_dir.is_absolute():
                 raise ValueError("Use an absolute output path")
-            if request.crop_mode not in ("full", "auto"):
-                raise ValueError("Crop mode must be full or auto")
+            if request.crop_mode not in cls.crop_modes:
+                raise ValueError("Crop mode must be one of " + ", ".join(cls.crop_modes))
+            if request.crop_mode == "manual":
+                roi = request.roi
+                if (not isinstance(roi, (tuple, list)) or len(roi) != 4
+                        or any(type(value) is not int for value in roi)
+                        or roi[0] >= roi[2] or roi[1] >= roi[3]):
+                    raise ValueError("Manual ROI needs four integer bounds with a positive area")
+                request = replace(request, roi=tuple(roi))
             if type(request.context_padding) is not int or request.context_padding < 0:
                 raise ValueError("Context padding must be a nonnegative number of source pixels")
             for value in (request.first_frame, request.last_frame, request.window, request.long_edge, request.seed):
@@ -68,8 +79,8 @@ class AlphaRequest:
                 raise ValueError("Last frame precedes first frame")
             if type(request.fps) not in (int, float) or not math.isfinite(request.fps) or not 0 < request.fps <= 1000:
                 raise ValueError("FPS must be positive and at most 1000")
-            if request.window not in TEMPORAL_WINDOWS:
-                raise ValueError("Choose a temporal window from 9 to 993 in steps of 8")
+            if request.window not in cls.temporal_windows:
+                raise ValueError(cls.window_error)
             if type(request.overlap_percent) is not int or request.overlap_percent not in (25, 50):
                 raise ValueError("Choose a temporal overlap of 25 or 50 percent")
             if not 64 <= request.long_edge <= 1920 or not 0 <= request.seed < 2**63:

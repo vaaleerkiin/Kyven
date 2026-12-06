@@ -19,7 +19,7 @@ Inputs: `0` Source.
 | **Model** (`model`) | SAM 2.1 Small (6 GB, recommended for 8 GB) | Selects the SAM 2 segmentation model that turns your object points into a mask. Larger models generally need more memory and processing time. Start with the default and improve the prompts before switching models. Choices: SAM 2.1 Tiny (4 GB); SAM 2.1 Small (6 GB, recommended for 8 GB); SAM 2.1 Base+ (8 GB, may require fallback); SAM 2.1 Large (12 GB+); HQ-SAM 2.1 Large Beta (12 GB+, fine detail). |
 | **Memory Profile** (`profile`) | balanced | Controls the inference memory/performance configuration. Start with balanced; try low_memory if GPU memory runs out. Quality may require more memory. This is not a guarantee of better results for every model. Choices: low_memory; balanced; quality. |
 | **Refresh Models** (`refresh_models`) | Action | Checks which models or runtime components are available locally and refreshes their status. Use after installing a model; this does not process an image. |
-| **Model Manager...** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
+| **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
 | **Enable Positive Points** (`positive_enabled`) | True | Uses positive points to tell SAM which object to keep. Put points inside the subject; add another on a missed part rather than on its boundary. |
 | **Positive Point 1** (`positive_point`) | (0.0, 0.0) | Foreground prompt in source-image X/Y coordinates. Place inside the object you want to keep. Move it onto a missed part or add another positive point if the mask omits that part. |
 | **remove_positive_point_1** (`remove_positive_point_1`) | Action | Removes this prompt point. Remove a misleading point if it makes the selected object less accurate. |
@@ -28,26 +28,24 @@ Inputs: `0` Source.
 | **Enable Processing ROI** (`box_enabled`) | False | Crops the image to Processing ROI before SAM runs. Use a smaller region to focus on one object. Anything outside the crop cannot be recovered in that pass. |
 | **Reset ROI to Input** (`reset_prompts`) | Action | Resets Processing ROI to the input image bounds. Use when the crop cuts off the subject. |
 | **Fill Enclosed Holes** (`fill_holes`) | False | Fills enclosed holes in the cached SAM mask. Enable if solid parts of the subject have unwanted gaps; disable to preserve real holes. Updates cached-mask post-processing without rerunning SAM. |
-| **Live Current Frame** (`live_mode`) | False | Automatically processes the current frame when the timeline or relevant settings change. Useful for adjusting a result interactively; turn off to avoid background processing while working elsewhere. |
-| **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Frames** (`cache_frames`) | Action | Saves missing or outdated input snapshots for the selected Input Frames scope. Reuses snapshots that are already valid. Run this before range processing. |
-| **Refresh Frames** (`refresh_frames`) | Action | Re-exports input snapshots for the selected Input Frames scope, including previously cached frames. Use after changing upstream images, masks, or vectors, then process again to update the results. |
-| **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
-| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
 | **Key Frame** (`key_frame`) | 0 | Frame where the primary object prompts anchor video tracking. Choose a clear view of the subject. Tracking propagates from this frame within the selected range. |
 | **Set Current as Key** (`set_key_frame`) | Action | Makes the current timeline frame the primary tracking key frame. Set the object points here before propagating the mask through the shot. |
 | **+ Correction at Current Frame** (`add_correction`) | Action | Stores a correction at the current frame using its object prompts. Use on a frame where tracking drifts, then propagate again to incorporate the correction. |
 | **Seamless Key Frame** (`polish_key_frame`) | False | Polishes the tracking key frame to reduce a visible transition between it and propagated frames. Try this if the mask changes abruptly at the key frame. |
-| **← Backward** (`propagate_backward`) | Action | Tracks the selected object backward from the key frame toward Range First, using video tracking and any stored corrections. |
-| **↔ Both Directions** (`propagate_both`) | Action | Tracks from the key frame in both directions within the frame range. Use for a complete shot when the best reference frame is in the middle. |
-| **Forward →** (`propagate_forward`) | Action | Tracks the selected object forward from the key frame toward Range Last, using video tracking and any stored corrections. |
-| **Output** (`output_mode`) | Source + Alpha | Source + Alpha keeps source RGB and puts the mask in alpha. Alpha shows the mask in RGB and alpha. Cutout multiplies RGB by the mask. Edge Guide shows white object, black background and gray uncertain pixels for Refine. Bypass passes the source through. Choices: Source + Alpha; Alpha; Cutout; Source + Edge Guide; Edge Guide; Bypass. |
+| **Live Current Frame** (`live_mode`) | False | Automatically processes the current frame when the timeline or relevant settings change. Useful for adjusting a result interactively; turn off to avoid background processing while working elsewhere. |
+| **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
+| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
+| **Process Frame Range** (`process_range`) | Action | Track the object from the key frame to both ends of the selected range. Stored correction frames guide the same track. |
+| **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
+| **Output Mode** (`output_mode`) | Source + Alpha | Source + Alpha keeps source RGB and puts the mask in alpha. Alpha shows the mask in RGB and alpha. Cutout multiplies RGB by the mask. Edge Guide shows white object, black background and gray uncertain pixels for Refine. Bypass passes the source through. Choices: Source + Alpha; Alpha; Cutout; Source + Edge Guide; Edge Guide; Bypass. |
 | **Confidence Width** (`confidence_width`) | 1.0 | Range used to mark uncertain pixels gray in Edge Guide. Increase to let Refine reconsider more of the edge. This is a confidence range, not a pixel-distance radius; changing it does not rerun SAM. |
+| **Create Result Read** (`create_matte_read`) | Action | Creates a separate Nuke Read node pointing at the cached matte sequence. Process frames first; the Read depends on those files remaining on disk. |
 | **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
-| **Roto Name** (`roto_name`) | segment | Name of this cache within Cache Folder. Nodes using the same folder, name and version share cached files; use a unique name for a separate object or shot. |
+| **Cache Name** (`roto_name`) | KyvenSegment | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
 | **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
 | **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
-| **Create Matte Read** (`create_matte_read`) | Action | Creates a separate Nuke Read node pointing at the cached matte sequence. Process frames first; the Read depends on those files remaining on disk. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Delete Node Cache** (`delete_node_cache`) | Action | Deletes cached files for this node's cache. Results must be regenerated afterward, and nodes or Reads sharing that cache may lose their files. |
 | **Status** (`kyven_status`) | Ready | Reports readiness, processing progress or the latest error. If a result does not update, read this field for the next action. |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
@@ -55,8 +53,8 @@ Inputs: `0` Source.
 
 | Additional range control | Shown when | What it does |
 | --- | --- | --- |
-| **Range First** | Range = Custom | First included frame. |
-| **Range Last** | Range = Custom | Last included frame. |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
 
 ## Refine
 
@@ -69,7 +67,7 @@ Inputs: `0` MaskOrTrimap, `1` Source.
 | **Model** (`model`) | ViTMatte Small (4 GB+, recommended for 8 GB) | Selects the matting model used to recover fine edges from Source and Mask. Use Refine for hair, soft boundaries and partial transparency; the input mask must already identify the intended subject. Choices: ViTMatte Small (4 GB+, recommended for 8 GB); ViTMatte Base (8 GB+, use tiling); MEMatte ViT-S (AIM-500, high resolution / 4 GB+); MEMatte ViT-B (Composition-1k, quality / 8 GB+). |
 | **Memory Profile** (`profile`) | balanced | Model runtime profile. MEMatte uses it for its token budget. Tile Size is chosen explicitly and stays unchanged when the profile changes. Reduce Tile Size if inference needs less memory. Choices: low_memory; balanced; quality. |
 | **Refresh Models** (`refresh_models`) | Action | Checks which models or runtime components are available locally and refreshes their status. Use after installing a model; this does not process an image. |
-| **Model Manager...** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
+| **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
 | **Tiling Mode** (`tile_mode`) | Tiles | Tiles uses your explicit Tile Size and Tile Overlap. Full Crop runs one pass over the whole processing crop; size and overlap are remembered for returning to Tiles. Neither mode scales down the source image. Choices: Tiles; Full Crop. |
 | **Tile Size (px)** (`tile_size`) | 1024.0 | Maximum tile side in source-image pixels, used in Tiles mode. Minimum 128. Smaller tiles reduce peak memory and can skip more known regions, but give the model less image context. Larger tiles use more memory. Tiles run one at a time. |
 | **Tile Overlap (px)** (`tile_overlap`) | 64.0 | Minimum shared border between neighboring tiles. Step = Tile Size minus Overlap; final edge tiles may overlap more to retain full-size context. Predictions blend across overlaps to reduce seams. More overlap repeats work. Must be smaller than half the tile size. Reducing Tile Size automatically reduces an incompatible unanimated overlap to one quarter of the new tile. |
@@ -84,17 +82,17 @@ Inputs: `0` MaskOrTrimap, `1` Source.
 | **Context Padding (px)** (`context_padding`) | 128.0 | Extra source-image pixels around the automatically detected mask region. Increase to give the model more surrounding context; decrease for a tighter crop. Applies in Auto crop mode. |
 | **Live Current Frame** (`live_mode`) | False | Automatically processes the current frame when the timeline or relevant settings change. Useful for adjusting a result interactively; turn off to avoid background processing while working elsewhere. |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Frames** (`cache_frames`) | Action | Saves missing or outdated input snapshots for the selected Input Frames scope. Reuses snapshots that are already valid. Run this before range processing. |
-| **Refresh Frames** (`refresh_frames`) | Action | Re-exports input snapshots for the selected Input Frames scope, including previously cached frames. Use after changing upstream images, masks, or vectors, then process again to update the results. |
+| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
 | **Process Frame Range** (`process_range`) | Action | Processes every frame from Range First through Range Last, including both endpoints. Prepare input snapshots with Cache Frames; use Refresh Frames after upstream edits. |
 | **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
-| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
-| **Output** (`output_mode`) | Source + Refined Alpha | Chooses how to display the refined matte or its trimap preview. Source + Refined Alpha keeps source RGB with the refined alpha; Refined Matte shows the matte; Refined Cutout premultiplies the subject. Trimap modes help inspect the uncertain edge before inference. Choices: Refined Matte; Source + Refined Alpha; Refined Cutout; Trimap; Source + Trimap Alpha; Trimap Cutout; Source (Bypass); Tile Preview. |
+| **Output Mode** (`output_mode`) | Source + Refined Alpha | Chooses how to display the refined matte or its trimap preview. Source + Refined Alpha keeps source RGB with the refined alpha; Refined Matte shows the matte; Refined Cutout premultiplies the subject. Trimap modes help inspect the uncertain edge before inference. Choices: Refined Matte; Source + Refined Alpha; Refined Cutout; Trimap; Source + Trimap Alpha; Trimap Cutout; Source (Bypass); Tile Preview. |
+| **Create Result Read** (`create_matte_read`) | Action | Creates a separate Nuke Read node pointing at the cached matte sequence. Process frames first; the Read depends on those files remaining on disk. |
 | **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
-| **Refine Name** (`refine_name`) | refine | Nodes with the same Name and Version share this cache. |
+| **Cache Name** (`refine_name`) | KyvenRefine | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
 | **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
 | **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
-| **Create Matte Read** (`create_matte_read`) | Action | Creates a separate Nuke Read node pointing at the cached matte sequence. Process frames first; the Read depends on those files remaining on disk. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Delete Node Cache** (`delete_node_cache`) | Action | Deletes cached files for this node's cache. Results must be regenerated afterward, and nodes or Reads sharing that cache may lose their files. |
 | **Status** (`kyven_status`) | Ready | Reports readiness, processing progress or the latest error. If a result does not update, read this field for the next action. |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
@@ -102,8 +100,8 @@ Inputs: `0` MaskOrTrimap, `1` Source.
 
 | Additional range control | Shown when | What it does |
 | --- | --- | --- |
-| **Range First** | Range = Custom | First included frame. |
-| **Range Last** | Range = Custom | Last included frame. |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
 
 ## Inpaint
 
@@ -114,10 +112,10 @@ Inputs: `0` Mask, `1` Source.
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
 | **Model** (`model`) | Big-LaMa Native (best detail / 4 GB+) | Selects the LaMa object-removal model. Connect Source and a mask with white over the area to replace. The Fast model uses a fixed 512 x 512 input; a tight crop helps preserve useful detail. Choices: LaMa ONNX Fast (CPU / Live); Big-LaMa Native (best detail / 4 GB+). |
-| **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
 | **Memory Profile** (`profile`) | balanced | Controls the inference memory/performance configuration. Start with balanced; try low_memory if GPU memory runs out. Quality may require more memory. This is not a guarantee of better results for every model. Choices: low_memory; balanced; quality. |
+| **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
 | **Refresh Models** (`refresh_models`) | Action | Checks which models or runtime components are available locally and refreshes their status. Use after installing a model; this does not process an image. |
-| **Model Manager...** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
+| **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
 | **Quality Mode** (`quality_mode`) | Standard | Standard runs normal inpainting. Refined enables optional Big-LaMa feature refinement when supported by the model; it takes additional processing time. Try it when the standard patch needs improvement. Choices: Standard; Refined. |
 | **Preprocess Input Mask** (`preprocess_mask`) | True | Applies Invert, Threshold and Model Mask Grow before sending the mask to LaMa. Disable to use the input mask without these preprocessing adjustments. Use Preview Model Mask to inspect what is sent. |
 | **Preview Model Mask** (`preview_model_mask`) | False | Shows the exact effective mask sent to LaMa. White will be replaced. Use this to check inversion, threshold and growth before processing. |
@@ -133,14 +131,14 @@ Inputs: `0` Mask, `1` Source.
 | **Frame Scope** (`input_cache_scope`) | Current Frame | Current Frame is the default: only the current-frame action is shown. Select Frame Range explicitly to reveal range processing and range bounds. Cache Frames and Refresh Frames use the same scope. Choices: Current Frame; Frame Range. |
 | **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
 | **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
-| **Cache Frames** (`cache_frames`) | Action | Saves missing or outdated input snapshots for the selected Input Frames scope. Reuses snapshots that are already valid. Run this before range processing. |
-| **Refresh Frames** (`refresh_frames`) | Action | Re-exports input snapshots for the selected Input Frames scope, including previously cached frames. Use after changing upstream images, masks, or vectors, then process again to update the results. |
-| **Output** (`output_mode`) | Result + Mask Alpha | Result shows the completed RGB image. Result + Mask Alpha adds the effective model mask as alpha; Result Premult multiplies RGB by that mask. Generated Patch isolates the generated replacement for compositing with Source. Choices: Result; Result + Mask Alpha; Result Premult; Generated Patch; Difference; Source. |
+| **Output Mode** (`output_mode`) | Result + Mask Alpha | Result shows the completed RGB image. Result + Mask Alpha adds the effective model mask as alpha; Result Premult multiplies RGB by that mask. Generated Patch isolates the generated replacement for compositing with Source. Choices: Result; Result + Mask Alpha; Result Premult; Generated Patch; Difference; Source. |
+| **Create Result Read** (`create_result_read`) | Action | Creates a separate Nuke Read node for the cached result sequence. Process frames first; moving or deleting the cache will break this Read. |
 | **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
-| **Inpaint Name** (`inpaint_name`) | inpaint | Nodes with the same Name and Version share this cache. |
+| **Cache Name** (`inpaint_name`) | KyvenInpaint | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
 | **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
 | **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
-| **Create Result Read** (`create_result_read`) | Action | Creates a separate Nuke Read node for the cached result sequence. Process frames first; moving or deleting the cache will break this Read. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Delete Node Cache** (`delete_node_cache`) | Action | Deletes cached files for this node's cache. Results must be regenerated afterward, and nodes or Reads sharing that cache may lose their files. |
 | **Status** (`kyven_status`) | Ready | Reports readiness, processing progress or the latest error. If a result does not update, read this field for the next action. |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
@@ -149,8 +147,8 @@ Inputs: `0` Mask, `1` Source.
 | Additional range control | Shown when | What it does |
 | --- | --- | --- |
 | **Range** | Frame Scope = Frame Range | Choose Global, Input or Custom. |
-| **Range First** | Range = Custom | First included frame. |
-| **Range Last** | Range = Custom | Last included frame. |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
 | **Process Frame Range** | Frame Scope = Frame Range | Process every frame in the selected range. |
 
 ## Generative Fill / Mage
@@ -161,39 +159,40 @@ Inputs: `0` Mask, `1` Source.
 
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
+| **Model** (`model`) | Mage-Flow Edit Turbo Q6 | Selects Mage or FLUX for local masked image editing. Mage is the factory default; FLUX uses LanPaint, and Base is a slower preview option. Install / Repair Model prepares the selected backend. Choices: FLUX.2 Klein 4B Q4 + LanPaint; Mage-Flow Edit Turbo Q6. |
+| **Processing Resolution** (`working_resolution`) | 512 | Maximum crop side used by the model, not final output size. Mage supports up to 2048; FLUX up to 1024. Larger sizes need more memory. Generate again to apply. Choices: 256; 512; 768; 1024; 1280; 1536; 1792; 2048. |
+| **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
+| **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
+| **Install / Repair Model** (`install_fill_runtime`) | Action | Install or verify the selected model and all its required components. Existing verified weights are reused. |
 | **fill_prompt_editor** (`fill_prompt_editor`) | kyven_nuke.generative_fill_node.PromptEditor() | Describe the edit: remove, add, replace or modify. Russian is translated automatically. The mask limits where pixels may change. |
 | **Improve Prompt** (`improve_prompt`) | Action | Improve a short instruction locally. The Qwen vision helper uses the current crop and mask when installed, with text as the fallback. |
 | **Restore Original** (`restore_prompt`) | Action | Restore the text that was present before the last successful Improve Prompt action. |
 | **Seed** (`seed`) | 42.0 | A fixed integer seed makes repeated generation reproducible with the same settings and runtime. |
-| **Model** (`model`) | Mage-Flow Edit Turbo Q6 | Selects Mage or FLUX for local masked image editing. Mage is the factory default; FLUX uses LanPaint, and Base is a slower preview option. Install / Repair Model prepares the selected backend. Choices: FLUX.2 Klein 4B Q4 + LanPaint; Mage-Flow Edit Turbo Q6. |
-| **Processing Resolution** (`working_resolution`) | 512 | Maximum crop side used by the model, not final output size. Mage supports up to 2048; FLUX up to 1024. Larger sizes need more memory. Generate again to apply. Choices: 256; 512; 768; 1024; 1280; 1536; 1792; 2048. |
-| **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
-| **Model Manager...** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
-| **Install / Repair Model** (`install_fill_runtime`) | Action | Install or verify the selected model and all its required components. Existing verified weights are reused. |
 | **Color Matching** (`fill_color_mode`) | Lab | Lab fits the patch to shared context outside the model mask. Match Luminance controls brightness and contrast. Lower Match Chroma to retain more of a new object's generated color. Adjust either after generation. Off disables the Lab fit. Choices: Lab; Off. |
 | **Color Match Strength** (`fill_color_match`) | 1.0 | Master amount of the cached Lab match. 0 keeps raw generated colors; 1 applies the selected luminance/chroma amounts. Updates without inference. |
 | **Match Luminance** (`fill_match_luminance`) | 1.0 | 0 preserves the generated value; 1 applies the fitted Lab match. Updates cached pixels in Nuke without generation. |
 | **Match Chroma** (`fill_match_chroma`) | 1.0 | 0 preserves the generated value; 1 applies the fitted Lab match. Updates cached pixels in Nuke without generation. |
 | **Crop Mode** (`crop_mode`) | auto | Auto finds the useful mask area and adds Context Padding. Manual uses your Manual ROI rectangle. Full processes the entire source. A tighter crop can save work, but keep enough surrounding image for the model. Choices: auto; manual; full. |
 | **Context Padding (px)** (`context_padding`) | 256.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
+| **Auto Crop Small Additions** (`mage_focus_small_additions`) | True | For an explicit addition with a small mask, give Mage a closer view of the surrounding plate. Turn off to use all of Context Padding. |
 | **Show Model Context** (`show_fill_context`) | False | Show the model crop in the Viewer. Green outlines context and orange outlines local detail. |
 | **Auto High-Res Detail Pass** (`fill_mage_detail_pass`) | True | Broad removals use a 768 px draft and a detail pass above 1024 px for Mage or above 768 px for FLUX. Other edits use the selected size directly. If refinement runs out of memory, Retry Smaller keeps the draft. |
 | **Detail Strength** (`fill_mage_detail_strength`) | 0.35 | Controls how strongly Mage can change the draft in the second pass. Lower values hold the draft more closely. |
 | **Reset ROI to Source** (`reset_roi`) | Action | Resets the manual processing rectangle to the full Source image. Use if the crop is misplaced or too small. |
 | **Frame Scope** (`input_cache_scope`) | Current Frame | Current Frame is the default: only the current-frame action is shown. Select Frame Range explicitly to reveal range processing and range bounds. Cache Frames and Refresh Frames use the same scope. Choices: Current Frame; Frame Range. |
-| **Generate Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
+| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
 | **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
-| **Cache Frames** (`cache_frames`) | Action | Saves missing or outdated input snapshots for the selected Input Frames scope. Reuses snapshots that are already valid. Run this before range processing. |
-| **Refresh Frames** (`refresh_frames`) | Action | Re-exports input snapshots for the selected Input Frames scope, including previously cached frames. Use after changing upstream images, masks, or vectors, then process again to update the results. |
-| **Output** (`output_mode`) | Result | Result keeps Source alpha and auxiliary channels. Result + Mask Alpha uses the result permission alpha; Result Premult also premultiplies RGB. Generated Patch exposes replacement RGB with permission alpha. Difference shows the RGB change; Source bypasses generation. Choices: Result; Result + Mask Alpha; Result Premult; Generated Patch; Difference; Source. |
+| **Output Mode** (`output_mode`) | Result | Result keeps Source alpha and auxiliary channels. Result + Mask Alpha uses the result permission alpha; Result Premult also premultiplies RGB. Generated Patch exposes replacement RGB with permission alpha. Difference shows the RGB change; Source bypasses generation. Choices: Result; Result + Mask Alpha; Result Premult; Generated Patch; Difference; Source. |
 | **Grow / Erode (px)** (`fill_blend_margin`) | 0.0 | After generation only: positive grows the blend mask, negative shrinks it. Source pixels; never changes the mask sent to the model. Limited to the generated crop. |
 | **Mask Blur (px)** (`edge_softness`) | 0.0 | Ordinary Gaussian Blur after Grow / Erode, in Source pixels. 0 disables blur. Updates cached pixels immediately; never changes the model mask. |
 | **Preview Blend Mask** (`fill_preview_blend_mask`) | False | Show the final blend alpha after Grow / Erode and Gaussian Blur. |
+| **Create Result Read** (`create_result_read`) | Action | Read the cached base result. Use a normal Write on this Group to save the live Color Match and edge adjustments, Source alpha and auxiliary channels. |
 | **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
-| **Fill Name** (`inpaint_name`) | generative_fill | Nodes with the same Name and Version share this cache. |
+| **Cache Name** (`inpaint_name`) | KyvenGenerativeFill | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
 | **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
 | **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
-| **Create Base Result Read** (`create_result_read`) | Action | Read the cached base result. Use a normal Write on this Group to save the live Color Match and edge adjustments, Source alpha and auxiliary channels. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Delete Node Cache** (`delete_node_cache`) | Action | Deletes cached files for this node's cache. Results must be regenerated afterward, and nodes or Reads sharing that cache may lose their files. |
 | **Status** (`kyven_status`) | Ready | Reports readiness, processing progress or the latest error. If a result does not update, read this field for the next action. |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
@@ -214,9 +213,9 @@ Inputs: `0` Mask, `1` Source.
 | Additional range control | Shown when | What it does |
 | --- | --- | --- |
 | **Range** | Frame Scope = Frame Range | Choose Global, Input or Custom. |
-| **Range First** | Range = Custom | First included frame. |
-| **Range Last** | Range = Custom | Last included frame. |
-| **Generate Frame Range** | Frame Scope = Frame Range | Process every frame in the selected range. |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
+| **Process Frame Range** | Frame Scope = Frame Range | Process every frame in the selected range. |
 
 ## Generative Fill / FLUX.2 Klein 4B Q4 + LanPaint
 
@@ -226,16 +225,16 @@ Inputs: `0` Mask, `1` Source.
 
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
-| **fill_prompt_editor** (`fill_prompt_editor`) | kyven_nuke.generative_fill_node.PromptEditor() | Describe the edit: remove, add, replace or modify. Russian is translated automatically. The mask limits where pixels may change. |
-| **Improve Prompt** (`improve_prompt`) | Action | Improve a short instruction locally. The Qwen vision helper uses the current crop and mask when installed, with text as the fallback. |
-| **Restore Original** (`restore_prompt`) | Action | Restore the text that was present before the last successful Improve Prompt action. |
-| **Seed** (`seed`) | 42.0 | A fixed integer seed makes repeated generation reproducible with the same settings and runtime. |
 | **Model** (`model`) | FLUX.2 Klein 4B Q4 + LanPaint | Selects Mage or FLUX for local masked image editing. Mage is the factory default; FLUX uses LanPaint, and Base is a slower preview option. Install / Repair Model prepares the selected backend. Choices: FLUX.2 Klein 4B Q4 + LanPaint; Mage-Flow Edit Turbo Q6. |
 | **Processing Resolution** (`working_resolution`) | 512 | Maximum crop side used by the model, not final output size. Mage supports up to 2048; FLUX up to 1024. Larger sizes need more memory. Generate again to apply. Choices: 256; 512; 768; 1024. |
 | **Reconstruct Background First** (`flux_background_guide`) | False | For object removal, Big-LaMa reconstructs the background on CPU. FLUX uses that image as a reference and fills the interior. Additions and replacements use ordinary generation, including requests to remove one object and add another. Requires Big-LaMa Native for removals. |
 | **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
-| **Model Manager...** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
+| **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
 | **Install / Repair Model** (`install_fill_runtime`) | Action | Install or verify the selected model and all its required components. Existing verified weights are reused. |
+| **fill_prompt_editor** (`fill_prompt_editor`) | kyven_nuke.generative_fill_node.PromptEditor() | Describe the edit: remove, add, replace or modify. Russian is translated automatically. The mask limits where pixels may change. |
+| **Improve Prompt** (`improve_prompt`) | Action | Improve a short instruction locally. The Qwen vision helper uses the current crop and mask when installed, with text as the fallback. |
+| **Restore Original** (`restore_prompt`) | Action | Restore the text that was present before the last successful Improve Prompt action. |
+| **Seed** (`seed`) | 42.0 | A fixed integer seed makes repeated generation reproducible with the same settings and runtime. |
 | **Color Matching** (`fill_color_mode`) | Lab | Lab fits the patch to shared context outside the model mask. Match Luminance controls brightness and contrast. Lower Match Chroma to retain more of a new object's generated color. Adjust either after generation. Off disables the Lab fit. Choices: Lab; Off. |
 | **Color Match Strength** (`fill_color_match`) | 1.0 | Master amount of the cached Lab match. 0 keeps raw generated colors; 1 applies the selected luminance/chroma amounts. Updates without inference. |
 | **Match Luminance** (`fill_match_luminance`) | 1.0 | 0 preserves the generated value; 1 applies the fitted Lab match. Updates cached pixels in Nuke without generation. |
@@ -247,19 +246,19 @@ Inputs: `0` Mask, `1` Source.
 | **Detail Strength** (`fill_mage_detail_strength`) | 0.35 | Controls how strongly Mage can change the draft in the second pass. Lower values hold the draft more closely. |
 | **Reset ROI to Source** (`reset_roi`) | Action | Resets the manual processing rectangle to the full Source image. Use if the crop is misplaced or too small. |
 | **Frame Scope** (`input_cache_scope`) | Current Frame | Current Frame is the default: only the current-frame action is shown. Select Frame Range explicitly to reveal range processing and range bounds. Cache Frames and Refresh Frames use the same scope. Choices: Current Frame; Frame Range. |
-| **Generate Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
+| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
 | **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
-| **Cache Frames** (`cache_frames`) | Action | Saves missing or outdated input snapshots for the selected Input Frames scope. Reuses snapshots that are already valid. Run this before range processing. |
-| **Refresh Frames** (`refresh_frames`) | Action | Re-exports input snapshots for the selected Input Frames scope, including previously cached frames. Use after changing upstream images, masks, or vectors, then process again to update the results. |
-| **Output** (`output_mode`) | Result | Result keeps Source alpha and auxiliary channels. Result + Mask Alpha uses the result permission alpha; Result Premult also premultiplies RGB. Generated Patch exposes replacement RGB with permission alpha. Difference shows the RGB change; Source bypasses generation. Choices: Result; Result + Mask Alpha; Result Premult; Generated Patch; Difference; Source. |
+| **Output Mode** (`output_mode`) | Result | Result keeps Source alpha and auxiliary channels. Result + Mask Alpha uses the result permission alpha; Result Premult also premultiplies RGB. Generated Patch exposes replacement RGB with permission alpha. Difference shows the RGB change; Source bypasses generation. Choices: Result; Result + Mask Alpha; Result Premult; Generated Patch; Difference; Source. |
 | **Grow / Erode (px)** (`fill_blend_margin`) | 0.0 | After generation only: positive grows the blend mask, negative shrinks it. Source pixels; never changes the mask sent to the model. Limited to the generated crop. |
 | **Mask Blur (px)** (`edge_softness`) | 0.0 | Ordinary Gaussian Blur after Grow / Erode, in Source pixels. 0 disables blur. Updates cached pixels immediately; never changes the model mask. |
 | **Preview Blend Mask** (`fill_preview_blend_mask`) | False | Show the final blend alpha after Grow / Erode and Gaussian Blur. |
+| **Create Result Read** (`create_result_read`) | Action | Read the cached base result. Use a normal Write on this Group to save the live Color Match and edge adjustments, Source alpha and auxiliary channels. |
 | **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
-| **Fill Name** (`inpaint_name`) | generative_fill | Nodes with the same Name and Version share this cache. |
+| **Cache Name** (`inpaint_name`) | KyvenGenerativeFill | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
 | **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
 | **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
-| **Create Base Result Read** (`create_result_read`) | Action | Read the cached base result. Use a normal Write on this Group to save the live Color Match and edge adjustments, Source alpha and auxiliary channels. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Delete Node Cache** (`delete_node_cache`) | Action | Deletes cached files for this node's cache. Results must be regenerated afterward, and nodes or Reads sharing that cache may lose their files. |
 | **Status** (`kyven_status`) | Ready | Reports readiness, processing progress or the latest error. If a result does not update, read this field for the next action. |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
@@ -291,9 +290,9 @@ Inputs: `0` Mask, `1` Source.
 | Additional range control | Shown when | What it does |
 | --- | --- | --- |
 | **Range** | Frame Scope = Frame Range | Choose Global, Input or Custom. |
-| **Range First** | Range = Custom | First included frame. |
-| **Range Last** | Range = Custom | Last included frame. |
-| **Generate Frame Range** | Frame Scope = Frame Range | Process every frame in the selected range. |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
+| **Process Frame Range** | Frame Scope = Frame Range | Process every frame in the selected range. |
 
 ## DLSS
 
@@ -306,7 +305,7 @@ Inputs: `0` Source, `1` Motion, `2` Depth, `3` Mask.
 | **Model** (`model`) | Kyven DLSS Neural Reconstruction | Kyven's local DLSS neural reconstruction runtime. Use Model Manager to install and check the required worker and runtime components. Choices: Kyven DLSS Neural Reconstruction. |
 | **Processing Size** (`processing_scale`) | 1 | Scales source width and height for neural processing. 1 uses full size; 0.5 uses half width and half height, reducing work and memory but also fine detail. Output stays at Source resolution; processing is limited to 8192 pixels on the longest side. Choices: 1; 0.5; 0.25; 0.125. |
 | **Refresh Models** (`refresh_models`) | Action | Checks which models or runtime components are available locally and refreshes their status. Use after installing a model; this does not process an image. |
-| **Model Manager...** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
+| **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
 | **HDR Rolloff** (`hdr_rolloff`) | True | Compresses highlights and handles negative RGB for neural inference, then restores the neural change to the original scene-linear range. Keep enabled for HDR sources; original alpha is preserved. |
 | **Preserve Source Color** (`preserve_source_color`) | True | Keeps Source RGB ratios while applying the reconstructed brightness and detail. Enabled by default to prevent neural color casts. Disable to retain the model's full color and relighting changes. |
 | **Intensity** (`intensity`) | 1.0 | Overall strength of neural reconstruction. Increase for a stronger change; reduce if the image looks overprocessed. Start at 1 and compare with Source output. |
@@ -320,19 +319,19 @@ Inputs: `0` Source, `1` Motion, `2` Depth, `3` Mask.
 | **Temporal Stability** (`temporal_strength`) | 0.35 | How strongly accepted previous corrections influence the current correction. Increase to reduce flicker; decrease if moving edges smear or lag. Requires temporal processing and valid external vectors. |
 | **Live Current Frame** (`live_mode`) | True | Automatically processes the current frame when the timeline or relevant settings change. Useful for adjusting a result interactively; turn off to avoid background processing while working elsewhere. |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Frames** (`cache_frames`) | Action | Saves missing or outdated input snapshots for the selected Input Frames scope. Reuses snapshots that are already valid. Run this before range processing. |
-| **Refresh Frames** (`refresh_frames`) | Action | Re-exports input snapshots for the selected Input Frames scope, including previously cached frames. Use after changing upstream images, masks, or vectors, then process again to update the results. |
+| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
 | **Process Frame Range** (`process_range`) | Action | Processes every frame from Range First through Range Last, including both endpoints. Prepare input snapshots with Cache Frames; use Refresh Frames after upstream edits. |
 | **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
 | **Reset History** (`reset_history`) | Action | Clears temporal history so the next frame starts without previous corrections. Use after a discontinuity or when testing temporal artifacts. |
-| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
-| **Output** (`output_mode`) | Result | Result shows reconstructed RGB while preserving source alpha and auxiliary channels. Source shows the original image for comparison. Choices: Result; Source. |
-| **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
-| **Name** (`dlss_name`) | dlss | Name of this cache within Cache Folder. Nodes using the same folder, name and version share cached files; use a unique name for a separate object or shot. |
-| **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
-| **Load Cache** (`load_cache`) | Action | Loads available results from the selected cache into this node. Use to reuse a saved pass without running inference again. |
+| **Output Mode** (`output_mode`) | Result | Result shows reconstructed RGB while preserving source alpha and auxiliary channels. Source shows the original image for comparison. Choices: Result; Source. |
 | **Create Result Read** (`create_result_read`) | Action | Creates a separate Nuke Read node for the cached result sequence. Process frames first; moving or deleting the cache will break this Read. |
+| **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
+| **Cache Name** (`dlss_name`) | KyvenDLSS | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
+| **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
 | **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
+| **Load Cache** (`load_cache`) | Action | Loads available results from the selected cache into this node. Use to reuse a saved pass without running inference again. |
 | **Status** (`kyven_status`) | Ready \| Live processes the connected Source | Reports readiness, processing progress or the latest error. If a result does not update, read this field for the next action. |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
 | **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
@@ -359,8 +358,8 @@ Inputs: `0` Source, `1` Motion, `2` Depth, `3` Mask.
 
 | Additional range control | Shown when | What it does |
 | --- | --- | --- |
-| **Range First** | Range = Custom | First included frame. |
-| **Range Last** | Range = Custom | Last included frame. |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
 
 ## LTX Alpha Gen
 
@@ -370,25 +369,25 @@ Inputs: `0` Source, `1` Mask.
 
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
-| **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
-| **Output** (`output_mode`) | Source + Alpha | Copy the generated alpha onto the original plate, inspect it, or premultiply. Choices: Source + Alpha; Alpha; Cutout; Source. |
+| **Model Manager…** (`ltx_model_manager`) | Action | Open Model Manager for this node’s LTX adapter. |
 | **Working Long Edge** (`working_size`) | 1920 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 384; 640; 960; 1280; 1920. |
-| **Crop to Input Alpha** (`crop_to_alpha`) | False | Use the union of Mask alpha over the range, or Source alpha if Mask is disconnected. |
-| **Show Area** (`show_area`) | False | Show the crop for the selected range in the Viewer. It includes the mask on every frame and Context Padding. Keep the node panel open and Viewer overlays on (Q). For a single frame, set First and Last to that frame. |
-| **Context Padding (px)** (`context_padding`) | 128.0 | Source pixels to include around the shot's alpha bounds. |
+| **Crop Mode** (`ltx_crop_mode`) | Full Frame | Use the whole source, the alpha bounds across the range, or a rectangle drawn in the Viewer. Choices: Full Frame; Auto Crop by Alpha; Manual ROI. |
+| **Show Area** (`show_area`) | False | Preview the processing rectangle for the selected range. Keep the panel open and Viewer overlays on (Q). |
 | **Temporal Window** (`temporal_window`) | 57 | Frames per model window. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
-| **Temporal Overlap** (`temporal_overlap`) | 50% | Minimum overlap on the latent time grid. 25% can use fewer windows on long shots. A range that fits in one window is processed once at either setting. Choices: 50%; 25%. |
-| **Seed** (`seed`) | 42 |  |
+| **Temporal Overlap** (`temporal_overlap`) | 50% | Minimum overlap between temporal windows. 25% can use fewer windows on long shots. Choices: 50%; 25%. |
+| **Seed** (`seed`) | 42 | Random seed used for generation. Reuse it to repeat the same settings. |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Folder** (`cache_root`) | Kyven cache / ltx-alpha |  |
-| **Matte Name** (`alpha_name`) | KyvenLTXAlphaGen |  |
-| **Version** (`cache_version`) | v001 |  |
-| **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
-| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source or mask. |
-| **Process Current Frame** (`process_frame`) | Action |  |
-| **Process Frame Range** (`process_range`) | Action |  |
-| **Cancel** (`cancel`) | Action |  |
-| **Create Matte Read** (`create_read`) | Action |  |
+| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
+| **Process Frame Range** (`process_range`) | Action | Processes every frame from Range First through Range Last, including both endpoints. Prepare input snapshots with Cache Frames; use Refresh Frames after upstream edits. |
+| **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
+| **Output Mode** (`output_mode`) | Source + Alpha | Choose the result to display or switch to Source to compare with the input. Choices: Source + Alpha; Alpha; Cutout; Source. |
+| **Create Result Read** (`create_read`) | Action | Create a Nuke Read for the cached result at its source frame numbers. |
+| **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
+| **Cache Name** (`alpha_name`) | KyvenLTXAlphaGen | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
+| **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
+| **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
 | **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
 
@@ -401,30 +400,31 @@ Inputs: `0` Source, `1` Mask.
 
 [Task guide](LTX_CLEAN_PLATE.md)
 
-Inputs: `0` Source, `1` Mask.
+Inputs: `0` Source, `1` CropGuide.
 
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
-| **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
-| **Output** (`output_mode`) | Clean Plate |  Choices: Clean Plate; Source. |
-| **Empty Scene** (`prompt`) | Empty | Describe what fills the masked region, e.g. a bare oak tabletop with continuous wood grain. |
-| **Match Source Plate** (`plate_match`) | 1.0 | Recover background from aligned, uncovered source frames inside the matte. Use 1 for removal and 0 to keep a prompted replacement. |
-| **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha. |
-| **Show Area** (`show_area`) | False | Show the crop for the selected range in the Viewer. It includes the mask on every frame and Context Padding. Keep the node panel open and Viewer overlays on (Q). For a single frame, set First and Last to that frame. |
-| **Context Padding (px)** (`context_padding`) | 128.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
-| **Working Long Edge** (`working_size`) | 1920 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 384; 640; 960; 1280; 1920. |
+| **Model Manager…** (`ltx_model_manager`) | Action | Open Model Manager for this node’s LTX adapter. |
+| **Prompt** (`prompt`) | Empty | Describe the background, lighting or camera motion. Leave blank for the default empty scene. |
+| **Working Long Edge** (`working_size`) | Native | Native keeps the original pixel grid. Choose a smaller working size to reduce GPU memory use. Choices: Native; 384; 640; 960; 1280; 1920. |
+| **Crop Mode** (`ltx_crop_mode`) | Full Frame | Use the whole source, the alpha bounds across the range, or a rectangle drawn in the Viewer. Choices: Full Frame; Auto Crop by Alpha; Manual ROI. |
+| **Show Area** (`show_area`) | False | Preview the processing rectangle for the selected range. Keep the panel open and Viewer overlays on (Q). |
 | **Temporal Window** (`temporal_window`) | 49 | Frames per model window. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
-| **Temporal Overlap** (`temporal_overlap`) | 50% |  Choices: 50%; 25%. |
-| **Seed** (`seed`) | 42 |  |
+| **Temporal Overlap** (`temporal_overlap`) | 50% | Minimum overlap between temporal windows. 25% can use fewer windows on long shots. Choices: 50%; 25%. |
+| **Seed** (`seed`) | 42 | Random seed used for generation. Reuse it to repeat the same settings. |
+| **Match Source Color** (`color_match`) | True | Match the full result to Source with a grade smoothed across the selected range. |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Folder** (`cache_root`) | Kyven cache / ltx-clean-plate |  |
-| **Plate Name** (`alpha_name`) | KyvenLTXCleanPlate |  |
-| **Version** (`cache_version`) | v001 |  |
-| **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
-| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source or mask. |
-| **Process Current Frame** (`process_frame`) | Action |  |
-| **Process Frame Range** (`process_range`) | Action |  |
-| **Cancel** (`cancel`) | Action |  |
+| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
+| **Process Frame Range** (`process_range`) | Action | Processes every frame from Range First through Range Last, including both endpoints. Prepare input snapshots with Cache Frames; use Refresh Frames after upstream edits. |
+| **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
+| **Output Mode** (`output_mode`) | Clean Plate | Choose the result to display or switch to Source to compare with the input. Choices: Clean Plate; Source. |
+| **Create Result Read** (`create_plate_read`) | Action | Create a Nuke Read for the cached result at its source frame numbers. |
+| **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
+| **Cache Name** (`alpha_name`) | KyvenLTXCleanPlate | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
+| **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
+| **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
 | **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
 
@@ -433,33 +433,33 @@ Inputs: `0` Source, `1` Mask.
 | **First** | Range = Custom | First included frame. |
 | **Last** | Range = Custom | Last included frame. |
 
-## LTX Inpaint (Beta)
+## MiniMax H3 Inpaint
 
-[Task guide](LTX_INPAINT.md)
+[Task guide](MINIMAX_INPAINT.md)
 
 Inputs: `0` Source, `1` Mask.
 
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
-| **Model Manager…** (`ltx_model_manager`) | Action | Open the installer for the selected LTX tool or Clean Plate method. |
-| **Output** (`output_mode`) | Inpaint (Beta) |  Choices: Inpaint (Beta); Source. |
-| **Prompt** (`prompt`) | Empty | Describe what should appear inside the alpha. Leave empty to infer from the surrounding shot. |
-| **Guide Expansion (px)** (`guide_padding`) | 16.0 | Hide extra source pixels around the object from the model. Output coverage follows the original alpha. |
-| **Edge Color Match** (`edge_color_match`) | 1.0 | Match the patch to clean colors around the alpha. Set to 0 for the original model colors. |
-| **Recover Background** (`plate_match`) | 0.0 | Recover background from aligned, uncovered source frames inside the matte. Use 1 for removal and 0 to keep a prompted replacement. |
-| **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the union of the shot's masks. The edit always follows each frame's soft alpha. |
+| **Output** (`output_mode`) | Inpaint |  Choices: Inpaint; Source. |
+| **Prompt** (`prompt`) | Empty | Describe what should appear inside the white area. Leave blank for background removal. |
+| **Edit Method** (`minimax_method`) | Latent Mask | Latent Mask starts from Source and is useful for targeted edits. Fun ControlNet uses a masked guide and can suit large background replacements. Choices: Latent Mask; Fun ControlNet. |
+| **Guide Expansion (px)** (`guide_padding`) | 8.0 | Hide extra source pixels around the object from the model. Output coverage follows the original alpha. |
+| **Invert Mask** (`invert_mask`) | False | Use a foreground matte to protect the subject while editing the background. |
+| **Sampling Steps** (`sampling_steps`) | 16 | Choose 1–50 steps. More steps take longer. Start with 8 for a preview. |
+| **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the mask bounds. Output coverage follows the original alpha. |
 | **Show Area** (`show_area`) | False | Show the crop for the selected range in the Viewer. It includes the mask on every frame and Context Padding. Keep the node panel open and Viewer overlays on (Q). For a single frame, set First and Last to that frame. |
 | **Context Padding (px)** (`context_padding`) | 128.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
-| **Working Long Edge** (`working_size`) | 1920 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 384; 640; 960; 1280; 1920. |
-| **Temporal Window** (`temporal_window`) | 57 | Frames per model window. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
+| **Working Long Edge** (`working_size`) | 384 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 256; 320; 384; 512; 640; 768; 960. |
+| **Temporal Window** (`temporal_window`) | 22 | Start with 22 frames on an 8 GB GPU. Longer windows use more memory. Choices: 5; 22; 39; 56; 73; 90; 107; 124. |
 | **Temporal Overlap** (`temporal_overlap`) | 50% |  Choices: 50%; 25%. |
 | **Seed** (`seed`) | 42 |  |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Folder** (`cache_root`) | Kyven cache / ltx-inpaint |  |
-| **Plate Name** (`alpha_name`) | KyvenLTXInpaint |  |
+| **Cache Folder** (`cache_root`) | .runtime/nuke_cache/minimax-inpaint |  |
+| **Plate Name** (`alpha_name`) | KyvenMiniMaxH3Inpaint |  |
 | **Version** (`cache_version`) | v001 |  |
 | **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
-| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source or mask. |
+| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source. |
 | **Process Current Frame** (`process_frame`) | Action |  |
 | **Process Frame Range** (`process_range`) | Action |  |
 | **Cancel** (`cancel`) | Action |  |
@@ -480,9 +480,9 @@ Inputs: `0` Source, `1` Occlusion, `2` TrackArea.
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
 | **Method** (`method`) | AI Hybrid | AI Hybrid uses local image tracking and BootsTAPIR on CUDA to help recover difficult points. Classical runs on CPU and is faster for a quick pass on clear, textured features. Choices: Classical; AI Hybrid. |
-| **Process Resolution** (`process_resolution`) | Auto | Working resolution for Track and Refine. Auto uses the model default. Refine follows the point with a square crop of this size in source pixels. Choices: Auto; 128; 256; 384; 512. |
 | **AI Model** (`tracking_model`) | BootsTAPIR | Choose the point tracking model used by AI Hybrid. Choices: BootsTAPIR; TAPNext++. |
-| **Model Manager** (`tracking_manager`) | Action | Open Model Manager to install the tracking weights. |
+| **Process Resolution** (`process_resolution`) | Auto | Working resolution for Track and Refine. Auto uses the model default. Refine follows the point with a square crop of this size in source pixels. Choices: Auto; 128; 256; 384; 512. |
+| **Model Manager…** (`tracking_manager`) | Action | Open Model Manager to install the tracking weights. |
 | **Reference Frame** (`reference`) | 1 | Frame where you draw the shape or place the reference points. |
 | **Set to Current** (`set_reference`) | Action | Use the playhead frame as the reference for this solve. |
 | **Go to Reference** (`go_reference`) | Action | Move the playhead to the reference frame. |
@@ -491,15 +491,7 @@ Inputs: `0` Source, `1` Occlusion, `2` TrackArea.
 | **Find Points in ROI / Matte** (`seed_area`) | Action | Place feature points inside the selected tracking area. |
 | **Points** (`point_editor`) | Point editor | Drag the center to place a point or its edge to resize. Q toggles Viewer overlays. |
 | **Pattern** (`viewer_pattern`) | (-10.5, -10.5, 10.5, 10.5) | Drag the box to move the point, or its edges to resize. |
-| **Output** (`viewer_output`) | Source | Point Overlay shows every point. Source is the clean render output. Choices: Source; Point Overlay. |
-| **Show in Viewer** (`show_point_preview`) | Action | Show the point preview in the Viewer. |
 | **ROI** (`roi_mode`) | Full Frame | Limit the reference area used to find features. Manual enables a Viewer box. Choices: Full Frame; Manual. |
-| **Range** (`range_mode`) | Global | Global uses the project range. Input uses Source. Custom enables First and Last. Choices: Global; Input; Custom. |
-| **← Backward** (`analyze_back`) | Action | Track from the reference towards the first frame of the range. |
-| **↔ Both Directions** (`analyze`) | Action | Track from the reference to both ends of the range. |
-| **Forward →** (`analyze_forward`) | Action | Track from the reference towards the last frame of the range. |
-| **Cache Frames** (`cache_frames`) | Action | Prepare missing input frames in the current cache version. |
-| **Refresh Frames** (`refresh_frames`) | Action | Regenerate cached inputs after changing the upstream comp or tracking mattes. |
 | **Refine Track** (`refine_track`) | Action | Refine the active point over its solved range using full-resolution source crops. |
 | **Apply Refine** (`apply_refine`) | True | Apply the saved refinement for the selected point. |
 | **Previous Edit** (`prev_correction`) | Action | Jump to a manual correction on the selected point. |
@@ -507,14 +499,22 @@ Inputs: `0` Source, `1` Occlusion, `2` TrackArea.
 | **Create** (`export_type`) | Tracker | Choose the native Nuke output to build with Create Node. Choices: Tracker; Match-move Transform; Stabilize Transform; CameraTracker. |
 | **Create Node** (`export_result`) | Action | Create a native Nuke node from the current tracking result. |
 | **Review Track in Viewer** (`review_result`) | Action | Show this point tracker and its live tracking handles in the Viewer. |
+| **Point 1** (`point_box0`) | (-10.5, -10.5, 10.5, 10.5) | Set the bounds of the first point's pattern in source pixels. |
+| **Range** (`range_mode`) | Global | Global uses the project range. Input uses Source. Custom enables First and Last. Choices: Global; Input; Custom. |
+| **← Backward** (`analyze_back`) | Action | Track from the reference towards the first frame of the range. |
+| **↔ Both Directions** (`analyze`) | Action | Track from the reference to both ends of the range. |
+| **Forward →** (`analyze_forward`) | Action | Track from the reference towards the last frame of the range. |
+| **Output Mode** (`viewer_output`) | Source | Point Overlay shows every point. Source is the clean render output. Choices: Source; Point Overlay. |
+| **Show in Viewer** (`show_point_preview`) | Action | Show the point preview in the Viewer. |
 | **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
-| **Track Name** (`track_name`) | KyvenPointTracker | Nodes with the same Name and Version share this cache. |
+| **Cache Name** (`track_name`) | KyvenPointTracker | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
 | **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
-| **New Cache Version** (`new_cache_version`) | Action | Select a new version before changing the solve to keep the previous result. |
+| **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Load Tracked Result** (`load_result`) | Action | Restore the saved tracks and corrections from this cache version. |
 | **Status** (`status`) | Ready | Shows the current operation, completion message or failure. |
 | **Measured (%)** (`observed`) | 0.0 | Percentage of solved positions supported by the image on this frame. |
-| **Point 1** (`point_box0`) | (-10.5, -10.5, 10.5, 10.5) | Set the bounds of the first point's pattern in source pixels. |
 | **Points to Find** (`max_auto_points`) | 16 | Maximum number of points to place with Find Points in ROI / Matte. |
 | **Open Native Tracker** (`edit_guide`) | Action | Optional native editing of per-point pattern and search boxes. |
 | **Pattern Size (px)** (`pattern_size`) | 21 | Default pattern width. A native Tracker guide can override it per point. |
@@ -538,10 +538,10 @@ Inputs: `0` Source, `1` Occlusion.
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
 | **Method** (`method`) | AI Hybrid | AI Hybrid uses local image tracking and BootsTAPIR on CUDA to help recover difficult points. Classical runs on CPU and is faster for a quick pass on clear, textured features. Choices: Classical; AI Hybrid. |
+| **AI Model** (`tracking_model`) | BootsTAPIR | Choose the point tracking model used by AI Hybrid. Choices: BootsTAPIR; TAPNext++. |
 | **Process Resolution** (`process_resolution`) | Auto | Working resolution for Track and Refine. Auto uses the model default. Refine follows the point with a square crop of this size in source pixels. Choices: Auto; 128; 256; 384; 512. |
 | **Motion Model** (`planar_motion`) | Perspective | Translation tracks position. Similarity adds rotation and uniform scale. Affine adds shear and independent scale. Perspective allows a full corner pin. Choices: Perspective; Affine; Similarity; Translation. |
-| **AI Model** (`tracking_model`) | BootsTAPIR | Choose the point tracking model used by AI Hybrid. Choices: BootsTAPIR; TAPNext++. |
-| **Model Manager** (`tracking_manager`) | Action | Open Model Manager to install the tracking weights. |
+| **Model Manager…** (`tracking_manager`) | Action | Open Model Manager to install the tracking weights. |
 | **Reference Frame** (`reference`) | 1 | Frame where you draw the shape or place the reference points. |
 | **Set to Current** (`set_reference`) | Action | Use the playhead frame as the reference for this solve. |
 | **Go to Reference** (`go_reference`) | Action | Move the playhead to the reference frame. |
@@ -550,12 +550,6 @@ Inputs: `0` Source, `1` Occlusion.
 | **Fit to Mask** (`fit_surface`) | Action | Fit the four reference corners to the drawn mask, or to the ROI when no mask is present. |
 | **Track Area** (`area_shapes`) | Roto shape editor | Draw a closed shape in the Viewer on the reference frame, then track in either direction. |
 | **ROI** (`roi_mode`) | Full Frame | Limit the reference area used to find features. Manual enables a Viewer box. Choices: Full Frame; Manual. |
-| **Range** (`range_mode`) | Global | Global uses the project range. Input uses Source. Custom enables First and Last. Choices: Global; Input; Custom. |
-| **← Backward** (`analyze_back`) | Action | Track from the reference towards the first frame of the range. |
-| **↔ Both Directions** (`analyze`) | Action | Track from the reference to both ends of the range. |
-| **Forward →** (`analyze_forward`) | Action | Track from the reference towards the last frame of the range. |
-| **Cache Frames** (`cache_frames`) | Action | Prepare missing input frames in the current cache version. |
-| **Refresh Frames** (`refresh_frames`) | Action | Regenerate cached inputs after changing the upstream comp or tracking mattes. |
 | **Apply Corrections** (`apply_surface_adjust`) | True | Include the keyed surface adjustments in the planar result. |
 | **Edit Surface** (`adjust_surface`) | Action | Drag a corner in the Viewer. On the reference frame this places the surface for the whole shot. On other frames it keys a drift correction. |
 | **Key Correction** (`commit_surface`) | Action | Save the edited surface corners on this frame. |
@@ -565,10 +559,16 @@ Inputs: `0` Source, `1` Occlusion.
 | **Create** (`export_type`) | Tracked Roto | Tracked Roto copies your editable reference shapes and applies the solved plane. Choices: Tracker; Match-move Transform; Stabilize Transform; Match-move CornerPin; Stabilize CornerPin; Tracked Roto; Match-move STMap; Stabilize STMap. |
 | **Create Node** (`export_result`) | Action | Create a native Nuke node from the current tracking result. |
 | **Review Track in Viewer** (`review_result`) | Action | Create a native Tracker with measured and predicted trajectories. |
+| **Range** (`range_mode`) | Global | Global uses the project range. Input uses Source. Custom enables First and Last. Choices: Global; Input; Custom. |
+| **← Backward** (`analyze_back`) | Action | Track from the reference towards the first frame of the range. |
+| **↔ Both Directions** (`analyze`) | Action | Track from the reference to both ends of the range. |
+| **Forward →** (`analyze_forward`) | Action | Track from the reference towards the last frame of the range. |
 | **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
-| **Track Name** (`track_name`) | KyvenPlanarTracker | Nodes with the same Name and Version share this cache. |
+| **Cache Name** (`track_name`) | KyvenPlanarTracker | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
 | **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
-| **New Cache Version** (`new_cache_version`) | Action | Select a new version before changing the solve to keep the previous result. |
+| **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
 | **Load Tracked Result** (`load_result`) | Action | Restore the saved tracks and corrections from this cache version. |
 | **Status** (`status`) | Ready | Shows the current operation, completion message or failure. |
 | **Measured (%)** (`observed`) | 0.0 | Percentage of solved positions supported by the image on this frame. |
@@ -595,6 +595,6 @@ Inputs: `0` Input1.
 | **Use GPU if available** (`useGPUIfAvailable`) | True | Select this to render on the Local GPU , if available. You can select this even if no GPU is currently available on your machine. The GPU will then be used whenever the script is opened on a machine which does have a GPU available. You should also select this if you wish to render from the command line with the --gpu option. If this node requires full frames from its inputs, and is therefore unable to reduce its memory overhead, it will fall back to the CPU if an attempt to render a frame on the GPU fails due to lack of memory. When this occurs, a warning message will be printed to the console. |
 | **Processing Resolution** (`processing`) | 512 (Low VRAM) | Limits the longest edge used by WAFT. Output always returns to the input source format, with vector lengths scaled accordingly. Lower settings use less VRAM and can lose fine detail. Choices: 512 (Low VRAM); 768 (Balanced); 1024 (High); Full Source. |
 | **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the project's working space, including ACES. Choose another encoding to override it. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
-| **Output Mode** (`output_mode`) | Motion Vectors | Motion Vectors: native Nuke motion channels via VectorToMotion. Smart Vectors: the same smartvector layer as RAFT Cattery. Choices: Motion Vectors; Smart Vectors. |
 | **Grid Suppression** (`grid_cleanup`) | 1.0 | Edge-aware smoothing of fine grid/ripple in the vector field before resizing. 0 preserves the raw model output, 1 applies full cleanup. May remove small real motion variations. |
 | **Edge Threshold** (`cleanup_range`) | 0.25 | Vector difference, in working-resolution pixels, over which smoothing is reduced. Lower values preserve smaller motion boundaries; higher values suppress stronger ripple. |
+| **Output Mode** (`output_mode`) | Motion Vectors | Motion Vectors: native Nuke motion channels via VectorToMotion. Smart Vectors: the same smartvector layer as RAFT Cattery. Choices: Motion Vectors; Smart Vectors. |

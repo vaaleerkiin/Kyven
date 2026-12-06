@@ -175,6 +175,10 @@ def _handler_type(
                     job_id = manager.submit_ltx_clean_plate(payload)
                     self._send(HTTPStatus.ACCEPTED, {"job_id": job_id, "status": manager.get(job_id)["status"]})
                     return
+                if path == "/v1/jobs/minimax-inpaint":
+                    job_id = manager.submit_minimax_inpaint(payload)
+                    self._send(HTTPStatus.ACCEPTED, {"job_id": job_id, "status": manager.get(job_id)["status"]})
+                    return
                 if path == "/v1/jobs/ltx-inpaint":
                     job_id = manager.submit_ltx_inpaint(payload)
                     self._send(HTTPStatus.ACCEPTED, {"job_id": job_id, "status": manager.get(job_id)["status"]})

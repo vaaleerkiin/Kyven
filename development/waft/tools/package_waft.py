@@ -141,24 +141,24 @@ for line in text[ui_start:ui_end].splitlines():
 
 
 def section(name, title):
-    return f' addUserKnob {{26 {name} l "" +STARTLINE T "<br><font color=\'#9fc7e8\'><b>{title}</b></font>"}}'
+    return f' addUserKnob {{26 {name} l "" +STARTLINE T "<font color=\'#9fc7e8\'><b>{title}</b></font>"}}'
 
 
 layout = [
     ' addUserKnob {20 WAFT l "Kyven WAFT"}',
     ' addUserKnob {26 kyven_logo l "" +STARTLINE}',
-    ' addUserKnob {26 kyven_title l "" -STARTLINE T "<font size=\'5\' color=\'#dce9f2\'><b>KYVEN WAFT</b></font>"}',
-    section('model_section', 'MODEL AND PERFORMANCE'),
+    ' addUserKnob {26 kyven_title l "" -STARTLINE T "<font size=\'5\' color=\'#dce9f2\'><b>KYVEN / WAFT</b></font>"}',
+    section('model_section', 'MODEL'),
     controls['model_info'], controls['precision'], controls['useGPUIfAvailable'],
     ' useGPUIfAvailable true', controls['localGPU'], controls['gpuName'],
     controls['processing'],
     section('input_section', 'INPUT'),
     controls['in_colorspace'], controls['channelsIn'],
-    section('output_section', 'OUTPUT'),
-    controls['output_mode'],
     section('cleanup_section', 'VECTOR CLEANUP'),
     controls['grid_cleanup'], ' grid_cleanup 1',
     controls['cleanup_range'], ' cleanup_range 0.25',
+    section('output_section', 'OUTPUT'),
+    controls['output_mode'],
 ]
 text = text[:ui_start] + '\n'.join(layout) + text[ui_end:]
 text = text.replace(' Colorspace {\n', ''' OCIOColorSpace {

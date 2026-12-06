@@ -63,6 +63,25 @@ def guide_rgb(channels, roi, content, canvas):
     return np.pad(srgb, ((0, canvas[1]-content[1]), (0, canvas[0]-content[0]), (0, 0)), mode="edge")
 
 
+def _linear_prediction(prediction, content, grade):
+    if prediction.shape != (content[1], content[0], 3) or not np.isfinite(prediction).all():
+        raise ValueError("Worker returned invalid Clean Plate RGB")
+    srgb = prediction.astype(np.float32)
+    if grade is not None:
+        srgb = srgb * grade[:, 0] + grade[:, 1]
+    srgb = srgb.clip(0, 1)
+    return np.where(srgb <= .04045, srgb / 12.92, ((srgb + .055) / 1.055) ** 2.4)
+
+
+def full_rgb(prediction, content, size, grade=None):
+    linear = _linear_prediction(prediction, content, grade)
+    return {
+        key: (channel.copy() if tuple(content) == tuple(size) else
+              np.asarray(Image.fromarray(channel).resize(tuple(size), Image.Resampling.BICUBIC)).copy())
+        for key, channel in zip("RGB", linear.transpose(2, 0, 1))
+    }
+
+
 def composite(channels, coverage, prediction, roi, content, *, color_match=None, strength=0.0):
     """Only assign covered RGB samples. Coverage is evaluated on the original pixel grid."""
     x, y, r, t = roi
@@ -70,10 +89,7 @@ def composite(channels, coverage, prediction, roi, content, *, color_match=None,
     edited = weight > 0
     if not edited.any():
         return
-    if prediction.shape != (content[1], content[0], 3) or not np.isfinite(prediction).all():
-        raise ValueError("Worker returned an invalid clean plate patch")
-    srgb = prediction.astype(np.float32).clip(0, 1)
-    linear = np.where(srgb <= .04045, srgb / 12.92, ((srgb + .055) / 1.055) ** 2.4)
+    linear = _linear_prediction(prediction, content, None)
     if color_match is not None and strength > 0:
         linear = color_match(linear, channels, weight, roi, strength)
     feather = (weight > 0) & (weight < 1)

@@ -1,12 +1,5 @@
 # Portable Windows installation
 
-For Mage Generative Fill, select **14** in `install.cmd`, or run
-`install.cmd -Model mage-flow-edit-turbo-q6`. Mage-only setup installs the
-lightweight base and private Mage environment without PyTorch or SAM. In Nuke,
-Generative Fill defaults to Mage; **Install / Repair Model** prepares its
-complete runtime and verified weights. Start at Processing Resolution 512,
-Color Matching Lab, Grow / Erode 0 and Mask Blur 0. See [Mage](MAGE_FILL.md).
-
 [Documentation home](README.md) · [Nuke workflow](NUKE.md) · [Models](MODELS.md) ·
 [Troubleshooting](TROUBLESHOOTING.md)
 
@@ -20,25 +13,6 @@ administrator access, registry changes, or a system-wide Python environment.
 - a compatible NVIDIA GPU and driver for practical GPU inference (Segment, Refine and Inpaint support CPU fallback; optional DLSS requires Windows and an NVIDIA RTX GPU);
 - internet access for the first dependency and model download;
 - Foundry Nuke for the current host adapter.
-
-## What is ready after checkout
-
-| Tool | Included in the repository | Setup before first use |
-| --- | --- | --- |
-| [Segment](SEGMENT.md) | SAM 2 segmentation and video tracking | Install a SAM 2 variant in Model Manager. |
-| [Refine](REFINE.md) | Trimap preparation and matting providers | Install a matting model such as ViTMatte Small. |
-| [Inpaint](INPAINT.md) | LaMa object-removal providers | Install a LaMa model such as LaMa ONNX Fast. |
-| [Generative Fill](GENERATIVE_FILL.md) | Mage and FLUX masked editing workers | Choose a model and click **Install / Repair Model**. Mage is the factory default. |
-| [Point Tracker](TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
-| [Planar Tracker](TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
-| [WAFT SmartVector](WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |
-| [DLSS](DLSS.md) | RTX reconstruction worker, shim and runtime metadata | On Windows with NVIDIA RTX, install **Kyven DLSS Runtime** in Model Manager. |
-| [LTX Alpha Gen](LTX_ALPHA.md), [Clean Plate](LTX_CLEAN_PLATE.md) and [LTX Inpaint (Beta)](LTX_INPAINT.md) | Shared private CUDA worker for temporal mattes and masked RGB edits | Open **Model Manager…**, choose a precision and paste a Hugging Face read token. **Manual Setup** gives a download link and destination folder for each file. [LTX setup](LTX_CLEAN_PLATE.md#model-manager) |
-
-For WAFT alone, skip the server environment installer and connect the Nuke plugin
-path described below. DLSS uses Windows/RTX and the server environment; its NVIDIA
-component is not stored in Git. Full preview bundles can include it, while plain
-clones download the pinned component during managed runtime installation.
 
 ## Install
 
@@ -69,47 +43,52 @@ git lfs pull
 If `GIT_LFS_SKIP_SMUDGE` was enabled, run `git lfs pull` to fetch the model
 binaries. A `.cat` file should be about 124 or 244 MiB, not a small text pointer.
 
-### Configure Nuke and install through Model Manager
+### Connect Kyven to Nuke
 
-1. Clone or extract Kyven into its final writable folder. No separate Python
-   installation is required.
-2. Add the plugin path to your `.nuke/init.py`:
+1. Add the plugin path to your `.nuke/init.py`. Replace `D:/Kyven` with the folder you downloaded or cloned:
 
-```python
-import nuke
+    ```python
+    import nuke
 
-nuke.pluginAddPath("D:/Kyven/hosts/nuke")
-```
+    nuke.pluginAddPath("D:/Kyven/hosts/nuke")
+    ```
 
-3. Restart Nuke and open **Nodes > Kyven > Model Manager**. The panel opens even
-   before `.venv` or the server exists.
-4. Select a model and **Install Selected**. Missing base components, the model's
-   runtime and its weights install in order. Setup stays asynchronous and can be
-   cancelled. Runtime changes wait for active processing to finish.
+2. Restart Nuke and open **Nodes > Kyven**. Use the [tool guide](NODES.md) to choose a node.
+3. Follow [Model setup by tool](#model-setup-by-tool). For managed models, open **Model Manager**, select the model and click **Install Selected**. The panel works before the local server is installed.
+4. Open the node guide to connect inputs, set a cache folder and test your first frame.
 
 **Kyven Base Runtime** includes OpenCV for Classical point and planar tracking
-and OpenEXR for map exports. These tools run without model weights. The server
-also uses SciPy to blend the edges of FLUX removal patches. After setup, the
-manager reopens with the full server catalog, including DLSS. **Install Required
+and OpenEXR for map exports. These tools run without model weights. **Install Required
 Components** sets up only dependencies for a selected model without downloading
 its weights. If no compatible Python is found, setup downloads a pinned standalone
 Python 3.12, verifies its size and SHA-256, and extracts it into `.runtime/python`.
 It does not register Python or modify system PATH. Existing Python 3.10-3.13
 interpreters remain supported, including an explicit `-PythonExe` override.
-Generative Fill installs the selected backend's private environment, generator,
-Qwen encoder and VAE through the same manager. Mage and FLUX have separate
-dependencies; no console command is required.
-
-Replace `D:/Kyven` with the actual repository location. Kyven discovers its root
-from that plugin path; setting `KYVEN_ROOT` is normally unnecessary.
-
 ### Optional installation outside Nuke
 
 `install.cmd` or `powershell -ExecutionPolicy Bypass -File .\install.ps1` uses the
-same installers. Press Enter for SAM 2.1 Small and ViTMatte Small. Choose **14**
-for Mage Generative Fill (about 7.69 GB bundle), or **12** for FLUX (about 10.83 GB).
-Recorded qualification used an 8 GB GPU and 32 GB RAM; see [backend details](GENERATIVE_FILL.md).
+same installers. Press Enter for SAM 2.1 Small and ViTMatte Small, or choose the models for your tool.
 The installer prints the Nuke plugin path at the end.
+
+## Model setup by tool
+
+| Tool | Included in the repository | Setup before first use |
+| --- | --- | --- |
+| [Segment](SEGMENT.md) | SAM 2 segmentation and video tracking | Install a SAM 2 variant in Model Manager. |
+| [Refine](REFINE.md) | Trimap preparation and matting providers | Install a matting model such as ViTMatte Small. |
+| [Inpaint](INPAINT.md) | LaMa object-removal providers | Install Big-LaMa Native for the factory model, or select LaMa ONNX Fast for CPU previews. |
+| [Generative Fill](GENERATIVE_FILL.md#first-use) | Prompted masked edits | Choose a backend in the node and click **Install / Repair Model**. |
+| [Point Tracker](TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
+| [Planar Tracker](TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
+| [WAFT SmartVector](WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |
+| [DLSS](DLSS.md) | RTX reconstruction worker, shim and runtime metadata | On Windows with NVIDIA RTX, install **Kyven DLSS Runtime** in Model Manager. |
+| [LTX Alpha Gen](LTX_ALPHA.md), [Clean Plate](LTX_CLEAN_PLATE.md) | Shared private CUDA worker for temporal mattes and background reconstruction | Open **Model Manager…**, choose a precision and paste a Hugging Face read token. **Manual Setup** gives a download link and destination folder for each file. [LTX setup](LTX_CLEAN_PLATE.md#model-manager) |
+| [MiniMax H3 Inpaint](MINIMAX_INPAINT.md#local-setup) | Private CUDA ComfyUI runtime for masked video edits | Set up ComfyUI, ClipProj and the compact weights in the local runtime folder. |
+
+For WAFT alone, skip the server environment installer and connect the Nuke plugin
+path described above. DLSS uses Windows/RTX and the server environment; its NVIDIA
+component is not stored in Git. Full preview bundles can include it, while plain
+clones download the pinned component during managed runtime installation.
 
 ## Standalone WAFT SmartVector
 
@@ -155,7 +134,9 @@ Groups from the Nodes menu:
 - `Kyven > Upgrade Selected Segment Node`;
 - `Kyven > Upgrade Selected Refine Node`;
 - `Kyven > Upgrade Selected Inpaint Node`;
-- `Kyven > Upgrade Selected DLSS Node`.
+- `Kyven > Upgrade Selected Generative Fill Node`;
+- `Kyven > Upgrade Selected DLSS Node`;
+- `Kyven > Tracking > Upgrade Selected Tracking UI`.
 
 These operations preserve node UUIDs and cached results. Upgrading Inpaint also adds the current
 shared Cache controls without deleting an existing result sequence.
@@ -175,8 +156,6 @@ to install missing components. The standalone installer can also prepare the new
 .\install.ps1 -Model vitmatte-base-distinctions-646
 .\install.ps1 -Model lama-2025jan-onnx
 .\install.ps1 -Model big-lama-native
-.\install.ps1 -Model flux2-klein-4b-q4-lanpaint
-.\install.ps1 -Model mage-flow-edit-turbo-q6
 .\install.ps1 -Model none
 ```
 
@@ -193,11 +172,7 @@ older headless OpenCV installs and restores the declared dependencies of any
 previously installed TAPNet runtime. Model Manager installs TAPNet on demand for
 BootsTAPIR or TAPNext++. Classical tracking uses the base environment.
 
-FLUX Generative Fill resolves dependencies in a separate environment and can reuse
-core PyTorch without replacing core Transformers. Mage uses its own lightweight
-environment and native executables, without installing PyTorch or SAM. Git is not
-required for these pinned bundles. Runtime verification checks the selected
-backend and its SciPy/OpenCV compositing dependencies.
+For backend-specific Generative Fill commands and disk requirements, see [Generative Fill setup](GENERATIVE_FILL.md#first-use).
 
 ### Rebuild the SAM 2 wheel
 
@@ -217,7 +192,7 @@ Model Manager can prepare the base environment even before the server exists and
 installs any catalog-declared runtime required by a selected model:
 
 1. Open `Kyven > Model Manager...`, or press **Model Manager...** in a Kyven node.
-2. Choose **Install Selected** and select a catalog model.
+2. Select a catalog model and click **Install Selected**.
 3. Keep the progress window open while any required runtime is installed, Kyven Server restarts,
    and the checkpoint reaches checksum verification.
 4. Press **Refresh Models** in an open node if its list was created by an older Kyven version.
@@ -225,7 +200,7 @@ installs any catalog-declared runtime required by a selected model:
 Choose **Remove Selected** to reclaim disk space. Removal waits for active processing, unloads only
 the selected provider, and leaves source media, rendered node caches, and other models untouched.
 The manager never accepts arbitrary URLs: model files and runtimes use only the pinned,
-commercially approved catalog.
+catalog. Check each model's license for your intended use.
 
 For optional RTX reconstruction, install **Kyven DLSS Runtime** from Model Manager and follow the [DLSS setup guide](DLSS.md#setup).
 

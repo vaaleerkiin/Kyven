@@ -19,8 +19,8 @@ COMMON = {
     "range_last": "Last frame of the processing and input-cache range, inclusive. Lower it to process fewer frames while testing.",
     "cancel": "Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step.",
     "input_cache_scope": "Current Frame is the default: only the current-frame action is shown. Select Frame Range explicitly to reveal range processing and range bounds. Cache Frames and Refresh Frames use the same scope.",
-    "cache_frames": "Saves missing or outdated input snapshots for the selected Input Frames scope. Reuses snapshots that are already valid. Run this before range processing.",
-    "refresh_frames": "Re-exports input snapshots for the selected Input Frames scope, including previously cached frames. Use after changing upstream images, masks, or vectors, then process again to update the results.",
+    "cache_frames": "Cache missing input frames for the selected frame scope and reuse prepared inputs.",
+    "refresh_frames": "Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors.",
     "cache_root": "Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space.",
     "roto_name": "Name of this cache within Cache Folder. Nodes using the same folder, name and version share cached files; use a unique name for a separate object or shot.",
     "cache_version": "Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass.",
@@ -61,9 +61,7 @@ SEGMENT = {
     "set_key_frame": "Makes the current timeline frame the primary tracking key frame. Set the object points here before propagating the mask through the shot.",
     "add_correction": "Stores a correction at the current frame using its object prompts. Use on a frame where tracking drifts, then propagate again to incorporate the correction.",
     "polish_key_frame": "Polishes the tracking key frame to reduce a visible transition between it and propagated frames. Try this if the mask changes abruptly at the key frame.",
-    "propagate_forward": "Tracks the selected object forward from the key frame toward Range Last, using video tracking and any stored corrections.",
-    "propagate_backward": "Tracks the selected object backward from the key frame toward Range First, using video tracking and any stored corrections.",
-    "propagate_both": "Tracks from the key frame in both directions within the frame range. Use for a complete shot when the best reference frame is in the middle.",
+    "process_range": "Track the object from the key frame to both ends of the selected range. Stored correction frames guide the same track.",
     "output_mode": "Source + Alpha keeps source RGB and puts the mask in alpha. Alpha shows the mask in RGB and alpha. Cutout multiplies RGB by the mask. Edge Guide shows white object, black background and gray uncertain pixels for Refine. Bypass passes the source through.",
 }
 

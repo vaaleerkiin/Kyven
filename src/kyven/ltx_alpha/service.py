@@ -68,6 +68,18 @@ def _alpha_bounds(image: Image.Image, external: bool) -> tuple[int, int, int, in
     raise ValueError("Supply a grayscale guide or an image with an alpha channel")
 
 
+def processing_region(request, size, bounds):
+    width, height = size
+    if request.crop_mode == "manual":
+        l, t, r, b = request.roi
+        bounds = max(0, l), max(0, t), min(width, r), min(height, b)
+        if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
+            raise KyvenError(ErrorCode.INVALID_REQUEST, "Manual ROI does not intersect the source frame.")
+    if request.crop_mode == "full" or bounds is None:
+        return full_region(width, height)
+    return with_context(ResolvedRegion(*bounds, width, height), request.context_padding)
+
+
 def _geometry(request: AlphaRequest, token: CancellationToken) -> dict:
     size = None
     bounds = None
@@ -78,7 +90,7 @@ def _geometry(request: AlphaRequest, token: CancellationToken) -> dict:
                 if size is not None and size != image.size:
                     raise ValueError(f"Expected a {size} source, found {image.size}")
                 size = image.size
-                if request.crop_mode == "full":
+                if request.crop_mode != "auto":
                     continue
                 external = request.mask_pattern is not None
                 if external:
@@ -99,8 +111,7 @@ def _geometry(request: AlphaRequest, token: CancellationToken) -> dict:
                              str(exc), True, "Check the Source and Mask frame formats.") from exc
     if size is None:
         raise KyvenError(ErrorCode.INVALID_REQUEST, "The shot has no source frames.")
-    region = (with_context(ResolvedRegion(*bounds, *size), request.context_padding)
-              if bounds is not None else full_region(*size))
+    region = processing_region(request, size, bounds)
     content, canvas = request.working_sizes((region.width, region.height))
     return {"source_size": list(size), "processing_roi": [region.x0, region.y0, region.x1, region.y1],
             "content_size": list(content), "canvas": list(canvas),
@@ -139,6 +150,8 @@ class AlphaService:
                      request.window, request.seed, request.crop_mode,
                      request.context_padding if request.crop_mode == "auto" else None,
                      request.crop_mode == "auto" and request.mask_pattern is not None]
+        if request.crop_mode == "manual":
+            key_parts.extend([request.roi, request.context_padding])
         # For a fixed range and window size the count determines every origin.
         # Keep the existing cache key whenever the reference grid is used.
         if request.overlap_percent != 50 and windows != request.temporal_plan(50)[1]:

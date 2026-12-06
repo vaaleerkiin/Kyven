@@ -17,6 +17,7 @@ from kyven.inpaint.service import InpaintService
 from kyven.ltx_alpha.service import AlphaService
 from kyven.ltx_clean_plate.service import CleanPlateService
 from kyven.ltx_inpaint.service import LtxInpaintService
+from kyven.minimax_h3.service import MiniMaxService
 from kyven.models.catalog import ModelCatalog
 from kyven.refine.models import RefineRequest
 from kyven.refine.service import RefineService
@@ -369,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
                     AlphaService(registry, models_dir),
                     CleanPlateService(registry, models_dir),
                     LtxInpaintService(registry, models_dir),
+                    minimax_service=MiniMaxService(args.device, release_gpu=registry.unload_all),
                 ),
                 registry,
                 catalog,

@@ -11,9 +11,13 @@ stable `model_id`, not a hard-coded Python class or checkpoint path.
 Open **Model Manager…** on an LTX node. Choose **INT8 ConvRot** (tested default), **NVFP4** or **BF16**,
 paste a Hugging Face read token and click **Install**. Select **Existing weights folder** to
 reuse files on disk. **Manual Setup** gives a download link and destination folder for each
-file. Click **Verify Local Files** to check them. All three tools share the encoder, video VAE
+file. Click **Verify Local Files** to check them. Both tools share the encoder, video VAE
 and worker. Tools using the same transformer share that file too. Each has its own adapter.
-[Setup and file sizes](LTX_CLEAN_PLATE.md#model-manager) · [Alpha Gen](LTX_ALPHA.md) · [Clean Plate](LTX_CLEAN_PLATE.md) · [Inpaint (Beta)](LTX_INPAINT.md)
+[Setup and file sizes](LTX_CLEAN_PLATE.md#model-manager) · [Alpha Gen](LTX_ALPHA.md) · [Clean Plate](LTX_CLEAN_PLATE.md)
+
+## MiniMax H3 video model
+
+[MiniMax H3 Inpaint](MINIMAX_INPAINT.md#local-setup) uses local compact weights in a private CUDA ComfyUI runtime. On an 8 GB GPU, start at a 384 px working long edge with a 22-frame temporal window.
 
 ## Embedded WAFT models
 
@@ -147,5 +151,5 @@ Mage/native workers use MIT components and an Apache-2.0 encoder; CUDA artifacts
 retain NVIDIA's terms. FLUX weights are Apache-2.0 and its LanPaint worker is
 GPL-3.0. The retired MOSS Edit model has unconfirmed commercial terms and is not
 in the normal node selector. See [Generative Fill](GENERATIVE_FILL.md),
-[Mage qualification](MAGE_FILL.md#qualification) and
+[Generative Fill qualification](GENERATIVE_FILL.md#measured-qualification) and
 [third-party notices](../THIRD_PARTY_NOTICES.md).

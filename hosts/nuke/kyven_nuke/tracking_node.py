@@ -21,10 +21,10 @@ from kyven.atomic_io import replace_with_retry
 from kyven_nuke import frame_range
 
 from . import config, input_cache
-from .branding import add_node_branding, compact_header
+from .branding import add_node_branding, compact_header, title_markup
 from .color_management import set_data_io, set_interchange_color_io
 from .knob_tools import suspend_callbacks
-from .node import _add_section, _ensure_artist_cache_fields
+from .node import _add_section, _artist_version_path, _ensure_artist_cache_fields, _reserve_next_version
 from .runtime import _server_environment
 
 POINT_LIMIT = 32
@@ -190,8 +190,7 @@ def _ensure_refine_button(node):
 def _tracker_title(planar):
     title = "PLANAR TRACKER" if planar else "POINT TRACKER"
     detail = "Planar motion | Editable Roto" if planar else "Point tracks | Subpixel refinement"
-    return (f'<font size="5" color="#dce9f2"><b>KYVEN / {title}</b></font><br>'
-            f'<font color="#91a3b0">{detail}</font>')
+    return title_markup(title, detail)
 
 
 def ensure_tracker_header(node, planar):
@@ -342,8 +341,7 @@ def _create(planar, *, existing=None):
                      else "Show this point tracker and its live tracking handles in the Viewer."))
 
     _section(node, "cache_section", "CACHE")
-    _ensure_artist_cache_fields(node, name_field="track_name", name_label="Track Name",
-                                name_default=node.name())
+    _ensure_artist_cache_fields(node, name_field="track_name")
     _button(node, "new_cache_version", "New Cache Version", "new_version")
     _button(node, "load_result", "Load Tracked Result", "load", new_row=True)
 
@@ -427,6 +425,8 @@ def _create(planar, *, existing=None):
     update_controls(node)
     if not planar:
         set_preview_point(node, 0)
+    from .panel_layout import apply
+    apply(node)
     if nuke.GUI and existing is None:
         if not planar and source is not None:
             _show_in_viewer(node)
@@ -519,29 +519,6 @@ def _upgrade_tracker_sections(node):
     return True
 
 
-@suspend_callbacks
-def _move_cache_buttons_to_tracking(node):
-    knobs = _user_controls(node)
-    names = [knob.name() for knob in knobs]
-    buttons = ("cache_frames", "refresh_frames")
-    if not all(name in names for name in ("analyze_forward", *buttons, "load_result")):
-        return False
-    start = names.index("analyze_forward") + 1
-    if tuple(names[start:start + 2]) == buttons:
-        return False
-    controls = node.knobs()
-    tail = knobs[min(start, *(names.index(name) for name in buttons)):]
-    ordered = [knob for knob in knobs if knob.name() not in buttons]
-    anchor = next(i for i, knob in enumerate(ordered) if knob.name() == "analyze_forward")
-    ordered[anchor + 1:anchor + 1] = [controls[name] for name in buttons]
-    for knob in reversed(tail):
-        node.removeKnob(knob)
-    for knob in ordered[len(knobs) - len(tail):]:
-        node.addKnob(knob)
-    node["load_result"].setFlag(nuke.STARTLINE)
-    return True
-
-
 def upgrade_tracking_ui(node):
     if "planar" not in node.knobs():
         return False
@@ -550,10 +527,11 @@ def upgrade_tracking_ui(node):
     compacted = _compact_tracking_panel(node)
     ensure_tracking_models(node)
     compacted = _upgrade_tracker_sections(node) or compacted
-    compacted = _move_cache_buttons_to_tracking(node) or compacted
     compacted = _tracker_help(node) or compacted
     upgraded_range = "range_mode" not in node.knobs()
     frame_range.upgrade(nuke, node)
+    from .panel_layout import apply
+    compacted = apply(node) or compacted
     if all(node.knob(k) is not None for k in ("viewer_search", "viewer_pattern", "viewer_handle")):
         return upgrade_point_handle(node) or upgraded_range or header_missing or compacted
     if node["planar"].value() and ("fit_surface" in node.knobs()
@@ -1594,11 +1572,10 @@ def _cache_path(node):
 def cache_namespace(path, name, version):
     if not path or not str(path).strip():
         raise ValueError("Choose a Cache Folder.")
-    fields = [name.strip(), version.strip()]
-    if any(not field or field in {".", ".."} or
-           re.search(r'[<>:"/\\|?*\x00-\x1f]', field) for field in fields):
-        raise ValueError("Use a valid Track Name and Version without path separators.")
-    return Path(path).expanduser() / fields[0] / fields[1]
+    try:
+        return _artist_version_path(path, name, version)
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def _inputs(node):
@@ -1691,7 +1668,7 @@ def _save_result(node, result):
 def load_result(node):
     path = _cache_path(node) / "tracking.json"
     if not path.is_file():
-        raise ValueError("No tracked result exists for this Track Name and Version.")
+        raise ValueError("No tracked result exists for this Cache Name and Version.")
     payload = json.loads(path.read_text(encoding="utf-8"))
     result = payload["solution"]
     if not result:
@@ -2479,11 +2456,7 @@ def _invoke(node, action):
             load_result(node)
         elif action == "new_version":
             current = _cache_path(node)
-            suffix = re.fullmatch(r"v(\d+)", current.name, flags=re.IGNORECASE)
-            version = int(suffix[1]) + 1 if suffix else 1
-            while (current.parent / f"v{version:03d}").exists():
-                version += 1
-            node["cache_version"].setValue(f"v{version:03d}")
+            node["cache_version"].setValue(_reserve_next_version(current))
             _write_state(node, "solution", None)
             _write_state(node, "corrections", {})
             for index in range(4 if node["planar"].value() else POINT_LIMIT):

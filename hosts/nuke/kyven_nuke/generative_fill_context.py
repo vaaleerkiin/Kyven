@@ -19,7 +19,7 @@ from kyven_nuke.node import (
 
 SETTINGS = ("inputChange", "model", "profile", "crop_mode", "processing_roi", "context_padding",
             "invert_mask", "mask_grow", "mask_threshold", "fill_mask_overlap", "fill_expand_sampling", "working_size",
-            "working_resolution", "fill_mage_detail_pass", "in_colorspace", "prompt")
+            "working_resolution", "mage_focus_small_additions", "fill_mage_detail_pass", "in_colorspace", "prompt")
 
 
 @dataclass
@@ -50,6 +50,14 @@ def ensure_controls(node: Any) -> None:
         node.addKnob(knob)
         knob.setFlag(nuke.STARTLINE)
         _place_knob_after(node, "show_fill_context", "context_padding")
+    if "mage_focus_small_additions" not in node.knobs():
+        focus = nuke.Boolean_Knob("mage_focus_small_additions", "Auto Crop Small Additions")
+        focus.setValue(True)
+        focus.setTooltip("For an explicit addition with a small mask, give Mage a closer view of the "
+                         "surrounding plate. Turn off to use all of Context Padding.")
+        node.addKnob(focus)
+        focus.setFlag(nuke.STARTLINE)
+        _place_knob_after(node, "mage_focus_small_additions", "context_padding")
 
 
 def ensure_graph(nuke: Any) -> None:
@@ -209,6 +217,8 @@ def _finish(name: str, frame: int, signature: tuple, result: dict, error: str = 
     _set_show(node, True)
     width, height = result["working_size"]
     status = f"Context {roi['width']}×{roi['height']} | Model canvas {width}×{height}"
+    if result.get("focused_addition"):
+        status += " | Small addition crop"
     if "reference_max_side" in result:
         status += f" | Mage reference ≤{result['reference_max_side']} px"
     if "draft_size" in result:

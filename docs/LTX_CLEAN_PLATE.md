@@ -1,63 +1,26 @@
 # LTX Clean Plate
 
-**Kyven → LTX → Clean Plate** removes a masked subject with the LTX Clean Plate adapter. Connect the clip to **Source** and the object matte to **Mask**. Click **Process Current Frame** for one frame or **Process Frame Range** for a shot. Both buttons use the same model. You can leave **Empty Scene** blank. Choose **Output → Source** to compare the result with the input.
+**Kyven → LTX → Clean Plate** generates a full-frame background from a clip. Connect the original RGB to **Source**. Leave **Prompt** blank for the default empty scene or describe the background and motion you want to see. Use **Process Current Frame** for a still or **Process Frame Range** for a clip. Both use the same adapter. The model decides which foreground elements to remove.
 
-White covers what should disappear, including motion blur, contact shadows and any reflections you want to remove. Feather onto clean surroundings. Black preserves the source exactly. A connected **Mask** controls the full RGB edit, including pixels where Source alpha is zero. With Mask disconnected, the node uses Source alpha. The output A channel carries the original Source alpha. To inspect the removal matte, view the Mask input in Nuke. **Refresh Frames** picks up upstream pixel edits.
+**Working Long Edge → Native** keeps the original pixel grid in the processing area. The worker pads the right and bottom edges to its 32-pixel grid and trims that padding before writing the EXRs. In Full Frame, a 2048 × 1080 source uses a 2048 × 1088 model canvas and returns 2048 × 1080. Choose a smaller working size or temporal window if a shot exceeds available GPU memory.
 
-Results depend on the shot. Play the removal and look along the moving silhouette for a halo or leftover shadow. Exact lettering, painted lines and hidden texture are easiest to recover when another frame shows them clearly.
+**Processing Area** defaults to **Full Frame**. For a smaller job, draw a **Manual ROI** in the Viewer or choose **Auto Crop by Alpha**. Auto crop uses the union of positive alpha across the selected range. Connect **CropGuide** or use Source alpha. Empty alpha falls back to the full frame. **Context Padding** expands the rectangle. Both crop modes write RGB only in the processed rectangle and keep its position in the original EXR display window. The guide defines the work area.
 
-Open **Guide** for the steps to remove an object, handle a moving shot or fix a leftover shadow. To add or replace an object, use **LTX Inpaint (Beta)**. For a LaMa fill, use the separate **Kyven → Inpaint** node. [Read the Guide text from the Nuke node](images/nodes/ltx-clean-plate-guide.png) · [LaMa Inpaint](INPAINT.md)
+**Match Source Color** is enabled by default. Kyven estimates a whole-frame RGB grade from similarly colored areas of the source and prediction and smooths that grade across the selected range. **Output Mode → Source** compares the result with the input. **Create Result Read** opens the cached linear RGB EXRs as an ordinary Nuke Read. The output follows the source outside the rendered frame range.
 
-## Choose a method for the shot
+Before writing each EXR, Clean Plate uses OpenCV to align the generated background to shared features in the corresponding Source frame. The correction works independently of **Match Source Color** and requires matching texture across the processing area. Reprocess the range to apply it to a saved result.
 
-| What the camera sees | Start with | What to check |
-|---|---|---|
-| A still image, a wire on a wall or a cup on a desk | **Process Current Frame** | LTX fills the hidden area. Inspect straight edges, texture and the shadow. |
-| A slight pan or handheld drift, with a cup covering the same area throughout | **Process Frame Range** with a mask that follows the cup | Play the shot and check the grain and edges against the table. |
-| A person walks past, or someone lifts the cup and the table becomes visible | Include the uncovered frames and keep **Match Source Plate** at 1 | Kyven can recover photographed grain, curb or markings from those frames. Leave the mask black where the object has left. |
-| A hand passes in front of the item you want to erase | Cut the hand out of the removal matte | Keep the hand and its blurred edge outside the edit where they cross the item. |
-| A large camera move separates a near railing from a distant wall | Process the range and inspect straight edges in motion | If the two depths slide against each other, split the matte by surface and align a clean reference to each plane. |
-| The hidden background moves independently, such as rippling water or blowing fabric | Describe the background in **Empty Scene** | Try “small ripples moving left across dark water.” Review the motion across the range. |
-| Exact lettering or a unique pattern is hidden throughout | Use a photographed clean reference from another take and align it in Nuke | A generated fill can suggest plausible detail. Exact letters and patterns need a reference. |
-| An object should change or a new object should appear | **LTX → Inpaint (Beta)** | Mask the edit and describe the desired object or material. Leave **Recover Background** at 0. |
+On a frame range, Clean Plate also aligns neighboring generated frames using the measured Source motion and blends nearby samples where their structure agrees. This reduces short-period flicker in the reconstructed texture. Single-frame renders use spatial alignment only.
 
-LTX Clean Plate generates a background from the source RGB. **Empty Scene** accepts an optional description of the material, structure or movement behind the subject. Kyven uses the matte for cropping, source matching and compositing. [Single-frame comparison with Kyven Inpaint](EXAMPLES.md#single-frame-removal-with-only-a-mask)
-
-**Crop to Input Alpha** is enabled on new nodes. It limits inference to one rectangle covering the moving mask over the selected range. **Context Padding** adds 128 source pixels on each side by default. Kyven composites at the original resolution in linear light.
-
-You can see the current source resolution beside **Show Area**. Turn it on to see the range crop in the Viewer and read the crop and model image sizes. Small crops keep their native pixels. Larger crops scale down to fit **Working Long Edge** (1920 by default) and a 1088 px short edge. LTX adds grid padding and removes it before compositing. A completely empty mask passes the shot through without starting an inference worker.
-
-**Temporal Window** defaults to 49 frames with 50% overlap. Choices include 105, 145 and 193 frames. **Custom** supports 9 to 993 frames in steps of eight. Longer windows need more GPU memory.
-
-**Match Source Plate** defaults to **1**. On a range, Kyven follows the camera and builds a shared background from the selected frames. It uses exposed footage where available and the LTX fill where the background stays hidden. This helps doors, lettering and pavement hold still as the mask moves. If a car or another surface moves behind the mask, Kyven tracks its visible part separately and uses it where at least two uncovered frames agree. Near the mask edge, Kyven follows fine detail on moving surfaces. It uses nearby frames to carry a soft shadow across the background texture. Areas without a reliable match keep their frame's fill. On a single frame, Kyven matches the edges spatially. Set the control to **0** to see the original LTX generation. Changing the strength reuses that generation from cache.
-
-The standard Windows installer supplies OpenCV for registration. If OpenCV is unavailable, Kyven uses spatial edge matching.
-
-The node's **Status** shows the method and frame numbers. For a single-frame render, other frames show the source. If a render reports an error, open the node's **Cache Folder** and look under `<Plate Name>/<Version>/_kyven_work/<node ID>/last-job.json`. This file records the model, server job ID, output paths and any error reported while attaching the output in Nuke.
-
-Older Nuke groups open with the same mask, prompt and render settings. If they show the message asking you to process again, click either process button to replace the previous fill with an LTX Clean Plate render. The earlier EXRs stay in the shot cache.
-
-## Removing a runner
-
-[![The original runner, the animated removal mask and the reconstructed parking lot](images/demos/ltx-pf0061/clean-plate.jpg)](images/demos/ltx-pf0061/clean-plate.mp4)
-
-The runner crosses the curb, tree trunks and parking lines as the camera pans. The edit matte includes the moving hands, both shoes and the area of contact with the asphalt. The source-matched LTX result reveals the playground roof and parking stripe at frame 45.
-
-[![Original plate, previous Clean Plate and source-matched result in motion](images/demos/ltx-pf0061/plate-match.webp)](images/demos/ltx-pf0061/plate-match.mp4)
-
-[Play the matching comparison at source speed](images/demos/ltx-pf0061/plate-match.mp4) · [Watch the full 1920 × 1080 result](images/demos/ltx-pf0061/clean-plate-hd.mp4)
-
-The moving penumbra extends beyond the runner’s shoes. The final input combines the body matte with a soft pavement matte. The shadow comparison holds the cleaned runner constant and toggles only the additional pavement coverage. The downloadable sequence contains one full-frame, alpha-only EXR for each frame 21–69. Connect a Nuke Read of this sequence to **Mask**. [Compare the cast shadow](images/demos/ltx-pf0061/cast-shadow.mp4) · [Download the Nuke matte](images/demos/ltx-pf0061/runner-and-shadow-matte.zip)
-
-[Play the Clean Plate result](images/demos/ltx-pf0061/clean-plate.mp4) · [Play the same removal with LTX Inpaint (Beta)](images/demos/ltx-pf0061/remove.mp4) · [Capture settings](EXAMPLES.md#parking-lot-chase)
+Older groups preserve their cached outputs. After the first new render the group switches to the full-frame EXRs. Earlier footage comparisons on this site show archived versions of the masked workflow. [Archived comparisons](EXAMPLES.md#parking-lot-chase)
 
 ## Model Manager
 
-**Model Manager…** opens **LTX Clean Plate**. The frame and range buttons both require this adapter for a masked edit.
+**Model Manager…** opens **LTX Clean Plate**. The frame and range buttons both require this adapter.
 
 To install LTX Clean Plate on a Windows x64 workstation with a compatible NVIDIA driver, open **Model Manager…**, paste a Hugging Face read token, and click **Install**. Leave **Existing weights folder** empty for a new installation. Kyven checks access to the required repositories and installs its own Python, CUDA PyTorch and LTX compute libraries. It downloads the missing weights to the Kyven models directory under `ltx/`. The button also accepts a token supplied to the server through `HF_TOKEN`.
 
-If you already have weights, select their folder. Kyven reads matching files in place. A complete library needs no token. The three LTX tools reuse the same encoder, video VAE, worker and any matching transformer. Each tool has its own adapter. **Remove Selected** unlinks that tool and keeps the weights on disk.
+If you already have weights, select their folder. Kyven reads matching files in place. A complete library needs no token. The LTX tools reuse the same encoder, video VAE, worker and any matching transformer. Each tool has its own adapter. **Remove Selected** unlinks that tool and keeps the weights on disk.
 
 **Transformer precision** selects the transformer for this tool. The sizes below are for that file on disk. The dialog also shows the total size of all missing weights.
 
@@ -87,23 +50,23 @@ For command-line setup with `HF_TOKEN` supplied to the server environment, run t
 
 ## Server inputs and outputs
 
-Submit an authenticated `POST /v1/jobs/ltx-clean-plate` request, or run `kyven ltx-clean-plate --request shot.json`. Source is a single-part, full-frame linear Rec.709 EXR sequence with HALF or FLOAT RGB. Provide a same-format mask EXR or grayscale PNG in Source coordinates. Omitting `mask_pattern` selects Source alpha. Nuke handles project working-space conversion.
+Submit an authenticated `POST /v1/jobs/ltx-clean-plate` request, or run `kyven ltx-clean-plate --request shot.json`. Source is a single-part, full-frame linear Rec.709 EXR sequence with HALF or FLOAT RGB. Nuke handles project working-space conversion.
 
 ```json
 {
-  "source_pattern": "D:/shot/source.%04d.exr",
-  "mask_pattern": "D:/shot/roto.%04d.exr",
-  "output_dir": "D:/shot/clean",
+  "source_pattern": "D:/shot/plate.%04d.exr",
+  "output_dir": "D:/shot/clean-plate",
   "first_frame": 1001,
   "last_frame": 1049,
-  "fps": 24,
-  "fill_method": "ltx",
-  "crop_mode": "auto",
-  "context_padding": 128,
-  "plate_match": 1.0
+  "fps": 24.0,
+  "long_edge": "native",
+  "color_match": true,
+  "window": 49,
+  "overlap_percent": 50,
+  "prompt": "The original empty street in daylight."
 }
 ```
 
-You can omit `fill_method` or set it to `ltx`. The server also accepts the old `auto` and `described` values and maps them to LTX Clean Plate. `crop_mode: "auto"` selects the mask bounds. The optional `prompt` describes the empty scene.
+For alpha-guided crop, set `crop_mode` to `"alpha"` and optionally provide `mask_pattern`. For manual crop, set `crop_mode` to `"manual"` and provide `roi` as `[left, top, right, bottom]` in source-relative pixels with exclusive right and bottom. Both modes accept `context_padding` in source pixels.
 
-The result includes the adapter’s `model_id`, the full-resolution `output_pattern`, a binary `support_pattern`, the processing rectangle, and the temporal window count. The output EXR preserves Source alpha, auxiliary channels, format and HDR values outside the mask. Nuke uses the binary support to copy the already feathered RGB over the live Source, preserving the original pixels outside the edit even across color-space transforms. The default prompt and custom prompts use a cache keyed by encoder and text after their first use.
+The result includes `output_pattern`, `source_size`, `processing_roi`, `content_size`, `canvas`, and the number of temporal windows. The published sequence is lossless FLOAT RGB EXR. Legacy masked requests using `crop_mode: "auto"` retain the current full-frame default.

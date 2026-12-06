@@ -89,10 +89,10 @@ class PointEditor:
             if not match:
                 continue
             # Hiding this widget would also hide its interactive Viewer handle.
-            field.setFixedHeight(0)
+            field.setFixedSize(0, 0)
             label_text = f"Point {int(match[1]) + 1}"
             if label_text in labels:
-                labels[label_text].setFixedHeight(0)
+                labels[label_text].setFixedSize(0, 0)
             self.viewer_rows_compacted = True
 
     def _checked(self, callback):

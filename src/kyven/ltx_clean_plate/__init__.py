@@ -1,1 +1,1 @@
-"""Temporal clean plate generation and native-resolution masked compositing."""
+"""Temporal full-frame clean plate generation."""

@@ -34,7 +34,7 @@ Source outside the final blend alpha. Old RGB patches use the legacy graph until
 Frame-dependent file checks enable paired patches, including after cache reconnect
 and script reopen. Missing partners fall back to the readable legacy branch.
 
-`Create Base Result Read` reads the base cache; a Write connected to the Group
+`Create Result Read` reads the base cache; a Write connected to the Group
 saves the selected live look. Artists must generate again after changing inference
 inputs, prompt, seed, working resolution or crop. The resolution dropdown maps to
 the existing numeric pixel field: Mage offers 256-preview through 2048, FLUX through
@@ -65,4 +65,4 @@ OOM retry and CPU inference remain available. Core LaMa/SAM/Refine profiles are 
 
 - [DLSS5 Color Matcher source](https://github.com/Strix-3D/ComfyUI-DLSS5-Enhancer-v15/blob/main/nodes.py)
 - [Official Mage native resolution range](https://github.com/microsoft/Mage/blob/main/mage_flow/README.md)
-- [Mage artist guide](../MAGE_FILL.md)
+- [Generative Fill artist guide](../GENERATIVE_FILL.md)

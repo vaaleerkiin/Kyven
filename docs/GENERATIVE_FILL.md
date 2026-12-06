@@ -1,7 +1,7 @@
 # Generative Fill
 
 [Documentation home](README.md) · [Visual guide](NODES.md#generative-fill) ·
-[Nuke workflow](NUKE.md) · [Mage details](MAGE_FILL.md) · [Troubleshooting](TROUBLESHOOTING.md)
+[Nuke workflow](NUKE.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
 **Kyven Generative Fill edits a masked region using a text instruction.** Remove,
 add, replace or modify content with **Nodes > Kyven > Generative Fill**. The native
@@ -15,6 +15,8 @@ inference service is required.
 [View the full reference board](images/nodes/generative-fill.png)
 
 *Actual Mage-Flow Edit Turbo Q6 generation. [Raw images and settings](EXAMPLES.md#generative-fill).*
+
+For masked edits that use neighboring frames, see [MiniMax H3 Inpaint](MINIMAX_INPAINT.md).
 
 ## Choose a backend
 
@@ -42,23 +44,23 @@ from normal selection; its catalog entry remains for managing existing installs.
 3. Enter Prompt, for example `Remove the vase and continue the wall and floor`.
    English and Russian work; non-Latin image prompts are translated locally.
    **Improve Prompt** and **Restore Original** are optional text actions.
-4. Set **Cache Folder**, **Fill Name** and **Version**. Start with **Processing
-   Resolution 512**, then **Generate Current Frame**.
+4. Set **Cache Folder**, **Cache Name** and **Version**. Start with **Processing
+   Resolution 512**, then **Process Current Frame**.
 5. Inspect **Result**, **Difference** and the mask edge. Change seed, instruction,
    mask or context and generate again.
 6. For a sequence, switch **Frame Scope** to **Frame Range**. Choose **Global**
    for project bounds, **Input** for the Source range, or **Custom** for a test
-   interval. Click **Generate Frame Range** and review the edit in motion.
+   interval. Click **Process Frame Range** and review the edit in motion.
 
 Mage's verified download is about 7.69 GB, plus extracted runtime/Python files;
 allow roughly 12 GB for the bundle/executables, plus packages. Installing Mage
 alone does not install PyTorch, SAM or FLUX. The distilled FLUX bundle is about
 10.83 GB and uses a separate environment. Artifacts are revision-pinned and
-size/SHA-256 verified. See [Mage setup](MAGE_FILL.md).
+size/SHA-256 verified.
 
-Optional CLI setup: `install.cmd -Model mage-flow-edit-turbo-q6` for Mage, or
-`.venv/Scripts/python.exe scripts/setup_generative_fill.py --download-models`
-for distilled FLUX.
+For terminal setup, choose **14** for Mage or **12** for FLUX in `install.cmd`.
+You can also run `install.cmd -Model mage-flow-edit-turbo-q6` or
+`install.cmd -Model flux2-klein-4b-q4-lanpaint`.
 
 ## Crop and processing resolution
 
@@ -70,6 +72,17 @@ Nuke aligns a smaller mask format to Source coordinates without rescaling it.
 **Processing Resolution** caps the crop with aspect-preserving resizing and
 padding. Downsampling keeps single-pixel mask details selected for inference.
 The patch is scaled back to its original position in the full Source format.
+
+Mage enables **Auto Crop Small Additions** in **auto** mode. For an explicit
+addition such as “Add a small key”, it compares the longest side of the
+selection with the longest side of the padded crop. At one quarter or less,
+Mage centers a crop about 2.1 times the selection's longest side, keeps at least
+64 source pixels of scene where available, and shifts the crop inside the image
+at frame edges. Small crops can be enlarged to 512
+model pixels, within the selected Processing Resolution. The artist alpha
+still controls the composite. Turn the option off to give a small object
+more scene context, for example when it needs a distant reflection.
+
 **Show Model Context** outlines the crop on Source in the Nuke Viewer and shows its dimensions,
 the planned model canvas and, for Mage, the reference limit. It outlines a distinct
 detail crop in orange when one is planned. It uses the same cached
@@ -152,8 +165,11 @@ The FLUX patch carries the sampled region in its coverage channel, so increasing
 Grow or Blur cannot expose decoded pixels outside that region.
 
 Use Match Luminance 0 with Match Chroma above 0 to match color while retaining
-generated brightness. Off or strength 0 compares the generated color. Details and the
-ComfyUI Lab reference are in [Mage live controls](MAGE_FILL.md#responsive-lab-color-match).
+generated brightness. Off or strength 0 compares the generated color. The fit uses Reinhard mean and standard deviation transfer in D65 Lab. For
+removals with suitable nearby context, it compares generated samples just inside
+the matte with Source just outside it. The correction fades away from the seam.
+With insufficient clean context, the patch keeps its generated colors.
+[Lab implementation reference](https://github.com/Strix-3D/ComfyUI-DLSS5-Enhancer-v15/blob/main/nodes.py)
 Legacy CLI requests retain worker color matching and Seamless Blend.
 
 ## Outputs and cache
@@ -180,9 +196,9 @@ Generate once to refresh existing nodes and their input snapshots. Use
 Use a normal Nuke Write on the Group to save its final color-managed output and
 preserved channels rather than treating a cached PNG as a complete float/AOV render.
 
-Public results are `<Cache Folder>/<Fill Name>/<Version>/<Fill Name>_<Version>.%04d.png`.
+Public results are `<Cache Folder>/<Cache Name>/<Version>/<Cache Name>_<Version>.%04d.png`.
 Private inputs, masks, patches and manifests remain under `_kyven_work/`.
-**Create Base Result Read** opens the cache before live look adjustments;
+**Create Result Read** opens the cache before live look adjustments;
 Write the Group to save the selected Lab/edge look. **Refresh Frames** after upstream edits,
 then Generate again. Cache identity includes inputs, prompt, seed, crop, solver
 settings and pinned model. Range frames are generated independently; there is no
@@ -218,15 +234,16 @@ but a lightweight CPU smoke test is not a full-size quality/performance benchmar
 
 Qwen text encoding runs on CPU and image stages use staged GPU execution. When
 the runtime reports a memory limit and a smaller working canvas is available,
-the default retries once and reports the reduced size. A second failure returns
-a recoverable error. Cancel, timeout or unload terminates
+the default retries once and reports the reduced size. Mage retries at half the
+requested side, bounded to 256–512 px. If the high-resolution detail pass runs out
+of memory after the draft completes, it can return the draft. A second failure
+returns a recoverable error. Cancel, timeout or unload terminates
 the private worker; successful workers stay resident. Logs are under
 `.runtime/mage-fill/` or `.runtime/generative-fill/` for the selected backend.
 
 ## Measured qualification
 
-[Mage qualification](MAGE_FILL.md#qualification) records installation, Nuke
-save/reopen and measured generation. Six tasks on one street frame with two seeds
+Six tasks on one street frame with two seeds
 each, at a maximum 512-pixel crop side, gave median image-generation times of
 12.35 s for Mage and 30.96 s for distilled FLUX. These compare complete backends,
 not equalized kernels; device memory measurements include other applications.
@@ -243,6 +260,23 @@ quality guarantee or a fresh comparison at today's 512-pixel Nuke default.
 Native Nuke graph checks also covered cached patches, HDR/negative Source values,
 alpha, masks, alignment and reopen without invoking full image inference.
 
+A fresh Mage installation in a path containing spaces and Cyrillic reused the
+verified weights and completed a masked generation without PyTorch. Terminal
+Nuke 16 checks covered authenticated generation, script save/reopen and a PNG
+render. Four cached patch looks rendered in 0.22–0.25 s each, including PNG output.
+
+Run a local stills suite with
+`python scripts/benchmark_generative_fill.py --suite cases.json --output-dir outputs --device cuda`.
+The manifest is an array of cases. Each case declares `name`, `source`,
+`mask`, and `fill` (including `prompt`). Optional fields include
+`reference` for the clean plate, `context_padding` and `crop_mode`.
+Set `enhance` to `text` or `image` to run Improve Prompt before generation.
+Reports include the returned wording and whether the helper used the image.
+File paths resolve relative to the manifest. Each report records the planned
+crop, actual inference sizes, exact preservation outside the mask, and RGB
+and texture error against the clean plate when provided. Review the rendered
+frames to assess continuity, readability, and whether the edit follows the prompt.
+
 ## CLI and API
 
 `kyven generative-fill --request request.json --models-dir models` accepts absolute
@@ -257,9 +291,13 @@ paths, crop/mask settings, a model ID and a `fill` settings object:
   "context_padding": 256,
   "mask_grow": 0,
   "edge_softness": 4,
-  "fill": {"prompt": "Add a blue ceramic vase", "seed": 42, "working_size": 512}
+  "fill": {"prompt": "Add a blue ceramic vase", "seed": 42, "working_size": 512,
+           "mage_focus_small_additions": true}
 }
 ```
+
+Existing API requests use their original crop. Set `fill.mage_focus_small_additions`
+to `true` for the Nuke Auto Crop Small Additions behavior.
 
 Request/API model fallback remains distilled FLUX if no model is specified; it
 does not read Nuke's saved model default. HTTP routes are
@@ -285,5 +323,5 @@ Base appears only on existing legacy nodes. Early Z-Image IDs
 migrate to distilled Klein, invalidating old inference identity without deleting
 renders. Follow WAFT's separate update procedure for that standalone plugin.
 
-Generate Frame Range evaluates animated settings on each output frame, including the prompt, seed,
+Process Frame Range evaluates animated settings on each output frame, including the prompt, seed,
 mask expansion, context padding, mask overlap, inference steps and Manual ROI. The playhead can stay in place.

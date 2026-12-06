@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import webbrowser
+from html import escape
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,13 @@ def logo_markup() -> str:
     # a broken-document icon for a file:// URI on Windows.
     logo_path = LOGO_PATH.resolve().as_posix()
     return f'<a href="{PROJECT_URL}" title="Open Kyven on GitHub"><img src="{logo_path}" width="28" height="28"></a>'
+
+
+def title_markup(title: str, detail: str = "") -> str:
+    text = f'<font size="5" color="#dce9f2"><b>KYVEN / {escape(title.upper())}</b></font>'
+    if detail:
+        text += f'<br><font color="#91a3b0">{escape(detail)}</font>'
+    return text
 
 
 def compact_header(node: Any, nuke: Any) -> None:

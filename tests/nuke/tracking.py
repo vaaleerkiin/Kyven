@@ -13,7 +13,7 @@ from kyven_nuke import tracking_node as tracking
 
 def check_cache_button_layout(node):
     names = [knob.name() for knob in node.allKnobs()]
-    start = names.index("analyze_forward") + 1
+    start = names.index("new_cache_version") + 1
     assert names[start:start + 2] == ["cache_frames", "refresh_frames"]
     assert node["cache_frames"].getFlag(nuke.STARTLINE)
     assert not node["refresh_frames"].getFlag(nuke.STARTLINE)
@@ -27,8 +27,8 @@ source["selected"].setValue(True)
 planar = tracking.create_planar_tracker()
 check_cache_button_layout(planar)
 sections = [k.name() for k in planar.allKnobs() if k.name().endswith("_section")]
-assert sections[:7] == ["model_section", "guide_section", "range_section", "shape_editor_section",
-                        "native_section", "cache_section", "status_section"]
+assert sections[:8] == ["model_section", "guide_section", "roi_section", "shape_editor_section",
+                        "native_section", "range_section", "cache_section", "status_section"]
 assert planar["auto_fit_mask"].getFlag(nuke.STARTLINE)
 assert planar["status"].getFlag(nuke.READ_ONLY)
 panel = [k.name() for k in planar.allKnobs()]

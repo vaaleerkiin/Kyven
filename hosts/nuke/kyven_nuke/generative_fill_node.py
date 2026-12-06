@@ -109,6 +109,8 @@ def upgrade_selected_generative_fill_node() -> None:
         return
     node = selected[0]
     _ensure_fill_graph(node)
+    from .panel_layout import apply
+    apply(node)
     node["knobChanged"].setValue("kyven_nuke.generative_fill_node.knob_changed()")
     _set_status(str(node.fullName()),
                 "Controls updated; caches preserved. Generate once to prepare live Lab and edge controls."
@@ -151,6 +153,8 @@ def _ensure_model_control(node: Any) -> None:
         if name in node.knobs():
             node[name].setVisible(False)
     mage = _model_id(node) == MAGE_PROVIDER_ID
+    if "mage_focus_small_additions" in node.knobs():
+        node["mage_focus_small_additions"].setVisible(mage and node["crop_mode"].value() == "auto")
     if "flux_background_guide" not in node.knobs():
         background = _nuke().Boolean_Knob("flux_background_guide", "Reconstruct Background First")
         node.addKnob(background)
@@ -291,7 +295,7 @@ def _ensure_model_control(node: Any) -> None:
                 _place_knob_after(node, name, anchor)
         if "fill_color_section" in node.knobs():
             node["fill_color_section"].setVisible(False)
-    for name, label in (("process_frame", "Generate Current Frame"), ("process_range", "Generate Frame Range")):
+    for name, label in (("process_frame", "Process Current Frame"), ("process_range", "Process Frame Range")):
         if name in node.knobs():
             node[name].setLabel(label)
     if "model_help" in node.knobs():
@@ -385,6 +389,11 @@ def _payload(node: Any, *args: Any, frame: int | None = None) -> dict[str, Any]:
         payload["mask_grow"] = 0
         payload["fill"]["mask_overlap"] = 0
     if payload["model_id"] == MAGE_PROVIDER_ID:
+        from kyven.generative_fill.prompts import is_standalone_addition
+
+        if (payload["crop_mode"] == "auto" and value("mage_focus_small_additions", False)
+                and is_standalone_addition(payload["fill"]["prompt"])):
+            payload["fill"]["mage_focus_small_additions"] = True
         payload["mask_grow"] = 0
         payload["mask_threshold"] = 0
         payload["preprocess_mask"] = True
@@ -549,6 +558,7 @@ def knob_changed() -> None:
         editor = node["fill_prompt_editor"].getObject()
         if editor is not None:
             editor.updateValue()
+        context.request_refresh(node)
         return
     from kyven_nuke.input_cache import scope_changed
     if scope_changed(node, knob):
@@ -556,7 +566,7 @@ def knob_changed() -> None:
     if knob == "show_fill_context":
         context.toggle_preview()
         return
-    if knob in {"context_padding", "fill_mage_detail_pass"}:
+    if knob in {"context_padding", "mage_focus_small_additions", "fill_mage_detail_pass", "prompt"}:
         context.request_refresh(node)
     elif knob in context.SETTINGS:
         context.hide_preview(node)
@@ -588,6 +598,9 @@ def knob_changed() -> None:
         _clamp_bbox_knob(node, "processing_roi", inpaint_node.SOURCE_INPUT)
     node["processing_roi"].setVisible(node["crop_mode"].value() == "manual")
     node["context_padding"].setVisible(node["crop_mode"].value() == "auto")
+    if knob == "crop_mode" and "mage_focus_small_additions" in node.knobs():
+        node["mage_focus_small_additions"].setVisible(_model_id(node) == MAGE_PROVIDER_ID
+                                                     and node["crop_mode"].value() == "auto")
     if knob == "fill_color_mode":
         node["fill_color_match"].setEnabled(node["fill_color_mode"].value() != "Off")
         if "fill_color_radius" in node.knobs():
@@ -595,9 +608,9 @@ def knob_changed() -> None:
     if knob in {"fill_blend_margin", "fill_mask_overlap", "fill_expand_sampling", "edge_softness", "fill_color_mode",
                 "fill_color_match", "fill_color_radius", "context_padding", "working_size",
                 "prompt", "seed", "steps", "mask_threshold", "invert_mask", "mask_grow",
-                "fill_mage_detail_pass", "fill_mage_detail_strength", "flux_background_guide",
+                "mage_focus_small_additions", "fill_mage_detail_pass", "fill_mage_detail_strength", "flux_background_guide",
                 "crop_mode", "processing_roi", "in_colorspace", "profile"}:
-        _set_status(str(node.fullName()), "Fill settings changed. Generate Current Frame to update the cached result.")
+        _set_status(str(node.fullName()), "Fill settings changed. Process Current Frame to update the cached result.")
     if knob == "in_colorspace":
         inpaint_node._configure_color_io(node)
     if knob in {"cache_root", "inpaint_name", "cache_version"}:
@@ -714,20 +727,19 @@ def create_generative_fill_node() -> Any:
     from kyven.generative_fill.prompts import DEFAULT_SYSTEM_PROMPT
     from kyven_nuke.preferences import default_model_index
     nuke = _nuke()
-    node = inpaint_node.create_inpaint_node()
+    node = inpaint_node.create_inpaint_node(for_fill=True)
     node["knobChanged"].setValue("")
     node.setName("KyvenGenerativeFill")
     node["kyven"].setLabel("Generative Fill")
-    node["kyven_title"].setValue('<font size="5"><b>KYVEN / GENERATIVE FILL</b></font><br>Mage / FLUX Generative Fill')
     node["model"].setValues(list(MODEL_LABELS))
     node["model"].setValue(default_model_index("generative_fill", MODEL_IDS))
     node["model"].setEnabled(True)
-    node["model_help"].setValue("Connect Source and Mask, enter an edit, then Generate Current Frame. Install / Repair Model prepares the selected backend.")
+    node["model_help"].setValue("Connect Source and Mask, enter an edit, then Process Current Frame. Install / Repair Model prepares the selected backend.")
     node["mask_help"].setValue("White alpha selects edits. Model Grow affects generation only; the original mask limits the result.")
     node["output_help"].setValue("Result keeps Source alpha and channels. RGB outside the input mask comes from the original Nuke Source.")
     node["roi_help"].setValue("Auto crops to the mask plus Context Padding. Working Size limits GPU memory; the patch returns at Source resolution.")
-    node["inpaint_name"].setValue("generative_fill")
-    node["inpaint_name"].setLabel("Fill Name")
+    node["inpaint_name"].setValue(node.name())
+    node["inpaint_name"].setLabel("Cache Name")
     for name in ("refresh_models", "quality_mode", "refinement_steps", "refinement_strength",
                  "refinement_scales", "refinement_help", "preprocess_mask", "live_mode",
                  "live_interval", "live_help"):
@@ -759,9 +771,9 @@ def create_generative_fill_node() -> Any:
     original = nuke.String_Knob("original_prompt", "Original Prompt")
     original.setVisible(False)
     node.addKnob(original)
-    node["process_frame"].setLabel("Generate Current Frame")
+    node["process_frame"].setLabel("Process Current Frame")
     node["process_frame"].setValue("kyven_nuke.generative_fill_node.process_current_frame()")
-    node["process_range"].setLabel("Generate Frame Range")
+    node["process_range"].setLabel("Process Frame Range")
     node["process_range"].setValue("kyven_nuke.generative_fill_node.process_frame_range()")
 
     node.addKnob(nuke.Tab_Knob("advanced", "Advanced"))
@@ -863,4 +875,6 @@ def create_generative_fill_node() -> Any:
     post.ensure_controls(node, _model_id(node) == MAGE_PROVIDER_ID)
     node["output_mode"].setValue(0)
     node["knobChanged"].setValue("kyven_nuke.generative_fill_node.knob_changed()")
+    from .panel_layout import apply
+    apply(node)
     return node

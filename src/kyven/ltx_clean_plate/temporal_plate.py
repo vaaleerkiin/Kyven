@@ -40,11 +40,12 @@ def _scratch_array(folder, shape, dtype):
 
 
 class TemporalPlate:
-    def __init__(self, matcher, base, scratch):
+    def __init__(self, matcher, base, scratch, *, mask_pattern=None):
         self.matcher = matcher
         self.cv = matcher.cv
         self.base = base
         self.scratch = scratch
+        self.mask_pattern = str(mask_pattern) if mask_pattern is not None else None
         self.groups = defaultdict(list)
         for frame, group in matcher.groups.items():
             self.groups[group].append(frame)
@@ -88,14 +89,19 @@ class TemporalPlate:
             for index, frame in enumerate(selected):
                 self.matcher.token.raise_if_cancelled()
                 transform = self._to_anchor(frame)
-                rgb = _rgb(images.read_exr(self.base["output_pattern"] % frame)[1], np.s_[:, :])
-                covered = images.read_exr(self.base["support_pattern"] % frame)[1]["A"] > 0
+                header, channels = images.read_exr(self.base["output_pattern"] % frame)
+                mask_path = self.mask_pattern % frame if self.mask_pattern else None
+                coverage = images.mask_frame(mask_path, header, channels)
+                rgb = _rgb(channels, np.s_[:, :])
                 finite = np.isfinite(rgb).all(axis=2)
-                clear = cv.erode((finite & ~covered).astype(np.uint8), np.ones((3, 3), np.uint8))
+                clear = cv.erode((finite & (coverage == 0)).astype(np.uint8), np.ones((3, 3), np.uint8))
+                # The cached RGB already includes the matte. A fractional pixel
+                # still contains foreground and cannot serve as a clean donor.
+                unmixed = finite & ((coverage == 0) | (coverage == 1))
                 rgb[~finite] = 0
                 samples[index] = cv.warpPerspective(rgb, transform, self.size)
-                inside = cv.warpPerspective(finite.astype(np.float32), transform, self.size) > .999
-                exposed = cv.warpPerspective(clear.astype(np.float32), transform, self.size) > .999
+                inside = cv.warpPerspective(unmixed.astype(np.float32), transform, self.size) == 1
+                exposed = cv.warpPerspective(clear.astype(np.float32), transform, self.size) == 1
                 kind[index] = inside.astype(np.uint8) + exposed * np.uint8(2 if frame in clear_frames else 1)
             # Keep full-resolution scene-linear samples. Only a strip of the temporal
             # stack is sorted in RAM, even for an uncropped 4K plate.

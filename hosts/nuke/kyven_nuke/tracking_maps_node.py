@@ -58,9 +58,8 @@ def _range_controls(node, source, cache=False):
     _button(node, "set_reference", "Set Reference to Current")
     if cache:
         tracking._section(node, "cache_section", "CACHE")
-        tracking._knob(node, nuke.File_Knob("map_cache", "Cache Folder"), "")
-        tracking._knob(node, nuke.String_Knob("track_name", "Name"), node.name())
-        tracking._knob(node, nuke.String_Knob("cache_version", "Version"), "v001")
+        from .node import _ensure_artist_cache_fields
+        _ensure_artist_cache_fields(node, name_field="track_name", folder_field="map_cache")
     node.addKnob(nuke.Text_Knob("status", "Status", "Ready"))
 
 
@@ -74,6 +73,8 @@ def _range(node):
 
 def _finish(node, source):
     node.setInput(0, source)
+    from .panel_layout import apply
+    apply(node)
     if nuke.GUI:
         nuke.show(node)
     return node

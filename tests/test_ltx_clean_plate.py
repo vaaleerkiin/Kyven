@@ -65,49 +65,127 @@ def shot(tmp_path, monkeypatch):
     return payload, CleanPlateService(registry, models), calls
 
 
-@pytest.mark.parametrize("mode", ["full", "auto"])
-def test_native_masked_rgb_and_hdr_plate(shot, mode):
+def test_native_full_rgb_ignores_legacy_mask_and_padding(shot):
     payload, service, calls = shot
-    req = CleanPlateRequest.from_payload({**payload, "crop_mode": mode, "plate_match": 0})
+    req = CleanPlateRequest.from_payload({**payload, "crop_mode": "auto", "plate_match": 1,
+                                          "color_match": False})
     result = service.run(req, CancellationToken())
-    assert result["processing_roi"] == ([4, 9, 27, 22] if mode == "auto" else [0, 0, 99, 73])
+    assert result["processing_roi"] == [0, 0, 99, 73]
+    assert result["content_size"] == [99, 73] and result["canvas"] == [128, 96]
+    assert req.working_sizes((2048, 1080)) == ((2048, 1080), (2048, 1088))
+    assert req.working_sizes((2160, 3840)) == ((2160, 3840), (2176, 3840))
+    assert "support_pattern" not in result and "mask_pattern" not in calls[0]
     assert calls[0]["temporal_overlap"] == .5 and calls[0]["window"] == 49
     for frame in (1001, 1002, 1003):
-        head, src = images.read_exr(payload["source_pattern"] % frame)
+        head, _ = images.read_exr(payload["source_pattern"] % frame)
         new_head, out = images.read_exr(result["output_pattern"] % frame)
-        mask = images.read_exr(payload["mask_pattern"] % frame)[1]["A"]
-        support = images.read_exr(result["support_pattern"] % frame)[1]["A"]
-        assert np.array_equal(support, mask > 0) and set(src) == set(out)
         assert np.array_equal(head["dataWindow"], new_head["dataWindow"]) and new_head["pixelAspectRatio"] == 1.5
-        for key in ("R", "G", "B"):
-            assert out[key].dtype == src[key].dtype
-            assert out[key][mask == 0].tobytes() == src[key][mask == 0].tobytes()
-            linear = ((.5 + .055) / 1.055) ** 2.4
-            np.testing.assert_allclose(out[key][mask > 0], (src[key] * (1-mask) + linear*mask)[mask > 0],
-                                       rtol=.001, atol=1e-6)
-        assert out["A"].tobytes() == src["A"].tobytes() and out["depth.Z"].tobytes() == src["depth.Z"].tobytes()
+        assert set(out) == set("RGB")
+        for key in "RGB":
+            assert out[key].dtype == np.float32
+            np.testing.assert_allclose(out[key], ((.5 + .055) / 1.055) ** 2.4)
     assert service.run(req, CancellationToken())["cached"] and len(calls) == 1
 
 
-def test_source_matching_reuses_generation_and_preserves_original_exrs(shot):
+@pytest.mark.parametrize(("options", "roi"), [
+    ({"crop_mode": "alpha"}, [4, 9, 27, 22]),
+    ({"crop_mode": "manual", "roi": [10, 20, 40, 50]}, [7, 17, 43, 53]),
+])
+def test_native_crop_uses_one_rectangle_and_writes_its_source_position(shot, options, roi):
     payload, service, calls = shot
-    raw = service.run(CleanPlateRequest.from_payload({**payload, "plate_match": 0}), CancellationToken())
-    matched = service.run(CleanPlateRequest.from_payload(payload), CancellationToken())
-    assert matched["generation_cached"] and matched["generation_cache_key"] == raw["cache_key"]
-    assert matched["generation_output_pattern"] == raw["output_pattern"] and matched["plate_match"] == 1
-    assert not matched["cached"] and matched["output_pattern"] != raw["output_pattern"]
+    result = service.run(CleanPlateRequest.from_payload({**payload, **options, "color_match": False}),
+                         CancellationToken())
+    l, t, r, b = roi
+    assert result["processing_roi"] == calls[0]["processing_roi"] == roi
+    assert result["content_size"] == [r-l, b-t] and "mask_pattern" not in calls[0]
     for frame in (1001, 1002, 1003):
-        _, src = images.read_exr(payload["source_pattern"] % frame)
-        _, out = images.read_exr(matched["output_pattern"] % frame)
-        _, mask = images.read_exr(payload["mask_pattern"] % frame)
-        for key in src:
-            selected = mask["A"] == 0 if key in "RGB" else np.ones(mask["A"].shape, bool)
-            assert src[key][selected].tobytes() == out[key][selected].tobytes()
-        assert Path(matched["support_pattern"] % frame).read_bytes() == Path(raw["support_pattern"] % frame).read_bytes()
-    assert Path(matched["output_pattern"] % 1003).read_bytes() == Path(raw["output_pattern"] % 1003).read_bytes()
-    half = service.run(CleanPlateRequest.from_payload({**payload, "plate_match": .5}), CancellationToken())
-    assert half["cache_key"] != matched["cache_key"] and half["generation_cached"]
-    assert service.run(CleanPlateRequest.from_payload(payload), CancellationToken())["cached"] and len(calls) == 1
+        with exr.File(result["output_pattern"] % frame, separate_channels=True) as output:
+            assert np.array_equal(output.header()["dataWindow"], ((l-3, t+10), (r-4, b+9)))
+            assert np.array_equal(output.header()["displayWindow"], ((-3, 10), (95, 82)))
+            assert output.channels()["R"].pixels.shape == (b-t, r-l)
+
+
+def test_source_color_match_recovers_a_smooth_rgb_shift(shot, monkeypatch):
+    payload, service, _ = shot
+    rng = np.random.default_rng(42)
+    reference = rng.uniform(.14, .72, (73, 99, 3)).astype(np.float32)
+    predicted = reference * 1.04 + .055
+    predicted[26:39, 38:51] = .94
+    linear = ((reference + .055) / 1.055) ** 2.4
+    for f in (1001, 1002, 1003):
+        exr.File({}, dict(zip("RGB", np.moveaxis(linear, -1, 0).copy()))).write(payload["source_pattern"] % f)
+
+    def fake(_, job, __):
+        for f in (1001, 1002, 1003):
+            np.save(Path(job["stage"]) / f"rgb.{f:04d}.npy", predicted)
+        return {}
+
+    monkeypatch.setattr(service.registry.get(runtime.CLEAN_ID), "generate", fake)
+    raw = service.run(CleanPlateRequest.from_payload({**payload, "color_match": False}), CancellationToken())
+    matched = service.run(CleanPlateRequest.from_payload(payload), CancellationToken())
+    assert matched["cache_key"] != raw["cache_key"]
+    for result, threshold in ((raw, .04), (matched, .012)):
+        _, out = images.read_exr(result["output_pattern"] % 1002)
+        err = np.abs(out["R"][:20] - linear[:20, :, 0]).mean()
+        assert (err < threshold) == (result is matched)
+    assert out["R"][30, 45] > .65
+
+
+def test_clean_plate_aligns_shifted_rgb_before_publishing(shot, monkeypatch):
+    cv = pytest.importorskip("cv2")
+    payload, service, _ = shot
+    rng = np.random.default_rng(42)
+    reference = rng.uniform(.15, .75, (192, 256)).astype(np.float32)
+    reference = cv.GaussianBlur(reference, (0, 0), 1.2)
+    linear = ((reference + .055) / 1.055) ** 2.4
+    frames = (1001, 1002, 1003)
+    shifts = (0, 3, 7)
+    for frame in frames:
+        exr.File({}, dict.fromkeys("RGB", linear)).write(payload["source_pattern"] % frame)
+
+    def fake(_, job, __):
+        for frame, shift in zip(frames, shifts):
+            moved = cv.warpAffine(reference, np.float32([[1, 0, shift], [0, 1, 0]]),
+                                  (256, 192), borderMode=cv.BORDER_REFLECT_101)
+            moved[60:105, 70:120] = .8
+            rgb = np.repeat(moved[..., None], 3, axis=2)
+            np.save(Path(job["stage"]) / f"rgb.{frame:04d}.npy", rgb)
+        return {}
+
+    monkeypatch.setattr(service.registry.get(runtime.CLEAN_ID), "generate", fake)
+    request = CleanPlateRequest.from_payload({**payload, "color_match": False})
+    result = service.run(request, CancellationToken())
+    for frame in frames:
+        _, out = images.read_exr(result["output_pattern"] % frame)
+        np.testing.assert_allclose(out["R"][18:50, 25:-25], linear[18:50, 25:-25], atol=.004)
+        assert out["R"][80, 95] > .59
+    assert service.run(request, CancellationToken())["cached"]
+
+
+def test_texture_stabilization_follows_camera_motion_and_preserves_a_large_change():
+    cv = pytest.importorskip("cv2")
+    from kyven.ltx_clean_plate import stabilize
+
+    shape = (160, 224)
+    rng = np.random.default_rng(59)
+    guide = rng.integers(30, 210, size=shape, dtype=np.uint8)
+    guide = cv.GaussianBlur(guide, (0, 0), 1)
+    clean = guide.astype(np.float32) / 255
+    pattern = np.sin(np.arange(shape[1]) * 2).astype(np.float32)[None, :]
+    frames = []
+    for frame, flicker in enumerate((-.015, .015, -.015)):
+        shift = np.float32([[1, 0, 3 * (frame-1)], [0, 1, 0]])
+        source = cv.warpAffine(guide, shift, shape[::-1], borderMode=cv.BORDER_REFLECT_101)
+        rgb = cv.warpAffine(clean + flicker * pattern, shift, shape[::-1],
+                             borderMode=cv.BORDER_REFLECT_101)
+        if frame == 1:
+            rgb[60:100, 85:130] = .9
+        frames.append((frame, {}, source, dict.fromkeys("RGB", rgb)))
+    stabilized = list(stabilize.sequence(cv, frames))[1][2]["R"]
+    patch = np.s_[20:47, 22:-22]
+    original_error = np.abs(frames[1][3]["R"][patch] - clean[patch]).mean()
+    assert np.abs(stabilized[patch] - clean[patch]).mean() < .4 * original_error
+    np.testing.assert_array_equal(stabilized[72:88, 98:117], frames[1][3]["R"][72:88, 98:117])
 
 
 def test_removing_an_object_needs_no_typed_prompt(shot):
@@ -137,7 +215,7 @@ def test_legacy_requests_render_with_the_clean_plate_adapter(shot, last, legacy_
     assert service.run(CleanPlateRequest.from_payload(settings), CancellationToken())["cached"]
 
 
-def test_clean_plate_requires_its_own_model_for_a_nonempty_mask(shot, monkeypatch):
+def test_clean_plate_requires_its_own_model(shot, monkeypatch):
     payload, service, calls = shot
     service.registry.register("big-lama-native", lambda: pytest.fail("Clean Plate activated LaMa"))
 
@@ -159,20 +237,11 @@ def test_rejects_unknown_clean_plate_fill_method(shot, method):
     assert err.value.code == ErrorCode.INVALID_REQUEST
 
 
-@pytest.mark.parametrize("strength", [True, float("nan"), -1, 1.01, "1"])
-def test_invalid_plate_matching_strength(shot, strength):
+@pytest.mark.parametrize("value", [0, 1, None, "true"])
+def test_invalid_color_match(shot, value):
     payload, _, _ = shot
     with pytest.raises(KyvenError):
-        CleanPlateRequest.from_payload({**payload, "plate_match": strength})
-
-
-def test_empty_mask_without_any_model_preserves_original_files(shot, monkeypatch):
-    payload, service, calls = shot
-    req = CleanPlateRequest.from_payload({**payload, "first_frame": 1003})
-    monkeypatch.setattr(runtime, "configuration", lambda *a, **k: pytest.fail("Loaded weights for an empty mask"))
-    result = service.run(req, CancellationToken())
-    assert result["empty_mask"] and result["temporal_windows"] == 0 and not calls
-    assert Path(result["output_pattern"] % 1003).read_bytes() == Path(payload["source_pattern"] % 1003).read_bytes()
+        CleanPlateRequest.from_payload({**payload, "color_match": value})
 
 
 def test_worker_pads_reference_and_publishes_only_native_rgb(shot, tmp_path, monkeypatch):
@@ -254,7 +323,7 @@ def test_nuke_composite_connects_the_original_and_copies_only_covered_rgb(monkey
     types = ("Input", "Copy", "Write", "Read", "Switch", "OCIOColorSpace", "Output")
     nuke = SimpleNamespace(nodes=SimpleNamespace(**dict.fromkeys(types, create)))
     monkeypatch.setattr(host, "configure_color", Mock())
-    host._graph(nuke, MagicMock())
+    host._graph(nuke, MagicMock(), inpaint=True)
     copy = made["CleanCoveredRGB"]
     assert copy.inputs == [made["Source"], made["Clean709ToWorking"], made["CleanSupportRead"]]
     copy["maskChannelMask"].setValue.assert_called_once_with("rgba.alpha")
@@ -268,42 +337,32 @@ def test_nuke_composite_connects_the_original_and_copies_only_covered_rgb(monkey
         made[write]["compression"].setValue.assert_called_once_with("Zip (16 scanlines)")
 
 
-def test_embedded_alpha_and_cache_changes_even_in_full_frame_mode(shot):
+def test_cache_ignores_legacy_mask_and_respects_prompt(shot):
     payload, service, calls = shot
     req = CleanPlateRequest.from_payload(payload)
     original = service.run(req, CancellationToken())
-    path = payload["mask_pattern"] % 1001
-    header, chan = images.read_exr(path)
-    chan["A"][:] = .75
-    images.write_result(path, header, chan)
+    Path(payload["mask_pattern"] % 1001).unlink()
     changed = service.run(req, CancellationToken())
-    assert changed["cache_key"] != original["cache_key"]
-    embedded = service.run(CleanPlateRequest.from_payload({**payload, "mask_pattern": None}), CancellationToken())
-    assert not embedded["empty_mask"] and embedded["cache_key"] != changed["cache_key"]
+    assert changed["cached"] and changed["cache_key"] == original["cache_key"]
     prompt = service.run(CleanPlateRequest.from_payload({**payload, "prompt": "Empty street at dusk."}), CancellationToken())
     assert prompt["cache_key"] != changed["cache_key"]
-    assert calls[1]["conditioning_cache"] != calls[-1]["conditioning_cache"]
+    assert calls[0]["conditioning_cache"] != calls[1]["conditioning_cache"]
 
 
-@pytest.mark.parametrize("strength", [0, 1])
-def test_failed_retry_keeps_published_plate(shot, monkeypatch, strength):
+def test_failed_retry_keeps_published_plate(shot):
     payload, service, _ = shot
-    req = CleanPlateRequest.from_payload({**payload, "plate_match": strength})
+    req = CleanPlateRequest.from_payload(payload)
     result = service.run(req, CancellationToken())
     current = req.output_dir / result["cache_key"] / "current.json"
     first = json.loads(current.read_text())
-    Path(result["support_pattern"] % 1001).unlink()
+    Path(result["output_pattern"] % 1001).unlink()
 
     def cancel(*args):
         token = args[-1]
         token.cancel()
         token.raise_if_cancelled()
 
-    if strength:
-        from kyven.ltx_clean_plate import plate_match
-        monkeypatch.setattr(plate_match, "PlateMatcher", cancel)
-    else:
-        service.registry.get(runtime.CLEAN_ID).generate = cancel
+    service.registry.get(runtime.CLEAN_ID).generate = cancel
     with pytest.raises(KyvenError) as err:
         service.run(req, CancellationToken())
     assert err.value.code == ErrorCode.CANCELLED and json.loads(current.read_text()) == first

@@ -59,7 +59,7 @@ def refresh_project_color(nuke: Any) -> None:
                 configure_source_exports(nuke, group, ("KyvenSourceWrite", "KyvenVideoWrite"))
             elif kind.value() == "ltx_alpha":
                 configure_source_exports(nuke, group, ("KyvenSourceWrite",))
-            elif kind.value() in {"ltx_clean_plate", "ltx_inpaint"}:
+            elif kind.value() in {"ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"}:
                 from kyven_nuke.ltx_clean_plate_node import configure_color
                 configure_color(nuke, group)
             elif kind.value() == "refine":
@@ -70,6 +70,7 @@ def refresh_project_color(nuke: Any) -> None:
                     ensure_prompt_layout(group)
                 if "qwen_system_prompt" in group.knobs() and (
                     group.node("KyvenFillOutputBounds") is None or group.knob("fill_expand_sampling") is None
+                    or group.knob("mage_focus_small_additions") is None
                     or group["mask_section"].visible()
                 ):
                     from kyven_nuke.generative_fill_node import _ensure_fill_graph

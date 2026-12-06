@@ -296,6 +296,93 @@ def test_context_preview_uses_generation_region_without_loading_model(case):
     assert list(provider.calls[0][1].shape[::-1]) == preview["content_size"]
 
 
+def test_small_addition_uses_real_edge_crop_for_preview_worker_and_native_patches(case, tmp_path):
+    source, _, request, provider, registry = case
+    registry.register(MAGE_PROVIDER_ID, lambda: provider)
+    artist = np.zeros((80, 100), dtype=np.uint8)
+    artist[:9, 88:98] = 255
+    artist[10, 99] = 1
+    Image.fromarray(artist).save(request.mask)
+    model_mask = tmp_path / "model-mask.png"
+    model = np.zeros_like(artist)
+    model[1:8, 78:98] = 255
+    Image.fromarray(model).save(model_mask)
+    request = replace(request, provider_id=MAGE_PROVIDER_ID, context_padding=256, model_mask=model_mask,
+                      fill=replace(request.fill, prompt="Добавь ключ.", native_postprocess=True,
+                                   mage_focus_small_additions=True, working_size=512))
+    preview = preview_fill_context(request)
+    assert preview["focused_addition"] and preview["content_size"] == preview["working_size"] == [512, 512]
+    assert not registry.loaded_ids
+    service = InpaintService(registry)
+    result = service.run(request)
+    assert result.metadata["focused_addition"]
+    roi = result.metadata["processing_roi"]
+    assert roi == preview["processing_roi"]
+    box = tuple(roi[key] for key in ("x0", "y0", "x1", "y1"))
+    assert box == (36, 0, 100, 64)
+    cropped, selection = provider.calls[0]
+    assert cropped.fill.mage_focus_small_additions
+    np.testing.assert_array_equal(selection, model[:64, 36:])
+    np.testing.assert_array_equal(np.asarray(Image.open(request.mask_output)), artist)
+    np.testing.assert_array_equal(np.asarray(Image.open(result.output))[artist == 0], source[artist == 0])
+    expected = Image.new("L", (100, 80))
+    expected.paste(255, box)
+    for path in (request.patch_output, request.lab_output):
+        with Image.open(path) as patch:
+            assert patch.getchannel("A").tobytes() == expected.tobytes()
+    wide = replace(request, fill=replace(request.fill, mage_focus_small_additions=False))
+    assert "mage_focus_small_additions" not in wide.canonical()["fill"]
+    assert not service.run(wide).metadata.get("focused_addition")
+    assert provider.calls[1][1].shape == (80, 100)
+    assert service.run(request).metadata["cache_hit"] and len(provider.calls) == 2
+    with Image.open(request.patch_output) as restored:
+        assert restored.getchannel("A").tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize(("provider_id", "mode", "prompt"), [
+    (MAGE_PROVIDER_ID, "auto", "Remove the key."),
+    (MAGE_PROVIDER_ID, "auto", "Replace the key with a coin."),
+    (MAGE_PROVIDER_ID, "auto", "Add a key and remove the coin."),
+    (MAGE_PROVIDER_ID, "auto", "Удали ключ и добавь монету."),
+    (MAGE_PROVIDER_ID, "auto", "A small key."),
+    (MAGE_PROVIDER_ID, "manual", "Add a key."),
+    (MAGE_PROVIDER_ID, "full", "Add a key."),
+    (PROVIDER_ID, "auto", "Add a key."),
+])
+def test_small_addition_toggle_preserves_other_paths_and_cache_keys(case, provider_id, mode, prompt):
+    from kyven.segment.models import BoxPrompt
+
+    _, _, request, _, _ = case
+    legacy = replace(request, provider_id=provider_id, crop_mode=mode, context_padding=256,
+                     roi=BoxPrompt(20, 10, 90, 75) if mode == "manual" else None,
+                     fill=replace(request.fill, prompt=prompt, native_postprocess=True))
+    enabled = replace(legacy, fill=replace(legacy.fill, mage_focus_small_additions=True))
+    assert enabled.canonical() == legacy.canonical()
+    assert preview_fill_context(enabled) == preview_fill_context(legacy)
+    assert not preview_fill_context(enabled).get("focused_addition")
+
+
+def test_small_addition_threshold_and_resampling():
+    from kyven.generative_fill.canvas import small_addition_crop
+
+    assert small_addition_crop((662, 560), (256, 256, 406, 417)) == (162, 167, 500, 505)
+    assert small_addition_crop((553, 383), (186, 128, 365, 215)) is None
+    assert small_addition_crop((400, 300), (20, 20, 120, 35)) == (0, 0, 210, 210)
+    assert small_addition_crop((400, 300), (20, 20, 121, 35)) is None
+    assert small_addition_crop((60, 25), (55, 24, 56, 25)) is None
+    assert list(fill_canvases((97, 63), 2048, True, focused_addition=True)) == [
+        ((512, 333), (512, 336)), ((256, 166), (256, 176))]
+    assert next(fill_canvases((97, 63), 256, False, focused_addition=True))[0] == (256, 166)
+    thin = Image.new("L", (9, 7))
+    thin.putpixel((8, 6), 255)
+    up = resize_mask_coverage(thin, (28, 19))
+    np.testing.assert_array_equal(up, np.asarray(thin.resize((28, 19), Image.Resampling.NEAREST)) > 0)
+    mixed = resize_mask_coverage(thin, (21, 2))
+    assert mixed[-1, -1] and not mixed[0].any()
+    with pytest.raises(KyvenError):
+        FillSettings.from_payload({"prompt": "Add a key", "mage_focus_small_additions": "true"})
+
+
 @pytest.mark.parametrize("provider_id", [MAGE_PROVIDER_ID, PROVIDER_ID])
 def test_native_result_mask_controls_reuse_the_same_generation(case, provider_id):
     _, _, request, provider, registry = case
@@ -481,7 +568,11 @@ def test_mask_reduction_preserves_single_pixel_and_retry_reduces_actual_canvas()
     assert len(list(fill_canvases((240, 127), 2048, True))) == 1
 
 
-def test_mage_retries_reported_device_budget_failure(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("focused", "expected"), [
+    (False, [(352, 128), (256, 96)]),
+    (True, [(512, 192), (256, 96)]),
+])
+def test_mage_retries_reported_device_budget_failure(monkeypatch, tmp_path, focused, expected):
     from kyven.resources.generative_fill import mage_worker
 
     source, mask, output = (tmp_path / name for name in ("source.png", "mask.png", "out.png"))
@@ -503,9 +594,10 @@ def test_mage_retries_reported_device_budget_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "run", run)
     response = runtime.fill({
         "source": source, "mask": mask, "output": output,
-        "settings": asdict(FillSettings(prompt="Remove", working_size=2048)),
+        "settings": asdict(FillSettings(prompt="Add a key" if focused else "Remove", working_size=2048,
+                                        mage_focus_small_additions=focused)),
     })
-    assert attempts == [(352, 128), (256, 96)]
+    assert attempts == expected
     assert response["metadata"]["oom_retried"]
     with Image.open(output) as image:
         assert image.size == (350, 127)

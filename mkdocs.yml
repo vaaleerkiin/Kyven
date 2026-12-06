@@ -1,5 +1,5 @@
 site_name: Kyven Tools
-site_description: Local AI tools for Foundry Nuke, including LTX Alpha Gen, LTX Clean Plate and LTX Inpaint (Beta). Real shots, node guides and installation.
+site_description: Local AI tools for Foundry Nuke. Node guides, installation, and real examples for mattes, cleanup, masked edits and tracking.
 site_url: https://vaaleerkiin.github.io/Kyven/
 repo_url: https://github.com/vaaleerkiin/Kyven
 repo_name: vaaleerkiin/Kyven
@@ -69,19 +69,20 @@ nav:
       - Documentation: guide.md
       - Installation: INSTALLATION.md
       - Nuke workflow: NUKE.md
-      - Choose a tool: NODES.md
-      - Examples and settings: EXAMPLES.md
       - Troubleshooting: TROUBLESHOOTING.md
+      - Examples and settings: EXAMPLES.md
+      - Node panel comparison: NODE_PANELS.md
   - Tools:
+      - Choose a tool: NODES.md
       - Segment: SEGMENT.md
       - Refine: REFINE.md
       - LTX video tools:
           - LTX Alpha Gen: LTX_ALPHA.md
           - LTX Clean Plate: LTX_CLEAN_PLATE.md
-          - LTX Inpaint (Beta): LTX_INPAINT.md
-      - Inpaint: INPAINT.md
-      - Generative Fill: GENERATIVE_FILL.md
-      - Mage: MAGE_FILL.md
+      - Masked editing:
+          - Inpaint: INPAINT.md
+          - Generative Fill: GENERATIVE_FILL.md
+          - MiniMax H3 Inpaint: MINIMAX_INPAINT.md
       - WAFT SmartVector: WAFT.md
       - Point and Planar Trackers: TRACKING.md
       - DLSS: DLSS.md
@@ -90,10 +91,11 @@ nav:
   - Models:
       - Model catalog: MODELS.md
       - Benchmarks: BENCHMARKS.md
-      - Experimental MOSS: MOSS_FILL.md
   - Development:
       - Server API: SERVER.md
       - Testing: TESTING.md
+      - Node panel design guide: NODE_PANEL_DESIGN.md
+      - Archived MOSS research: MOSS_FILL.md
       - Documentation website: WEBSITE.md
       - Architecture decisions:
           - Model catalog: adr/0001-selectable-model-catalog.md
@@ -107,6 +109,8 @@ nav:
           - Generative Fill: adr/0009-generative-fill.md
           - Mage compositing: adr/0010-mage-live-compositing.md
           - LTX Alpha Gen: adr/0011-ltx-alpha-worker.md
+not_in_nav: |
+  /LTX_INPAINT.md
 validation:
   links:
     anchors: warn

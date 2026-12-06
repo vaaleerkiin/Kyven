@@ -76,7 +76,7 @@ def run_suite(suite: Path, output_dir: Path, service: InpaintService) -> bool:
             report["seconds"] = time.monotonic() - started
             report["metadata"] = result.metadata
             if request.provider_id == MAGE_PROVIDER_ID and not result.metadata.get("oom_retried"):
-                for key in ("processing_roi", "working_size", "draft_size", "detail_roi"):
+                for key in ("processing_roi", "working_size", "focused_addition", "draft_size", "detail_roi"):
                     if report["preview"].get(key) != result.metadata.get(key):
                         raise ValueError(f"{key} differs between context preview and inference.")
             with (Image.open(request.source) as source, Image.open(request.mask) as mask,

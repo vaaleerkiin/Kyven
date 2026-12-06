@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from kyven_nuke import frame_range
-from kyven_nuke.branding import add_node_branding
+from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.color_management import set_data_io
 from kyven_nuke.input_cache import current_input, prepare_range, use_input
 from kyven_nuke.knob_tools import suspend_callbacks
@@ -1064,11 +1064,6 @@ def _ensure_refine_output_controls(node: Any) -> None:
     _ensure_refine_crop_controls(node)
     from kyven_nuke.refine_tiling import ensure_controls as ensure_tiling_controls
     ensure_tiling_controls(node)
-    if "kyven_title" in node.knobs():
-        node["kyven_title"].setValue(
-            '<font size="5" color="#dce9f2"><b>KYVEN / REFINE</b></font><br>'
-            '<font color="#91a3b0">ViTMatte + MEMatte | Source + Mask | API 32</font>'
-        )
     created_selector = "output_mode" not in node.knobs()
     previous_label = str(node["output_mode"].value()) if not created_selector else None
     if created_selector:
@@ -1320,7 +1315,7 @@ def _restyle_refine_ui(node: Any) -> None:
         "process_range": "Process Frame Range",
         "output_mode": "Output",
         "cache_location": "Cache Folder",
-        "create_matte_read": "Create Matte Read",
+        "create_matte_read": "Create Result Read",
         "delete_node_cache": "Delete Node Cache",
         "delete_all_cache": "Delete All Kyven Cache",
         "kyven_status": "Status",
@@ -1353,11 +1348,6 @@ def _restyle_refine_ui(node: Any) -> None:
         if name in node.knobs():
             node[name].setFlag(nuke.STARTLINE)
 
-    if "kyven_title" in node.knobs():
-        node["kyven_title"].setValue(
-            '<font size="5" color="#dce9f2"><b>KYVEN / REFINE</b></font><br>'
-            '<font color="#91a3b0">ViTMatte + MEMatte | Source + Mask | API 32</font>'
-        )
     if "trimap_help" in node.knobs():
         node["trimap_help"].setValue(REFINE_TRIMAP_HELP)
     if "live_help" in node.knobs():
@@ -1393,6 +1383,8 @@ def upgrade_selected_refine_node() -> None:
             )
         _ensure_server_controls(node)
         _restyle_refine_ui(node)
+        from .panel_layout import apply
+        apply(node)
         for internal_name in ("KyvenMatteRead", "KyvenTrimapRead"):
             cached_data = _inside(node, internal_name)
             if cached_data is not None:
@@ -1418,8 +1410,7 @@ def create_refine_node() -> Any:
         nuke.Text_Knob(
             "kyven_title",
             "",
-            '<font size="5" color="#dce9f2"><b>KYVEN / REFINE</b></font><br>'
-            '<font color="#91a3b0">ViTMatte + MEMatte | Source + Mask | API 32</font>',
+            title_markup("Refine", "ViTMatte + MEMatte | Source + Mask | API 32"),
         ),
     )
     _add_section(nuke, node, "model_section", "MODEL AND PERFORMANCE")
@@ -1542,12 +1533,7 @@ def create_refine_node() -> Any:
     internal_id.setValue(uuid.uuid4().hex)
     internal_id.setVisible(False)
     node.addKnob(internal_id)
-    _ensure_cache_controls(
-        node,
-        name_field="refine_name",
-        name_label="Refine Name",
-        name_default="refine",
-    )
+    _ensure_cache_controls(node, name_field="refine_name")
     node["create_matte_read"].setCommand("kyven_nuke.node.create_read_from_current_matte()")
     _add_section(nuke, node, "status_section", "STATUS")
     status = nuke.String_Knob("kyven_status", "Status")
@@ -1599,6 +1585,8 @@ def create_refine_node() -> Any:
     _set_operation_controls(node, False)
     from kyven_nuke.tooltips import apply_tooltips
     apply_tooltips(node, "refine")
+    from .panel_layout import apply
+    apply(node)
     return node
 
 

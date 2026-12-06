@@ -8,6 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from kyven.errors import ErrorCode, KyvenError
+from kyven.generative_fill.prompts import (
+    DEFAULT_SYSTEM_PROMPT,
+    is_standalone_addition,
+    removal_with_addition,
+)
 from kyven.inpaint.models import InpaintRequest
 from kyven.media import validate_output_paths
 
@@ -16,7 +21,6 @@ MOSS_PROVIDER_ID = "moss-sft-int8-edit-lanpaint"
 BASE_PROVIDER_ID = "flux2-klein-base-4b-q4-lanpaint"
 MAGE_PROVIDER_ID = "mage-flow-edit-turbo-q6"
 FILL_PROVIDERS = (PROVIDER_ID, MOSS_PROVIDER_ID, BASE_PROVIDER_ID, MAGE_PROVIDER_ID)
-from kyven.generative_fill.prompts import DEFAULT_SYSTEM_PROMPT, removal_with_addition
 
 
 def _invalid(message: str) -> None:
@@ -53,6 +57,7 @@ class FillSettings:
     flux_detail_pass: bool = False
     flux_detail_strength: float = .35
     flux_background_guide: bool = False
+    mage_focus_small_additions: bool = False
 
     def validate(self) -> None:
         if not isinstance(self.prompt, str) or not self.prompt.strip() or len(self.prompt) > 16000:
@@ -88,6 +93,8 @@ class FillSettings:
             _invalid("Native postprocessing must be a boolean.")
         if type(self.mage_detail_pass) is not bool:
             _invalid("Mage detail pass must be a boolean.")
+        if type(self.mage_focus_small_additions) is not bool:
+            _invalid("Mage small addition crop must be a boolean.")
         if type(self.flux_detail_pass) is not bool:
             _invalid("FLUX detail pass must be a boolean.")
         if type(self.flux_background_guide) is not bool:
@@ -144,9 +151,16 @@ class GenerativeFillRequest(InpaintRequest):
             return self.patch_output.with_name(self.patch_output.stem + ".lab.png")
         return None
 
+    @property
+    def can_focus_addition(self) -> bool:
+        return (self.fill.mage_focus_small_additions and self.provider_id == MAGE_PROVIDER_ID
+                and self.crop_mode == "auto" and is_standalone_addition(self.fill.prompt))
+
     def canonical(self) -> dict[str, Any]:
         common = InpaintRequest.canonical(self)
         settings = asdict(self.fill)
+        if not self.can_focus_addition:
+            settings.pop("mage_focus_small_additions")
         if removal_with_addition(self.fill.prompt):
             common["fill_compound_edit_version"] = 1
         if self.provider_id == MAGE_PROVIDER_ID or not self.fill.flux_background_guide:

@@ -5,7 +5,7 @@
 
 ## Animated comparisons
 
-The [LTX video gallery](NODES.md#ltx-alpha-gen) shows a moving shot through Alpha Gen, Clean Plate and LTX Inpaint (Beta). The [node gallery](NODES.md) also shows one registered frame with a moving divider for
+The [LTX video gallery](NODES.md#ltx-alpha-gen) shows an Alpha Gen matte and a Clean Plate from the same moving shot. The [node gallery](NODES.md) also shows one registered frame with a moving divider for
 Segment, Refine, Inpaint, Generative Fill and DLSS. On the site you can pause
 the divider or drag it to inspect a particular edge. Each reference board opens
 at full size. The sections below describe the inputs and outputs.
@@ -17,27 +17,20 @@ disappearing behind a shoe and a planar grid following the floor.
 
 ## Parking lot chase
 
-[![Synchronized motion comparison of the source, actor matte, clean plate and three LTX Inpaint (Beta) edits](images/demos/ltx-pf0061/overview.webp)](images/demos/ltx-pf0061/breakdown.mp4)
-
 In ActionVFX scene **PF0061-01, Clip 1**, a handheld camera pans as a runner crosses a parking lot. Kyven Server processed **49 consecutive HD frames**, numbered **21–69** from the start of the supplied MP4, at **24000/1001 fps**. The comparisons follow the edited areas. Each test produces a new 1920 × 1080 EXR for every source frame. [Original footage from ActionVFX](https://www.actionvfx.com/practice-footage/man-running-from-ground-cracks)
-
-The animated overview samples alternate frames. The MP4 comparisons retain all 49 frames. Each chapter of the breakdown plays twice at the source rate. [Play the five-part breakdown](images/demos/ltx-pf0061/breakdown.mp4) · [Watch all six panels in sync](images/demos/ltx-pf0061/overview.mp4)
 
 | Test | What to inspect | Full-rate comparison |
 |---|---|---|
 | Alpha Gen | Silhouette, crossing legs and fast hand motion over a checkerboard | [Play Alpha Gen](images/demos/ltx-pf0061/alpha.mp4) |
-| Clean Plate | The curb, parking lines and trees as the runner disappears | [Play Clean Plate](images/demos/ltx-pf0061/clean-plate.mp4) |
-| LTX Inpaint (Beta) · removal | The same person mask and prompt, reconstructed by the inpainting adapter | [Play removal](images/demos/ltx-pf0061/remove.mp4) |
-| LTX Inpaint (Beta) · wardrobe | Sweatshirt color, moving cuffs and folds | [Play wardrobe edit](images/demos/ltx-pf0061/change.mp4) |
-| LTX Inpaint (Beta) · ground edit | An orange traffic cone disappears behind the runner. Its reflective bands change width when it reappears. | [Play ground edit](images/demos/ltx-pf0061/add.mp4) |
+| Clean Plate (archived masked workflow) | The curb, parking lines and trees as the runner disappears | [Play Clean Plate](images/demos/ltx-pf0061/clean-plate.mp4) |
 
 ### Masks and verification
 
-Alpha Gen received the RGB sequence and a loose box around the runner. Its output is shown directly in the matte panel. For removal, the capture combined soft LTX edges with a second per-frame silhouette made by Kyven Segment using the installed SAM 2.1 Small. A soft ground matte covers the cast shadow beyond the shoes. Both removal tests use the same 49 mattes. The wardrobe matte isolates the sweatshirt using the original plate. The cone and fracture mattes track the asphalt with a planar transform and use a foreground holdout where the runner crosses them. [Download the Nuke removal matte](images/demos/ltx-pf0061/runner-and-shadow-matte.zip) · [Additional pavement-fracture trial](images/demos/ltx-pf0061/fracture-test.mp4)
+The Clean Plate measurements below are from the earlier masked workflow. For the current full-frame node, see [LTX Clean Plate](LTX_CLEAN_PLATE.md).
+
+Alpha Gen received the RGB sequence and a loose box around the runner. Its output is shown directly in the matte panel. For removal, the capture combined soft LTX edges with a second per-frame silhouette made by Kyven Segment using the installed SAM 2.1 Small. A soft ground matte covers the cast shadow beyond the shoes. [Download the Nuke removal matte](images/demos/ltx-pf0061/runner-and-shadow-matte.zip)
 
 Verification reads the EXRs before presentation encoding. It checks every source alpha sample and all RGB samples outside the edit mattes byte for byte. It also checks the binary support against the original soft matte and resubmits each job to verify cache reuse. The report includes per-frame output hashes, model weights, crop dimensions, prompts and settings. [Capture report](images/demos/ltx-pf0061/capture.json)
-
-For the small ground edit, an **832 × 512** native-pixel crop follows the pavement. Each frame goes through LTX Inpaint (Beta) in those coordinates. The capture copies covered samples back to their original positions using integer offsets, then checks the restored full-frame EXRs. The source MP4 omits color tags, so the capture decodes its named Rec.709 master with the BT.709 matrix and a 2.4 display gamma, and produces sRGB comparisons.
 
 At a coverage threshold of 0.5, the median overlap between Alpha Gen and the independently prompted SAM silhouette was **0.868 IoU** across 49 frames. SAM provides a second model estimate. The checkerboard comparison shows where each part of the predicted edge falls relative to the photographed runner.
 
@@ -48,42 +41,6 @@ The moving camera also reveals asphalt behind the runner. At half resolution, **
 An archived comparison on the same 49 HD frames used the retired **Auto Remove** mode. It filled seven keyframes with Big-LaMa and aligned the other 42. The parking stripe and playground behind the runner reappeared with both methods. Auto Remove measured **1.51** on the same visible-asphalt samples. [Archived comparison](images/demos/ltx-pf0061/runner-auto.mp4) · [Measurements](images/demos/ltx-pf0061/runner-auto.json)
 
 On the newly covered pavement outside the body matte, the cast-shadow check measured **463,943 pixel observations**. Mean absolute RGB error against the unobstructed pavement fell from **2.22 to 1.68**. In the **41,462 observations** where the source was at least four values darker than the reference, the error fell from **5.21 to 1.88**. The darker subset measures the visible shadow. The wider footprint also includes road that was already close to the reference. [Compare the moving shadow](images/demos/ltx-pf0061/cast-shadow.mp4) · [Watch the full 1080p result](images/demos/ltx-pf0061/clean-plate-hd.mp4)
-
-### Single-frame removal with only a mask
-
-[![The input traffic cone, LTX Clean Plate, LTX Inpaint (Beta), Big-LaMa and the original empty pavement](images/demos/ltx-pf0061/mask-only.jpg)](images/demos/ltx-pf0061/mask-only.jpg)
-
-Frame 27 shows the added cone in front of the lawn and asphalt. All three methods received this single 576 × 352 native crop and the same mask. No text was entered. The original photograph before the cone was inserted supplies a direct reference. LTX Clean Plate kept the cone. LTX Inpaint (Beta) replaced it with a person. Kyven Inpaint with Big-LaMa Native restored the lawn and road with some texture loss. Mean absolute RGB error inside the opaque matte was **39.93** for the input, **35.93** for Clean Plate, **15.51** for LTX Inpaint (Beta) and **4.11** for Big-LaMa, on the 0–255 sRGB scale. [Single-frame test measurements](images/demos/ltx-pf0061/mask-only.json)
-
-### Slight camera motion
-
-[![The same moving input, three LTX prompts, Auto Remove and the photographed clean background](images/demos/ltx-pf0061/slight-motion.jpg)](images/demos/ltx-pf0061/slight-motion.mp4)
-
-This archived comparison includes a LaMa baseline labelled **Auto Remove**. The current Clean Plate node uses its LTX adapter on both single frames and ranges. For frames 21–37 the camera follows the ground in a 512 × 384 native crop with a slight added drift. In the first trial the cone covers the same surface throughout. The original footage before insertion gives an exact clean reference at every frame. All three prompt trials used LTX Inpaint (Beta) with the same mask, seed, guide expansion and 17-frame window, with source matching disabled.
-
-| Fill | What happened on this shot | RGB error inside the opaque matte | Frame-to-frame error after motion compensation |
-|---|---|---:|---:|
-| Empty LTX prompt | A white roadside post appeared on the verge. | 8.28 | 2.75 |
-| “Remove the masked object and reconstruct the empty background…” | A post remained in the grass. | 8.54 | 2.71 |
-| Description of empty grass, curb and asphalt | The road was clear, with softer markings and texture. | 6.64 | 2.47 |
-| Auto Remove | Big-LaMa repaired frame 21. Kyven aligned that fill to the following 16 frames. | 4.72 | 1.96 |
-
-Both errors are in 0–255 sRGB units. The temporal column measures changes in the difference from the known clean image after aligning consecutive clean frames using optical flow. Each result preserved all exterior RGB samples and source alpha in the native EXR. [Playback at source speed](images/demos/ltx-pf0061/slight-motion.mp4) · [Settings and per-method measurements](images/demos/ltx-pf0061/slight-motion.json)
-
-The second trial uses the same eight occluded input frames. From frame 29 onward, it supplies the original empty road and a black matte. Auto Remove found photographed references for all eight earlier frames and used zero inpainted keyframes. On those eight frames, adding the reveal reduced the RGB error from **4.72 to 2.19**. [Watch the controlled reveal](images/demos/ltx-pf0061/slight-reveal.mp4)
-
-### Reproduce the parking-lot examples
-
-The current motion test compares LTX Clean Plate with three prompts on LTX Inpaint (Beta). It writes separate `slight-motion-ltx` and `slight-reveal-ltx` files. For the archived Auto Remove measurements above, use the code from the original capture. [Archived benchmark and source revision](https://github.com/vaaleerkiin/Kyven/blob/70764615f179cc2515cdf4c3d30aaeb014655df6/scripts/check_ltx_removal_motion.py)
-
-Place the original Rec.709 HD MP4 on disk and use a Kyven installation with the three LTX adapters and SAM 2.1 Small. The single-frame comparison also uses Big-LaMa Native through the separate Inpaint service. Make FFmpeg available on PATH or set the `FFMPEG` environment variable to its executable. Run these commands from the checkout.
-
-```powershell
-.venv/Scripts/python.exe scripts/capture_ltx_examples.py --clip 'D:/shots/PF0061-01_Clip-1_REC709_HD.mp4'
-.venv/Scripts/python.exe scripts/build_ltx_examples.py
-.venv/Scripts/python.exe scripts/check_ltx_mask_only.py
-.venv/Scripts/python.exe scripts/check_ltx_removal_motion.py --prepare --report --runner
-```
 
 ## Street photograph reference boards
 

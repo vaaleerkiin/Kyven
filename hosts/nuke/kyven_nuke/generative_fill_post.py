@@ -80,7 +80,8 @@ def ensure_controls(node: Any, mage: bool) -> None:
     names = list(node.knobs())
     anchor = "output_help"
     start = min(names.index(name) for name in block + [anchor])
-    tail = [node[name] for name in names[start:]]
+    controls = node.knobs()  # Keep Link_Knobs themselves when moving the panel.
+    tail = [controls[name] for name in names[start:]]
     ordered = [knob for knob in tail if knob.name() not in block]
     index = next(i for i, knob in enumerate(ordered) if knob.name() == anchor) + 1
     ordered[index:index] = [node[name] for name in block]
@@ -112,7 +113,7 @@ def ensure_controls(node: Any, mage: bool) -> None:
     node["edge_softness"].setTooltip(
         "Ordinary Gaussian Blur after Grow / Erode, in Source pixels. "
         "0 disables blur. Updates cached pixels immediately; never changes the model mask.")
-    node["create_result_read"].setLabel("Create Base Result Read")
+    node["create_result_read"].setLabel("Create Result Read")
     node["create_result_read"].setTooltip(
         "Read the cached base result. Use a normal Write on this Group to save the live "
         "Color Match and edge adjustments, Source alpha and auxiliary channels.")

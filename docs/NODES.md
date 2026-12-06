@@ -1,22 +1,20 @@
 # Choose a Kyven node
 
 [Documentation home](README.md) · [Install](INSTALLATION.md) ·
-[Shared Nuke workflow](NUKE.md) · [Control reference](NODE_CONTROLS.md)
+[Shared Nuke workflow](NUKE.md) · [Compare node panels](NODE_PANELS.md) · [Control reference](NODE_CONTROLS.md)
 
 Choose a node by the result you need. The comparisons below use a real
 photographic plate and actual model results. Read the [capture notes](EXAMPLES.md)
 for raw images, settings, display transforms and scope. Quality depends on the shot.
 
-For temporal matting, background reconstruction and prompted changes on the same footage, watch the [LTX parking lot chase](EXAMPLES.md#parking-lot-chase).
-
-For object removal, use **LTX → Clean Plate** on one frame or a range. For a replacement or addition, use **LTX → Inpaint (Beta)** with a description of the result. The shot guide covers locked cameras, slight drift, visible background, moving surfaces and hidden lettering. [Clean Plate shot guide](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot)
+The [parking lot chase](EXAMPLES.md#parking-lot-chase) shows a video matte and a reconstructed background from the same footage.
 
 | I need… | Node | What comes out | Sequence behavior |
 | --- | --- | --- | --- |
 | A mask of an object | [Segment](#segment) | Binary alpha or three-state Edge Guide | SAM 2 tracking |
 | A first-pass matte from RGB video | [LTX Alpha Gen](LTX_ALPHA.md) | Soft alpha at source size | Uses neighboring frames |
-| A background behind a moving object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Reconstructed RGB inside the removal mask | Can recover detail visible in other frames |
-| A preview of a masked replacement | [LTX Inpaint (Beta)](LTX_INPAINT.md) | Prompted RGB inside the mask | Uses neighboring frames. Shape and detail can drift. |
+| A background behind a moving object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Full-frame reconstructed background | Can recover detail visible in other frames |
+| Masked removal, replacement or addition in a shot | [MiniMax H3 Inpaint](MINIMAX_INPAINT.md) | Full-resolution RGB edit inside the matte | Overlapping video windows |
 | A better soft edge on an existing mask | [Refine](#refine) | Soft refined alpha | Independent frames |
 | To remove an object without a prompt | [Inpaint](#inpaint) | Reconstructed RGB | Independent frames |
 | To add, replace, change or remove content using text | [Generative Fill](#generative-fill) | Generated RGB within the result permission mask | Independent frames |
@@ -37,11 +35,9 @@ Connect RGB video to **Source**. Use **Source + Alpha** to pass the generated ma
 
 Connect the plate to **Source** and mask the object, shadow and reflections you want to remove. Click **Process Current Frame** or **Process Frame Range**. Both use LTX Clean Plate. [Play the removal](images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](LTX_CLEAN_PLATE.md) · [Controls](NODE_CONTROLS.md#ltx-clean-plate)
 
-## LTX Inpaint (Beta)
+## MiniMax H3 Inpaint
 
-[![Play the LTX Inpaint (Beta) wardrobe change](images/demos/ltx-pf0061/change.jpg)](images/demos/ltx-pf0061/change.mp4)
-
-Mask the edit and describe the result. Inspect the whole shot for changes in shape and texture after an occlusion. [Play the wardrobe edit](images/demos/ltx-pf0061/change.mp4) · [LTX Inpaint (Beta) guide](LTX_INPAINT.md) · [Controls](NODE_CONTROLS.md#ltx-inpaint-beta)
+Connect a shot and an animated matte to remove, replace or add content inside the mask. Start with **Latent Mask** for targeted edits, then review the frame range around occlusions and window transitions. [Setup and controls](MINIMAX_INPAINT.md)
 
 ## Segment
 
@@ -55,7 +51,7 @@ Mask the edit and describe the result. Inspect the whole shot for changes in sha
 inside the subject; enable negative points to reject unwanted regions.
 
 **First frame:** install SAM 2.1 Small (Tiny for the 4 GB profile), choose Cache
-Folder / Roto Name / Version, then **Process Current Frame**. Select **Alpha** to
+Folder / Cache Name / Version, then **Process Current Frame**. Select **Alpha** to
 judge the silhouette. **Source + Alpha** keeps Source RGB, so unchanged-looking
 RGB in the Viewer does not mean segmentation failed.
 
@@ -63,8 +59,7 @@ RGB in the Viewer does not mean segmentation failed.
 multiplies RGB by alpha. **Edge Guide** is confidence guidance for Refine, not a
 solved soft matte.
 
-**For a shot:** set a key, add correction frames, then run Forward / Backward /
-Both Directions. One Segment node tracks one object.
+For a shot, set a key, add correction frames and click **Process Frame Range**. One Segment node tracks one object.
 
 [Full guide](SEGMENT.md) · [Controls](NODE_CONTROLS.md#segment)
 
@@ -89,7 +84,7 @@ subject. When Segment supplies **Edge Guide**, turn **Generate Trimap from Mask*
 off. **Show Tiles** previews a processing plan, not a model result.
 
 **For a shot:** each frame is independent. Optional Manual ROI alpha integration
-affects the Group output; save it with a normal Write. **Create Matte Read** opens
+affects the Group output; save it with a normal Write. **Create Result Read** opens
 the cached model matte before that integration.
 
 [Full guide, tiles and integration](REFINE.md) · [Controls](NODE_CONTROLS.md#refine)
@@ -105,7 +100,7 @@ the cached model matte before that integration.
 **Connect:** Source to **input 1, Source** and removal alpha to **input 0, Mask**.
 White marks pixels to replace. Copy an RGB-only mask into alpha upstream.
 
-**First frame:** choose a model, Cache Folder / Inpaint Name / Version. Check
+**First frame:** choose a model, Cache Folder / Cache Name / Version. Check
 Threshold, Invert and Model Mask Grow with **Preview Model Mask**, turn preview
 off, then **Process Current Frame**. Auto crop includes surrounding context.
 The factory model is Big-LaMa Native; LaMa ONNX Fast is the CPU/live-preview option.
@@ -135,7 +130,7 @@ the wall and floor.” Russian prompts are translated locally.
 
 **First frame:** Mage-Flow Edit Turbo Q6 is the factory default. **Install / Repair
 Model** prepares the selected backend. Start at **Processing Resolution 512**,
-set Cache Folder / Fill Name / Version, then **Generate Current Frame**.
+set Cache Folder / Cache Name / Version, then **Process Current Frame**.
 Live generation is hidden and off.
 
 **Result:** edited RGB with Source alpha and other channels in **Result**.
@@ -148,7 +143,7 @@ shows the final compositing alpha, limited to the generated crop.
 geometry and edges. Color Match corrects color/exposure, not wrong structure.
 Edited RGB uses an 8-bit sRGB cache; protected live Source retains Nuke precision.
 
-[Full guide](GENERATIVE_FILL.md) · [Mage details](MAGE_FILL.md) ·
+[Full guide](GENERATIVE_FILL.md) ·
 [Controls](NODE_CONTROLS.md#generative-fill--mage)
 
 ## WAFT SmartVector
@@ -240,5 +235,5 @@ alpha. Configure Protect Outside Mask when using a guide.
 
 The [control reference](NODE_CONTROLS.md) records actual Nuke controls. Rebuild
 figures using the [documented capture workflow](EXAMPLES.md#reproduce-the-capture). Use
-[benchmarks](BENCHMARKS.md), [Mage qualification](MAGE_FILL.md#qualification) and
+[benchmarks](BENCHMARKS.md), [Generative Fill qualification](GENERATIVE_FILL.md#measured-qualification) and
 [testing notes](TESTING.md) for measured evidence.

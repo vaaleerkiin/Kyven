@@ -12,8 +12,7 @@ Its text comes directly from the Markdown already in this repository:
 
 Edit these files normally and push to `main`. The Documentation website Action
 builds and publishes GitHub Pages automatically. Pull requests build and check
-the site without publishing. A new guide in `docs/` is built and searchable;
-add it to `nav` in `mkdocs.yml` if it should appear in the navigation.
+the site without publishing. Add current guides to `nav` in `mkdocs.yml`. The legacy LTX Inpaint guide remains accessible from the Server API reference and is hidden from navigation and site search.
 
 ## Preview locally
 

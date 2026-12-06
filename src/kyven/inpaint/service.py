@@ -91,8 +91,9 @@ def _auto_region(mask: np.ndarray, padding: int) -> ResolvedRegion | None:
 def _fill_auto_region(
     mask: Image.Image, model_mask: Image.Image | None, request: GenerativeFillRequest,
     cancellation: CancellationToken,
-) -> ResolvedRegion | None:
+) -> tuple[ResolvedRegion | None, bool]:
     """Find the exact mask union bounds before allocating morphology buffers."""
+    from kyven.generative_fill.canvas import small_addition_crop
     from kyven.generative_fill.models import MAGE_PROVIDER_ID
 
     width, height = mask.size
@@ -106,8 +107,8 @@ def _fill_auto_region(
     blend = 0 if native else request.fill.blend_margin
     crops = []
     for image, lookup, padding in (
-        (mask, table, request.context_padding + overlap + max(blend, grow)),
-        (model_mask, [0] * 128 + [255] * 128, request.context_padding + overlap),
+        (mask, table, overlap + max(blend, grow)),
+        (model_mask, [0] * 128 + [255] * 128, overlap),
     ):
         if image is None:
             continue
@@ -119,12 +120,20 @@ def _fill_auto_region(
                 crops.append((x0 - padding, y0 + top - padding,
                               x1 + padding, y1 + top + padding))
     if not crops:
-        return None
-    return ResolvedRegion(
-        max(0, min(b[0] for b in crops)), max(0, min(b[1] for b in crops)),
-        min(width, max(b[2] for b in crops)), min(height, max(b[3] for b in crops)),
-        width, height,
-    )
+        return None, False
+    x0, y0 = max(0, min(b[0] for b in crops)), max(0, min(b[1] for b in crops))
+    x1, y1 = min(width, max(b[2] for b in crops)), min(height, max(b[3] for b in crops))
+    padding = request.context_padding
+    region = ResolvedRegion(max(0, x0 - padding), max(0, y0 - padding),
+                            min(width, x1 + padding), min(height, y1 + padding), width, height)
+    if request.can_focus_addition:
+        bounds = (x0 - region.x0, y0 - region.y0, x1 - region.x0, y1 - region.y0)
+        focus = small_addition_crop((region.width, region.height), bounds)
+        if focus is not None:
+            left, top, right, bottom = focus
+            return ResolvedRegion(region.x0 + left, region.y0 + top,
+                                  region.x0 + right, region.y0 + bottom, width, height), True
+    return region, False
 
 
 def _match_patch_color(
@@ -195,7 +204,7 @@ def _inward_feather_alpha(mask: np.ndarray, radius: float) -> np.ndarray:
 
 def _prepare_inputs(
     request: InpaintRequest, token: CancellationToken, *, load_source: bool = True,
-) -> tuple[Image.Image | None, ResolvedRegion | None, np.ndarray | None, np.ndarray | None]:
+) -> tuple[Image.Image | None, ResolvedRegion | None, np.ndarray | None, np.ndarray | None, bool]:
     """Use one crop contract for generation and the context preview."""
     from kyven.generative_fill.models import MAGE_PROVIDER_ID
 
@@ -222,8 +231,9 @@ def _prepare_inputs(
                 "Source and exported model mask dimensions must match.",
             )
     auto_fill_region = None
+    focused_addition = False
     if strict_mask and request.crop_mode == "auto":
-        auto_fill_region = _fill_auto_region(mask, model_mask, request, token)
+        auto_fill_region, focused_addition = _fill_auto_region(mask, model_mask, request, token)
         if auto_fill_region is not None:
             box = (auto_fill_region.x0, auto_fill_region.y0,
                    auto_fill_region.x1, auto_fill_region.y1)
@@ -231,7 +241,7 @@ def _prepare_inputs(
             if model_mask is not None:
                 model_mask = model_mask.crop(box)
         else:
-            return source, None, None, None
+            return source, None, None, None, False
     mask_pixels = np.asarray(mask, dtype=np.uint8)
     if model_mask is not None:
         inference_full = np.where(
@@ -275,7 +285,7 @@ def _prepare_inputs(
             inference_full = expand_binary_mask(inference_full, request.fill.mask_overlap)
     if not np.any(inference_full):
         token.raise_if_cancelled()
-        return source, None, None, None
+        return source, None, None, None, False
 
     if auto_fill_region is not None:
         region = auto_fill_region
@@ -315,9 +325,9 @@ def _prepare_inputs(
         model_mask.close()
     if not np.any(inference_mask):
         token.raise_if_cancelled()
-        return source, region, None, None
+        return source, region, None, None, False
 
-    return source, region, inference_mask, merge_crop_pixels
+    return source, region, inference_mask, merge_crop_pixels, focused_addition
 
 
 def preview_fill_context(request: GenerativeFillRequest) -> dict[str, Any]:
@@ -334,16 +344,18 @@ def preview_fill_context(request: GenerativeFillRequest) -> dict[str, Any]:
     from kyven.generative_fill.prompts import mage_edit_operation
 
     request.validate()
-    _, region, inference_mask, _ = _prepare_inputs(request, CancellationToken(), load_source=False)
+    _, region, inference_mask, _, focused = _prepare_inputs(request, CancellationToken(), load_source=False)
     if region is None or inference_mask is None:
         return {"processing_roi": None}
     size = region.width, region.height
     maximum = request.fill.working_size
     if request.profile.value == "low_memory":
         maximum = min(maximum, 512)
-    content, canvas = next(fill_canvases(size, maximum, False))
+    content, canvas = next(fill_canvases(size, maximum, False, focused_addition=focused))
     result = {"processing_roi": region.metadata(), "working_size": list(canvas),
               "content_size": list(content)}
+    if focused:
+        result["focused_addition"] = True
     mage = request.provider_id == MAGE_PROVIDER_ID
     edit = mage_edit_operation(request.fill.prompt)
     mask = Image.fromarray(inference_mask)
@@ -367,7 +379,7 @@ def _prompt_context_preview(
 ) -> Image.Image | None:
     from kyven.generative_fill.canvas import resize_mask_coverage
 
-    _, region, selection, _ = _prepare_inputs(context, cancellation, load_source=False)
+    _, region, selection, _, _ = _prepare_inputs(context, cancellation, load_source=False)
     if region is None or selection is None:
         return None
     with Image.open(context.source) as source:
@@ -435,7 +447,7 @@ class InpaintService:
     def _run(self, request: InpaintRequest, token: CancellationToken) -> InpaintResult:
         request.validate()
         token.raise_if_cancelled()
-        source, region, inference_mask, merge_crop_pixels = _prepare_inputs(request, token)
+        source, region, inference_mask, merge_crop_pixels, focused = _prepare_inputs(request, token)
         assert source is not None
         strict_mask = bool(getattr(request, "preserve_input_mask", False))
         native_post = strict_mask and request.fill.native_postprocess
@@ -483,10 +495,11 @@ class InpaintService:
             crop_mask_path = root / "mask.png"
             source_crop.save(crop_source_path)
             Image.fromarray(inference_mask, mode="L").save(crop_mask_path)
-            prediction = provider.predict(
-                replace(request, source=crop_source_path, mask=crop_mask_path, roi=None, crop_mode="full"),
-                token,
-            )
+            cropped = replace(request, source=crop_source_path, mask=crop_mask_path, roi=None, crop_mode="full")
+            if strict_mask and request.fill.mage_focus_small_additions:
+                # The worker sees only this crop. Enable upsampling only if Auto actually focused it.
+                cropped = replace(cropped, fill=replace(request.fill, mage_focus_small_additions=focused))
+            prediction = provider.predict(cropped, token)
         predicted = np.asarray(prediction.rgb)
         token.raise_if_cancelled()
         expected = (region.height, region.width, 3)
@@ -597,6 +610,8 @@ class InpaintService:
         _write_image_atomic(request.output, source)
         token.report_progress(1.0, "Inpaint complete")
         metadata = dict(prediction.metadata)
+        if focused:
+            metadata["focused_addition"] = True
         if strict_mask:
             metadata["color_matching"] = color_matching
             metadata["seamless_blend"] = seamless

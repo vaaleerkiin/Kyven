@@ -38,7 +38,7 @@ from **Kyven > Model Manager...** without rerunning the portable installer.
 ## Quick start
 
 1. Connect Source and a coarse Mask with the matte in alpha, as shown below.
-2. Choose an installed model and set Cache Folder, Refine Name and Version.
+2. Choose an installed model and set Cache Folder, Cache Name and Version.
 3. Inspect **Trimap** output and adjust Foreground Erosion and Background Dilation; disable trimap generation if your input is already a trimap.
 4. Press **Process Current Frame** and inspect **Source + Refined Alpha**. Set the frame range and process it when the result is ready.
 
@@ -80,13 +80,13 @@ actual model crop are black in the trimap preview because they were not sent to 
 
 ## Processing
 
-Inspect **Output → Trimap** on a frame with fine edges. Once the gray band covers the uncertain pixels, click **Process Current Frame** and inspect **Source + Refined Alpha**. **Live Current Frame** repeats the preview as you move the timeline or change matting settings.
+Inspect **Output Mode → Trimap** on a frame with fine edges. Once the gray band covers the uncertain pixels, click **Process Current Frame** and inspect **Source + Refined Alpha**. **Live Current Frame** repeats the preview as you move the timeline or change matting settings.
 
 For a shot, leave **Range** at **Global** to use the project bounds, choose **Input** to follow Source, or set **Custom** endpoints. **Process Frame Range** prepares Source and Mask TIFFs and runs the selected matting provider on each frame. If you edit the upstream mask after a preview, click **Refresh Frames** before processing again. [Input preparation](NUKE.md#input-preparation-and-processing)
 
-The artist-facing output is `<Refine Name>_<Version>.%04d.png`. Source, mask, trimap, preview,
+The artist-facing output is `<Cache Name>_<Version>.%04d.png`. Source, mask, trimap, preview,
 manifest, and other implementation files are kept under `_kyven_work/`. Range processing connects
-internal Reads to both the public refined sequence and private trimap sequence. **Create Matte Read**
+internal Reads to both the public refined sequence and private trimap sequence. **Create Result Read**
 creates a normal Read for the public output; use the node's trimap modes to inspect guidance.
 
 Trimap preview is independent of ViTMatte. Connecting or changing the Mask input, moving to another
@@ -189,7 +189,7 @@ touch the source image edge are not faded, and the feather is limited for very n
 Toggling integration or adjusting its feather updates immediately, including with the server
 stopped; it does not start model processing, even with Live enabled. The three refined output modes
 use the integrated alpha. Trimap modes are independent. Use a normal Nuke **Write** connected to
-the Group to save the integrated result; **Create Matte Read** opens the cached model result.
+the Group to save the integrated result; **Create Result Read** opens the cached model result.
 
 After updating, restart Nuke or use **Kyven > Upgrade Selected Refine Node** to add the optional
 controls to an existing node. Its cached matte and current processing settings are preserved.
@@ -212,9 +212,9 @@ integration when enabled; trimap and preview modes remain independent.
 
 ## Cache
 
-New Refine nodes use three artist fields: **Cache Folder**, **Refine Name**, and **Version**.
+New Refine nodes use three artist fields: **Cache Folder**, **Cache Name**, and **Version**.
 The version root contains only the public sequence
-`<Refine Name>_<Version>.%04d.png` and `_kyven_work/`. Source exports are stored under
+`<Cache Name>_<Version>.%04d.png` and `_kyven_work/`. Source exports are stored under
 `_kyven_work/source/`; masks, trimaps, previews, manifests, and other implementation files remain
 inside `_kyven_work/`. Current Frame and Frame Range share the same public sequence. Changing any
 of the three fields reconnects an existing matching sequence.

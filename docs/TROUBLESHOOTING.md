@@ -8,8 +8,9 @@ restarting when you need to report a reproducible failure.
 
 ## Symptom index
 
+- [MiniMax H3 setup or video edit problems](#minimax-h3-video-edits)
 - [An LTX model is missing or a video edit flickers](#ltx-video-tools)
-- [Mage runs out of memory](#mage-reports-ram-graph-capacity-exceeded)
+- [Generative Fill runs out of memory](#generative-fill-reports-ram-graph-capacity-exceeded)
 - [Segment cannot replace a confidence trimap on Windows](#segment-cannot-replace-a-confidence-trimap-on-windows)
 - [Installer fails](#portable-installer-fails)
 - [WAFT is missing or fails](#waft-is-missing-or-fails)
@@ -26,10 +27,15 @@ restarting when you need to report a reproducible failure.
 
 - **A node asks for a model.** Open its **Model Manager…**. Select the transformer and install, or open **Manual Setup** to see the file links and folders. Click **Verify Local Files** after placing the weights. [LTX setup](LTX_CLEAN_PLATE.md#model-manager)
 - **Alpha Gen misses a fast hand.** Play the matte over a checkerboard. A rough mask can guide the crop. Inspect motion blur and correct the matte where needed. [Alpha Gen guide](LTX_ALPHA.md)
-- **Clean Plate leaves an outline or shadow.** Cover soft edges and the full shadow. Include frames that reveal the background, set **Match Source Plate** to 1 and click **Process Frame Range**. [Clean Plate shot guide](LTX_CLEAN_PLATE.md#choose-a-method-for-the-shot)
-- **LTX Inpaint (Beta) changes an object after an occlusion.** Check the full shot. This is a known limit for additions and replacements. The cone example shows its reflective bands changing as it comes back into view. [LTX Inpaint (Beta) examples](LTX_INPAINT.md)
+- **Clean Plate leaves an outline or shadow.** Include frames that reveal the background behind the subject and click **Process Frame Range**. Use **Output Mode → Source** to compare the original outline and shadow with the result. [Clean Plate guide](LTX_CLEAN_PLATE.md)
 
-## Mage reports RAM graph capacity exceeded
+## MiniMax H3 video edits
+
+- **The runtime is incomplete.** Check the file path in Status, including the CUDA Python interpreter, ClipProj and the five weights. [MiniMax H3 setup](MINIMAX_INPAINT.md#local-setup)
+- **The worker runs out of memory.** Reduce **Working Long Edge** or **Temporal Window**. See the [runtime settings](MINIMAX_INPAINT.md#local-setup) for CPU VAE and offloading.
+- **A MiniMax H3 edit shifts after an occlusion.** Review the matte through the reveal and check overlapping window transitions. For targeted edits, start with **Latent Mask**. [MiniMax H3 Inpaint](MINIMAX_INPAINT.md)
+
+## Generative Fill reports RAM graph capacity exceeded
 
 This is an inference memory allocation failure, before a patch is produced.
 The managed runtime checks system RAM and pending device commit as well as VRAM.
@@ -67,8 +73,7 @@ Double-click `install.cmd`, or run the installer from the repository root in Pow
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Python 3.10-3.13 must already be installed; Python 3.12 is preferred. If it is not detected, pass
-its full path with `-PythonExe`. The installer does not need Git, administrator access, or an EXE
+The installer uses a compatible Python 3.10–3.13 if available and downloads a private Python 3.12 otherwise. To use a specific interpreter, pass its full path with `-PythonExe`. The installer does not need Git, administrator access, or an EXE
 installer. Internet access is required for the first dependency and model download.
 
 Choose the final repository location before installation. A Windows virtual environment contains
@@ -82,13 +87,13 @@ Restart Nuke after installation so it starts the newly installed API revision.
 1. Close Nuke completely and start it again.
 2. Check `D:/Kyven/.runtime/server.log`.
 3. Confirm that `D:/Kyven/.venv/Scripts/python.exe` exists.
-4. In Nuke, choose `Kyven > Start Server`.
+4. In Nuke, choose `Kyven > Start Kyven Server`.
 
 The Nuke adapter launches `python.exe -I -m kyven.server.bootstrap`. On Windows the bootstrap clears
 the DLL directory inherited from Nuke before importing PyTorch; this prevents the common
 `c10.dll` / `WinError 1114` startup failure.
 
-Kyven API 62 uses port `18788`. The adapter asks authenticated older servers on 8765-8769 or
+The Nuke-managed server uses port `18788`. The adapter asks authenticated older servers on 8765-8769 or
 18768-18787 to unload their models before starting the current server.
 The Windows launcher now checks `netstat` once and contacts only ports that are actually listening;
 it no longer waits through every historical port. While starting, the node Status shows the current
@@ -99,7 +104,7 @@ nodes temporarily detach their internal matte/trimap Reads before reprocessing a
 paths if the job fails or is cancelled. Atomic cache replacement also retries brief host file locks
 for up to two seconds.
 
-Each Kyven node provides **Stop Server** and **Start Server** next to Status. Use them after updating
+Server-backed nodes provide **Stop Server** and **Start Server** next to Status. Use them after updating
 the repository if Nuke is still connected to code loaded before the update. Stop affects only the
 authenticated Kyven service on port `18788`; it does not terminate Nuke or unrelated Python tools.
 
@@ -109,7 +114,7 @@ authenticated Kyven service on port `18788`; it does not terminate Nuke or unrel
   right Mask connector (input 0).
 - Keep `Generate Trimap from Mask` enabled for a normal binary Segment or painted matte.
 - Disable it only for a true three-state trimap: black background, gray unknown, white foreground.
-- Select Red as `Mask Input Channel` when the mask/trimap is stored in RGB instead of alpha.
+- Copy an RGB-only matte or trimap into alpha with Shuffle or Copy before connecting it to Refine.
 - Increase erosion/dilation to give ViTMatte a wider unknown edge region.
 - Use Low Memory (512 px tiles) when VRAM is limited.
 - After updating from an older API, restart Nuke so it launches the server on port 18788.
@@ -167,7 +172,7 @@ extension means upstream hole filling was skipped, but Kyven's own post-process 
 
 If Status shows **Could not write mask output** and **WinError 5** while replacing `confidence_trimap.<frame>.png`, save the script and restart Nuke with the updated Kyven host. On reopen, Segment directs its internal Edge Guide Read to a display copy under `_kyven_work/trimap_display/`. Go to the failed frame and click **Process Current Frame** to verify the write.
 
-If it still fails, check whether another Nuke session or external viewer has the named work file open. Close that Read and check write access to the selected cache version. Use **Create Matte Read** to share the public matte sequence.
+If it still fails, check whether another Nuke session or external viewer has the named work file open. Close that Read and check write access to the selected cache version. Use **Create Result Read** to share the public matte sequence.
 
 ## Read or cache problems
 
@@ -179,7 +184,7 @@ Database locks, read-only folders and disk I/O failures are reported instead of 
 corruption. Resolve the competing writer or storage problem before retrying. Keep the quarantined
 files until the new input cache works if diagnostics are needed.
 
-The panel displays the exact cache directory for the current node. Use `Create Matte Read` for
+The panel displays the exact cache directory for the current node. Use `Create Result Read` for
 Segment/Refine or `Create Result Read` for Inpaint and DLSS only after processing succeeds. Both buttons copy
 the active internal Read, including its frame range. If files were deleted externally, process again. After upstream edits, use **Refresh Frames** for the affected scope before processing. For DLSS setup and temporal artifacts, see the [DLSS guide](DLSS.md) and [temporal guide](DLSS_TEMPORAL.md).
 
