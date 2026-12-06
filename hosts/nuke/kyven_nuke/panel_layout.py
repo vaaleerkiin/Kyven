@@ -132,7 +132,7 @@ def apply(node: Any) -> bool:
     if "fill_result_mask_section" in main:
         output_keys += ("fill_result_mask_section", "fill_blend_margin", "edge_softness", "fill_preview_blend_mask")
     output_keys += ("create_read", "create_plate_read", "create_result_read", "create_matte_read")
-    status_keys = ("kyven_status", "status", "observed", "start_server_control", "stop_server_control")
+    status_keys = ("kyven_status", "status", "observed", "start_server_control", "stop_server_control", "ltx_frame_workload")
     range_heading = "processing_section" if "processing_section" in main else "range_section"
     tail = {*range_keys, *cache_keys, *action_keys, *output_keys, *status_keys, range_heading,
             "cache_section", "output_section", "panel_actions", "status_section"}

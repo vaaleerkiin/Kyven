@@ -44,6 +44,8 @@ The initial settings follow the 57-frame Alpha Gen Beta reference. The worker us
 
 **Temporal Window** counts frames after Frame Hold and defaults to 57. At ×8, eight source frames fill one 57-frame window. Longer held sequences take more processing time, temporary disk space and decode memory. On a GPU with more memory, try windows of 97, 105, 145 or 193. **Custom** accepts windows from 9 to 993 in steps of eight and rounds your entry to the nearest supported length. For example, 100 becomes 97. Larger windows can change the matte and need more VRAM.
 
+**Frame workload** at the bottom of the node shows the selected range, its length after Frame Hold, any end padding and the total frames across windows per denoising step. For 49 input frames at ×4, the first frame and 48 groups of four give 193 frames. With a 57-frame window, 50% overlap uses 6 windows (342 frames per step), and 25% uses 4 (228 frames per step). Both settings output 49 alpha frames.
+
 **Temporal Overlap** defaults to **50%**. Choose **25%** to try fewer windows on a long shot. Each window of 57 input frames covers 8 positions on the model's compressed time grid. The planner rounds the requested share down to whole positions, keeps at least one, then spaces the windows evenly so the last one ends with the padded shot. The actual overlap can be larger.
 
 At window sizes of 9 and 17 frames, both settings request one shared position. A range that fits in one window also uses the same render at either setting. The Nuke status shows the window count.

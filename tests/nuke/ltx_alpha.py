@@ -26,6 +26,20 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     node.setInput(0, plate)
     assert node["temporal_overlap"].value() == "50%"
     assert node["frame_hold"].value() == "×1"
+    node["range_mode"].setValue("Custom")
+    node["range_first"].setValue(1001)
+    node["range_last"].setValue(1049)
+    node["frame_hold"].setValue("×4")
+    info = node["ltx_frame_workload"]
+    assert "342 frames per step" in info.value(), info.value()
+    node["temporal_overlap"].setValue("25%")
+    assert "228 frames per step" in info.value(), info.value()
+    node["temporal_window"].setValue("Custom")
+    node["custom_temporal_window"].setValue(193)
+    assert "1 window × 193" in info.value(), info.value()
+    node["temporal_window"].setValue("57")
+    node["range_last"].setValue(1000)
+    assert "Last frame precedes first" in info.value(), info.value()
     node["frame_hold"].setValue("×8")
     node["temporal_overlap"].setValue("25%")
     node["cache_root"].setValue(temp)
@@ -93,7 +107,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     saved.setInput(1, None)
     for internal in ("LTXCropAlphaWrite", "LTXCropSupport", "LTXMaskOnSource", "Mask"):
         nuke.delete(saved.node(internal))
-    for control in ("context_padding", "crop_to_alpha", "temporal_overlap", "frame_hold"):
+    for control in ("context_padding", "crop_to_alpha", "temporal_overlap", "frame_hold", "ltx_frame_workload"):
         saved.removeKnob(saved[control])
     from kyven_nuke import frame_range
     frame_range.upgrade_loaded()
@@ -101,6 +115,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     assert saved.input(0) is not None and not saved["crop_to_alpha"].value()
     assert saved["temporal_overlap"].value() == "50%"
     assert saved["frame_hold"].value() == "×1"
+    assert "9 frames per step" in saved["ltx_frame_workload"].value()
     assert saved.node("Mask")["number"].value() == 1
     assert math.isclose(sample(saved, "red"), 2.5 * 0.375)
     saved["frame_hold"].setValue("×4")

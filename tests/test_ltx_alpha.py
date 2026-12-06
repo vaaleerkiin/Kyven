@@ -10,7 +10,7 @@ from PIL import Image
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.ltx_alpha import provider, runtime
-from kyven.ltx_alpha.request import AlphaRequest
+from kyven.ltx_alpha.request import AlphaRequest, temporal_workload
 from kyven.ltx_alpha.service import AlphaService, _geometry
 from kyven.ltx_alpha.worker import fill_guide, guide_pixels, retained_indices, source_matte
 from kyven.segment.providers.registry import ProviderRegistry
@@ -86,6 +86,18 @@ def test_temporal_windows_on_the_compressed_grid(payload, window, frames, refere
     fraction, count = request.temporal_plan(25)
     assert count == reduced
     assert int(((window - 1) // 8 + 1) * fraction) >= 1
+
+
+@pytest.mark.parametrize(("frames", "hold", "window", "overlap", "expected"), [
+    (49, 4, 57, 50, (193, 193, 6, 342)),
+    (49, 4, 57, 25, (193, 193, 4, 228)),
+    (49, 1, 57, 50, (49, 49, 1, 49)),
+    (1, 8, 57, 25, (1, 9, 1, 9)),
+    (48, 1, 49, 25, (48, 49, 1, 49)),
+])
+def test_frame_workload(frames, hold, window, overlap, expected):
+    plan = temporal_workload(frames, hold, window, overlap)
+    assert (plan.held_frames, plan.padded_frames, plan.windows, plan.frames_per_step) == expected
 
 
 @pytest.mark.parametrize(("size", "canvas"), [

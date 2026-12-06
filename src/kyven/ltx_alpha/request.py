@@ -16,6 +16,33 @@ FRAME_HOLDS = (1, 2, 4, 8)
 SHORT_EDGE_LIMIT = 1088
 
 
+@dataclass(frozen=True)
+class TemporalWorkload:
+    held_frames: int
+    padded_frames: int
+    overlap_fraction: float
+    windows: int
+    frames_per_window: int
+
+    @property
+    def frames_per_step(self) -> int:
+        return self.windows * self.frames_per_window
+
+
+def temporal_workload(source_frames: int, hold: int, window: int, percent: int) -> TemporalWorkload:
+    """Count RGB-equivalent frame slots across the sampler windows for one denoising step."""
+    if source_frames < 1:
+        raise ValueError("Last frame precedes first frame.")
+    held = 1 + (source_frames - 1) * hold
+    padded = max(9, 1 + 8 * ((held - 1 + 7) // 8))
+    window_latents = (window - 1) // 8 + 1
+    # Streaming guides share at least the first latent position of the next window.
+    fraction = max(percent / 100, 1 / window_latents)
+    stride = (window_latents - int(window_latents * fraction)) * 8
+    windows = 1 + (max(0, padded - window) + stride - 1) // stride
+    return TemporalWorkload(held, padded, fraction, windows, min(padded, window))
+
+
 def working_content(size: tuple[int, int], long_edge: int) -> tuple[int, int]:
     limit = long_edge // 32 * 32
     scale = min(1.0, limit / max(size), SHORT_EDGE_LIMIT / min(size))
@@ -105,14 +132,8 @@ class AlphaRequest:
 
     def temporal_plan(self, percent: int) -> tuple[float, int]:
         """Return the sampler overlap fraction and its evenly spaced window count."""
-        window_latents = (self.window - 1) // 8 + 1
-        # A fresh guide starts on an RGB frame shared with its predecessor.
-        fraction = max(percent / 100, 1 / window_latents)
-        stride_frames = (window_latents - int(window_latents * fraction)) * 8
-        guide_frames = 1 + (self.last_frame - self.first_frame) * self.frame_hold
-        extra_frames = max(0, guide_frames - self.window)
-        windows = 1 + (extra_frames + stride_frames - 1) // stride_frames
-        return fraction, windows
+        plan = temporal_workload(self.last_frame - self.first_frame + 1, self.frame_hold, self.window, percent)
+        return plan.overlap_fraction, plan.windows
 
     def working_sizes(self, size: tuple[int, int]) -> tuple[tuple[int, int], tuple[int, int]]:
         """Fit once to the pixel budget. Grid alignment adds only removable border."""

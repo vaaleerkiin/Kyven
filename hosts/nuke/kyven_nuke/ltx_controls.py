@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import ceil, floor
 
-from kyven.ltx_alpha.request import TEMPORAL_WINDOWS, WINDOW_PRESETS, working_content
+from kyven.ltx_alpha.request import TEMPORAL_WINDOWS, WINDOW_PRESETS, temporal_workload, working_content
 from kyven.minimax_h3.request import WINDOWS as H3_WINDOWS
 from kyven_nuke import frame_range
 from kyven_nuke import node as host
@@ -55,6 +55,26 @@ def update_window(node):
         value = window_frames(node)
         if node["custom_temporal_window"].value() != value and not node["custom_temporal_window"].isAnimated():
             node["custom_temporal_window"].setValue(value)
+
+
+def update_workload(node):
+    info = node.knob("ltx_frame_workload")
+    if info is None:
+        return
+    try:
+        first, last = frame_range.resolve(host._nuke(), node)
+        count = last - first + 1
+        hold = int(node["frame_hold"].value().removeprefix("×"))
+        overlap = int(node["temporal_overlap"].value().rstrip("%"))
+        plan = temporal_workload(count, hold, window_frames(node), overlap)
+        padding = f" + {plan.padded_frames - plan.held_frames} padding" if plan.padded_frames != plan.held_frames else ""
+        unit = "window" if plan.windows == 1 else "windows"
+        text = (f"{count:,} input → {plan.held_frames:,} after hold{padding}<br>"
+                f"{plan.windows:,} {unit} × {plan.frames_per_window} = <b>{plan.frames_per_step:,} frames per step</b>")
+    except ValueError as exc:
+        text = str(exc)
+    if info.value() != text:
+        info.setValue(text)
 
 
 def _mask_bounds(nuke, node, first, last, width, height):
@@ -318,6 +338,7 @@ def _update_panel():
         mode = node.knob("ltx_crop_mode")
         if mode is not None and mode.isAnimated():
             update_crop(node, "frame")
+        update_workload(node)
         refresh(node, defer_scan=True)
 
 
@@ -376,6 +397,15 @@ def ensure(node):
         node.addKnob(knob)
         host._place_knob_after(node, knob.name(), "temporal_window")
     update_window(node)
+    if kind == "ltx_alpha":
+        if node.knob("ltx_frame_workload") is None:
+            info = nuke.Text_Knob("ltx_frame_workload", "Frame workload", "")
+            info.setFlag(_NO_UNDO | _NO_RERENDER | nuke.DO_NOT_WRITE)
+            info.setTooltip("Process Frame Range: RGB-equivalent frames across all sampler windows in one "
+                            "denoising step, including overlap and end padding. One alpha is saved per input frame.")
+            node.addKnob(info)
+            host._place_knob_after(node, info.name(), "kyven_status")
+        update_workload(node)
     if node.knob("ltx_size_help") is None:
         node.addKnob(nuke.Text_Knob("ltx_size_help", "", size_help))
         host._place_knob_after(node, "ltx_size_help", "working_size")
@@ -433,6 +463,12 @@ def ensure(node):
         node["cache_frames"].setTooltip("Save missing input frames for the selected range. Ready frames are reused.")
         node["refresh_frames"].setTooltip("Save the selected range again after you edit the source.")
     callback = node["knobChanged"]
+    if kind == "ltx_alpha" and "from kyven_nuke.ltx_controls import update_workload" not in callback.value():
+        callback.setValue(callback.value() + "\nif nuke.thisKnob().name() in "
+                          "('range_mode','range_first','range_last','frame_hold','temporal_overlap','temporal_window',"
+                          "'custom_temporal_window','inputChange','showPanel'):\n"
+                          "    from kyven_nuke.ltx_controls import update_workload\n"
+                          "    update_workload(nuke.thisNode())")
     if "from kyven_nuke.ltx_controls import changed\n" not in callback.value():
         callback.setValue(callback.value() + "\nif nuke.thisKnob().name() in "
                           "('show_area','crop_to_alpha','invert_mask','inputChange','showPanel','context_padding','working_size',"
