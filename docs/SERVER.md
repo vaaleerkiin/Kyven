@@ -47,7 +47,6 @@ it must not be committed or logged.
 | `POST` | `/v1/jobs/ltx-alpha` | Queue [temporal Alpha Gen](LTX_ALPHA.md) using the offline LTX worker |
 | `POST` | `/v1/jobs/ltx-clean-plate` | Queue [Clean Plate](LTX_CLEAN_PLATE.md) and publish full-frame RGB EXRs |
 | `POST` | `/v1/jobs/minimax-inpaint` | Queue [MiniMax H3 Inpaint](MINIMAX_INPAINT.md) for a masked video edit |
-| `POST` | `/v1/jobs/ltx-inpaint` | Legacy endpoint for [saved LTX Inpaint groups](LTX_INPAINT.md) |
 | `POST` | `/v1/preview/trimap` | Build trimap on CPU without ViTMatte |
 | `POST` | `/v1/preview/refine-tiles` | Draw exact Refine RUN/SKIP tile plan on CPU; no model loading |
 | `POST` | `/v1/preview/mask-postprocess` | Rebuild matte from raw SAM output on CPU |
@@ -64,7 +63,7 @@ unloading is queued behind active inference so it cannot race a running kernel. 
 the same inference queue before deleting the exact catalog-owned file. Downloads stream to a
 temporary file and activate atomically only after byte-size and SHA-256 verification.
 
-For LTX Alpha Gen, Clean Plate and saved LTX Inpaint groups, `POST /v1/models/download` accepts a model ID and an optional
+For LTX Alpha Gen and Clean Plate, `POST /v1/models/download` accepts a model ID and an optional
 `precision` of `int8`, `nvfp4` or `bf16`. A new installation defaults to `int8`. A repair
 keeps the selected precision. Set `download_missing` and `license_accepted` to true for a
 download. Supply a one-install Hugging Face read token or configure `HF_TOKEN` on the server.
@@ -226,3 +225,5 @@ the shared preparation function automatically for missing inputs, then consume p
 Inpaint currently prepares masks and crops before its inference-cache check. The artifact store
 recovers completed results; it cannot reconstruct missing model state. Tests use synthetic
 providers: live Nuke and RTX behavior still requires runtime validation.
+
+[Previously saved LTX Inpaint groups](LTX_INPAINT.md) can read their cached EXRs.

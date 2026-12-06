@@ -9,10 +9,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
 import kyven_nuke  # noqa: F401
 import nuke
-from kyven_nuke.panel_layout import apply
-from kyven_nuke.branding import logo_markup
 from kyven_nuke import dlss_node, frame_range, generative_fill_node, inpaint_node, refine_node
 from kyven_nuke import node as segment
+from kyven_nuke.branding import logo_markup
+from kyven_nuke.panel_layout import apply
 
 destination = Path(os.environ["KYVEN_NODE_CONSISTENCY_REPORT"])
 fmt = nuke.addFormat("48 32 0 0 48 32 1 NodeConsistency")
@@ -122,8 +122,8 @@ for kind, create in factories:
               patch.object(nuke, "executeInMainThread", on_main),
               patch.object(nuke, "executeInMainThreadWithResult", on_main)):
             client = connect.return_value
-            def submit_video(_payload):
-                current["cancel"].execute()
+            def submit_video(_payload, node=current):
+                node["cancel"].execute()
                 return "segment-cancel-test"
             client.submit_video.side_effect = submit_video
             client.job.side_effect = [{"status": "running"}, {"status": "cancelled"}]

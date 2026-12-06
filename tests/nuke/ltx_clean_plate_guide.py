@@ -65,7 +65,7 @@ def check_masked_rgb(folder):
         set_data_io(write)
         nuke.execute(write, 1, 1)
         result[key] = pattern
-    for create in (ltx_clean_plate_node.create_ltx_inpaint_node,):
+    for create in (ltx_clean_plate_node.create_minimax_inpaint_node,):
         node = create()
         node.setInput(0, source)
         node.setInput(1, mask)
@@ -141,15 +141,6 @@ translated["knobChanged"].setValue(
     .replace("== 'fill_method':", "in ('fill_method', 'clean_guide_language'):")
 )
 names = [n.name() for n in (current, legacy, translated)]
-beta = ltx_clean_plate_node.create_ltx_inpaint_node()
-assert beta["kyven"].label() == "LTX Inpaint (Beta)" and beta["label"].value() == "Beta"
-assert beta["output_mode"].value() == "Inpaint (Beta)"
-beta_name = beta.name()
-beta["kyven"].setLabel("LTX Inpaint")
-beta["label"].setValue("Artist shot note")
-beta["output_mode"].setValues(["Inpaint", "Source"])
-beta["output_mode"].setValue("Source")
-
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
     old_alpha = ltx_alpha_node.create_ltx_alpha_node()
     old_alpha.removeKnob(old_alpha["ltx_crop_mode"])
@@ -159,8 +150,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
     current["clean_crop_mode"].setValue("Manual ROI")
     current["clean_roi"].setValue([1, 3, 25, 30])
     check_masked_rgb(Path(work))
-    for group in (beta,):
-        group.node("CleanCoveredRGB")["maskChannelInput"].setValue("rgba.alpha")
     # Keep a genuine old LTX result. A different saved mode or a LaMa
     # publication carrying its method record must be rendered again.
     for group, folder in [(current, "clean"), (translated, "old-auto"), (legacy, "old-description")]:
@@ -186,12 +175,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
     assert old_alpha["ltx_crop_mode"].getValueAt(1) == 0 and old_alpha["ltx_crop_mode"].getValueAt(2) == 1
     assert current["ltx_crop_mode"].value() == "Manual ROI"
     assert tuple(current["clean_roi"].value()) == (1, 3, 25, 30)
-    beta = nuke.toNode(beta_name)
-    for group in (beta,):
-        assert group.node("CleanCoveredRGB")["maskChannelInput"].value() == "none"
-        assert group.node("CleanCoveredRGB")["maskChannelMask"].value() == "alpha"
-    assert beta["kyven"].label() == "LTX Inpaint (Beta)" and beta["label"].value() == "Artist shot note"
-    assert beta["output_mode"].values() == ["Inpaint (Beta)", "Source"] and beta["output_mode"].value() == "Source"
     for node in (current, legacy, translated):
         check_guide(node)
     assert current["prompt"].value() == "Ripples moving across the water."
@@ -207,6 +190,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
     assert not legacy["range_first"].visible()
     assert "clean_guide_language" not in translated["knobChanged"].value()
     assert "Process Current Frame" in translated["kyven_status"].value()
-    assert "clean_guide" not in ltx_clean_plate_node.create_ltx_inpaint_node().knobs()
     nuke.scriptClear()
 print("LTX Clean Plate guide and saved group migration passed")

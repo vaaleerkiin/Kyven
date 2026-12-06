@@ -274,7 +274,7 @@ def _preview(nuke, node, width, height, frame, defer_scan):
     scope = ("Manual ROI" if mode == "Manual ROI" else "Full frame" if mode == "Full Frame"
              else (f"Range crop {first}–{last}" if first != last else f"Crop {first}"))
     detail += f"<br>{scope} &nbsp; {size[0]} × {size[1]} px"
-    if mask and mask.bounds is None and node["kyven_kind"].value() in {"ltx_inpaint", "minimax_inpaint"}:
+    if mask and mask.bounds is None and node["kyven_kind"].value() == "minimax_inpaint":
         detail += " &nbsp; · &nbsp; Empty mask, no edit"
     else:
         selected = node["working_size"].value()

@@ -10,7 +10,6 @@ from kyven_nuke.live import update_live_nodes
 from kyven_nuke.ltx_alpha_node import create_ltx_alpha_node
 from kyven_nuke.ltx_clean_plate_node import (
     create_ltx_clean_plate_node,
-    create_ltx_inpaint_node,
     create_minimax_inpaint_node,
 )
 from kyven_nuke.model_manager import show_model_manager
@@ -29,7 +28,6 @@ __all__ = [
     "create_inpaint_node",
     "create_ltx_alpha_node",
     "create_ltx_clean_plate_node",
-    "create_ltx_inpaint_node",
     "create_minimax_inpaint_node",
     "create_refine_node",
     "create_segment_node",

@@ -94,13 +94,13 @@ def test_model_list_outlives_the_short_startup_health_probe():
             time.sleep(.08)
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b'{"models": [{"model_id": "ltx-2.5-inpaint"}]}')
+            self.wfile.write(b'{"models": [{"model_id": "ltx-2.5-clean-plate"}]}')
 
     with HTTPServer(("127.0.0.1", 0), ColdCatalog) as server:
         worker = threading.Thread(target=server.handle_request, daemon=True)
         worker.start()
         client = NukeKyvenClient(f"http://127.0.0.1:{server.server_port}", "fixture", timeout_seconds=.02)
-        assert client.models() == [{"model_id": "ltx-2.5-inpaint"}]
+        assert client.models() == [{"model_id": "ltx-2.5-clean-plate"}]
         worker.join(timeout=2)
 
 
@@ -132,8 +132,8 @@ def test_core_install_reopens_the_manager(monkeypatch):
 
 @pytest.mark.parametrize("failure", ["operation", "submit", "old-server", "cancelled"])
 def test_ltx_install_recovery_keeps_precision_and_discards_token(monkeypatch, failure):
-    mid = "ltx-2.5-inpaint"
-    model = {"model_id": mid, "display_name": "LTX Inpaint (Beta)", "runtime": "ltx"}
+    mid = "ltx-2.5-clean-plate"
+    model = {"model_id": mid, "display_name": "LTX Clean Plate", "runtime": "ltx"}
     nuke = FakeNuke()
     monkeypatch.setattr(manager, "_nuke", lambda: nuke)
     monkeypatch.setattr(manager, "threading", SimpleNamespace(Thread=ImmediateThread))

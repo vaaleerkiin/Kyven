@@ -108,7 +108,7 @@ def test_token_only_model_operations_install_all_adapters_and_share_the_worker(d
     monkeypatch.setattr(urllib.request, "build_opener", lambda *args: SimpleNamespace(open=open_model))
     manager = ModelOperationManager(ModelCatalog.builtin(), setup.models, ProviderRegistry())
     try:
-        for mid in (runtime.CLEAN_ID, runtime.PROVIDER_ID, runtime.INPAINT_ID):
+        for mid in (runtime.CLEAN_ID, runtime.PROVIDER_ID):
             operation = manager.submit("download", mid, license_accepted=True, download_missing=True,
                                        hf_token="hf_fixture", precision=precision)
             deadline = time.monotonic() + 15

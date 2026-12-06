@@ -1,11 +1,10 @@
-"""Nuke adapters for full Clean Plate and saved LTX Inpaint groups."""
+"""Nuke adapters for Clean Plate and MiniMax H3 Inpaint."""
 from __future__ import annotations
 
 import uuid
 from pathlib import Path
 from typing import Any
 
-from kyven.ltx_inpaint.request import LtxInpaintRequest
 from kyven.minimax_h3.request import EDIT_METHODS, MiniMaxRequest
 from kyven_nuke import config, frame_range, ltx_clean_plate_guide, ltx_controls
 from kyven_nuke import node as host
@@ -61,7 +60,7 @@ def upgrade_output_mask(node):
 
 def attach(node, result):
     reads = (("CleanRGBRead", "output_pattern"),)
-    if node["kyven_kind"].value() in {"ltx_inpaint", "minimax_inpaint"}:
+    if node["kyven_kind"].value() == "minimax_inpaint":
         bind_output_reads(node, result, (*reads, ("CleanSupportRead", "support_pattern")))
         upgrade_output_mask(node)
     else:
@@ -77,12 +76,12 @@ def attach(node, result):
     host._refresh_node_output(node, clear_cache=False)
 
 
-def _graph(nuke, node, *, inpaint, minimax=False):
+def _graph(nuke, node, *, minimax):
     with node:
         src = nuke.nodes.Input(name="Source", number=0)
         enter = nuke.nodes.OCIOColorSpace(name="CleanWorkingTo709", inputs=[src], disable=True)
-        writers = [("CleanSourceWrite", enter, "rgba" if inpaint else "rgb")]
-        mask = nuke.nodes.Input(name="Mask" if inpaint else "CropGuide", number=1)
+        writers = [("CleanSourceWrite", enter, "rgba" if minimax else "rgb")]
+        mask = nuke.nodes.Input(name="Mask" if minimax else "CropGuide", number=1)
         external = nuke.nodes.Copy(name="CleanExternalMask", inputs=[src, mask])
         external["from0"].setValue("rgba.alpha")
         external["to0"].setValue("rgba.alpha")
@@ -102,7 +101,7 @@ def _graph(nuke, node, *, inpaint, minimax=False):
         set_data_io(rgb)
         working = nuke.nodes.OCIOColorSpace(name="Clean709ToWorking", inputs=[rgb], disable=True)
         result = working
-        if inpaint:
+        if minimax:
             support = nuke.nodes.Read(name="CleanSupportRead", before="black", after="black", on_error="black")
             set_data_io(support)
             result = nuke.nodes.Copy(name="CleanCoveredRGB", inputs=[src, working, support])
@@ -117,15 +116,11 @@ def _graph(nuke, node, *, inpaint, minimax=False):
 
 
 def create_ltx_clean_plate_node() -> Any:
-    return _create_rgb_node(inpaint=False)
-
-
-def create_ltx_inpaint_node() -> Any:
-    return _create_rgb_node(inpaint=True)
+    return _create_rgb_node(minimax=False)
 
 
 def create_minimax_inpaint_node() -> Any:
-    return _create_rgb_node(inpaint=True, minimax=True)
+    return _create_rgb_node(minimax=True)
 
 
 def ensure_minimax_method(node, default="Fun ControlNet"):
@@ -137,35 +132,6 @@ def ensure_minimax_method(node, default="Fun ControlNet"):
     node.addKnob(knob)
     knob.setValue(default)
     host._place_knob_after(node, "minimax_method", "prompt")
-
-
-def label_inpaint_beta(node: Any) -> None:
-    node["kyven"].setLabel("LTX Inpaint (Beta)")
-    if not node["label"].value():
-        node["label"].setValue("Beta")
-    mode = node.knob("output_mode")
-    if mode is not None and mode.values() == ["Inpaint", "Source"]:
-        selected = int(mode.getValue())
-        mode.setValues(["Inpaint (Beta)", "Source"])
-        if not mode.isAnimated() and int(mode.getValue()) != selected:
-            mode.setValue(selected)
-
-
-def ensure_edge_color_control(node: Any) -> None:
-    if "edge_color_match" in node.knobs():
-        return
-    knob = host._ensure_double_slider(node, "edge_color_match", "Edge Color Match", 0, 1, LtxInpaintRequest.edge_color_match)
-    knob.setTooltip("Match the patch to clean colors around the alpha. Set to 0 for the original model colors.")
-    host._place_knob_after(node, "edge_color_match", "guide_padding")
-
-
-def ensure_plate_match_control(node: Any) -> None:
-    if node["kyven_kind"].value() != "ltx_inpaint" or "plate_match" in node.knobs():
-        return
-    knob = host._ensure_double_slider(node, "plate_match", "Recover Background", 0, 1, LtxInpaintRequest.plate_match)
-    knob.setTooltip("Recover background from aligned, uncovered source frames inside the matte. "
-                    "Use 1 for removal and 0 to keep a prompted replacement.")
-    host._place_knob_after(node, "plate_match", "edge_color_match")
 
 
 def update_fill_controls(node):
@@ -287,23 +253,18 @@ def create_plate_read():
     node["kyven_status"].setValue(f"Created Result Read: {read.name()}")
 
 
-def _create_rgb_node(*, inpaint: bool, minimax: bool = False) -> Any:
+def _create_rgb_node(*, minimax: bool) -> Any:
     nuke = host._nuke()
     source = next(iter(nuke.selectedNodes()), None)
-    title = "Inpaint" if inpaint else "Clean Plate"
-    kind = "ltx_inpaint" if inpaint else "ltx_clean_plate"
-    prefix = "LTX"
-    if minimax:
-        kind, prefix = "minimax_inpaint", "MiniMax H3"
+    title, kind, prefix = ("Inpaint", "minimax_inpaint", "MiniMax H3") if minimax else (
+        "Clean Plate", "ltx_clean_plate", "LTX")
     node = nuke.nodes.Group()
     node.setName(("Kyven" + prefix + title).replace(" ", ""), uncollide=True)
     node["tile_color"].setValue(0x26374BFF)
     node.addKnob(nuke.Tab_Knob("kyven", prefix + " " + title))
-    if inpaint and not minimax:
-        label_inpaint_beta(node)
     add_node_branding(node, nuke)
     if not minimax:
-        manager_control(node, "ltx-2.5-inpaint" if inpaint else "ltx-2.5-clean-plate")
+        manager_control(node, "ltx-2.5-clean-plate")
 
     def add(knob, value, hidden=False):
         node.addKnob(knob)
@@ -319,25 +280,18 @@ def _create_rgb_node(*, inpaint: bool, minimax: bool = False) -> Any:
     for key in ("clean_first", "clean_last"):
         add(nuke.Int_Knob(key), 0, True)
     add(nuke.Enumeration_Knob("input_cache_scope", "", ["Frame Range"]), "Frame Range", True)
-    output_title = "Inpaint (Beta)" if inpaint and not minimax else title
-    add(nuke.Enumeration_Knob("output_mode", "Output", [output_title, "Source"]), output_title)
-    if inpaint:
-        prompt_help = ("Describe what should appear inside the white area. Leave blank for background removal."
-                       if minimax else "Describe what should appear inside the alpha. Leave empty to infer from the surrounding shot.")
-        add(nuke.Multiline_Eval_String_Knob("prompt", "Prompt"), "").setTooltip(prompt_help)
-        default = MiniMaxRequest.guide_padding if minimax else LtxInpaintRequest.guide_padding
-        host._ensure_double_slider(node, "guide_padding", "Guide Expansion (px)", 0, 128, default).setTooltip(
+    add(nuke.Enumeration_Knob("output_mode", "Output", [title, "Source"]), title)
+    if minimax:
+        add(nuke.Multiline_Eval_String_Knob("prompt", "Prompt"), "").setTooltip(
+            "Describe what should appear inside the white area. Leave blank for background removal.")
+        host._ensure_double_slider(node, "guide_padding", "Guide Expansion (px)", 0, 128, MiniMaxRequest.guide_padding).setTooltip(
             "Hide extra source pixels around the object from the model. Output coverage follows the original alpha.")
-        if minimax:
-            ensure_minimax_method(node, "Latent Mask")
-            invert = add(nuke.Boolean_Knob("invert_mask", "Invert Mask"), False)
-            invert.setFlag(nuke.NO_ANIMATION)
-            invert.setTooltip("Use a foreground matte to protect the subject while editing the background.")
-            add(nuke.Int_Knob("sampling_steps", "Sampling Steps"), MiniMaxRequest.steps).setTooltip(
-                "Choose 1–50 steps. More steps take longer. Start with 8 for a preview.")
-        else:
-            ensure_edge_color_control(node)
-            ensure_plate_match_control(node)
+        ensure_minimax_method(node, "Latent Mask")
+        invert = add(nuke.Boolean_Knob("invert_mask", "Invert Mask"), False)
+        invert.setFlag(nuke.NO_ANIMATION)
+        invert.setTooltip("Use a foreground matte to protect the subject while editing the background.")
+        add(nuke.Int_Knob("sampling_steps", "Sampling Steps"), MiniMaxRequest.steps).setTooltip(
+            "Choose 1–50 steps. More steps take longer. Start with 8 for a preview.")
         add(nuke.Boolean_Knob("crop_to_alpha", "Crop to Input Alpha"), True).setTooltip(
             "Limit model context to the mask bounds. Output coverage follows the original alpha.")
         host._ensure_double_slider(node, "context_padding", "Context Padding (px)", 0, 1024, 128)
@@ -347,7 +301,7 @@ def _create_rgb_node(*, inpaint: bool, minimax: bool = False) -> Any:
     add(nuke.Enumeration_Knob("working_size", "Working Long Edge", sizes), "384" if minimax else "1920")
     windows = ltx_controls.H3_WINDOW_CHOICES if minimax else ltx_controls.WINDOW_CHOICES
     add(nuke.Enumeration_Knob("temporal_window", "Temporal Window", windows),
-        str(MiniMaxRequest.window) if minimax else ("57" if inpaint else "49"))
+        str(MiniMaxRequest.window) if minimax else "49")
     add(nuke.Enumeration_Knob("temporal_overlap", "Temporal Overlap", ["50%", "25%"]), "50%")
     add(nuke.Int_Knob("seed", "Seed"), 42)
     frame_range.add(nuke, node)
@@ -355,7 +309,7 @@ def _create_rgb_node(*, inpaint: bool, minimax: bool = False) -> Any:
         add(nuke.Int_Knob(key, label), int(nuke.root()[root_knob].value()))
     frame_range.update(node)
     frame_range.install_map_callback(node)
-    if inpaint:
+    if minimax:
         cb = node["knobChanged"]
         cb.setValue(cb.value() + "\nif nuke.thisKnob().name() == 'crop_to_alpha':\n"
                     "    nuke.thisNode()['context_padding'].setEnabled(bool(nuke.thisKnob().value()))")
@@ -376,9 +330,9 @@ def _create_rgb_node(*, inpaint: bool, minimax: bool = False) -> Any:
     node["cancel"].setEnabled(False)
     node.addKnob(nuke.Text_Knob("kyven_status", "Status", "Ready"))
     host._ensure_server_controls(node)
-    if not inpaint:
+    if not minimax:
         ensure_fill_controls(node)
-    _graph(nuke, node, inpaint=inpaint, minimax=minimax)
+    _graph(nuke, node, minimax=minimax)
     node.setInput(0, source)
     ltx_controls.ensure(node)
     if nuke.GUI:

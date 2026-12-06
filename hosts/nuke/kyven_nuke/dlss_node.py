@@ -27,7 +27,6 @@ from kyven_nuke.node import (
     _artist_cache_name,
     _begin_node_operation,
     _cache_root_path,
-    _reserve_next_version,
     _create_group_at_cursor,
     _disable_live_for_manual_process,
     _ensure_artist_cache_fields,
@@ -40,6 +39,7 @@ from kyven_nuke.node import (
     _nuke_file_path,
     _operation_node,
     _progress_cancelled,
+    _reserve_next_version,
     _sequence_frame_range,
     _set_busy,
     _set_status,
@@ -770,6 +770,7 @@ def new_cache_version() -> None:
 
 def upgrade_selected_dlss_node() -> None:
     from kyven_nuke.dlss_interface import restyle_dlss_node
+
     from .panel_layout import apply
 
     for node in _nuke().selectedNodes():

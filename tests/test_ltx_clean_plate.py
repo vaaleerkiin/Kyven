@@ -190,14 +190,13 @@ def test_texture_stabilization_follows_camera_motion_and_preserves_a_large_chang
 
 def test_removing_an_object_needs_no_typed_prompt(shot):
     from kyven.ltx_clean_plate.request import DEFAULT_PROMPT
-    from kyven.ltx_inpaint.request import LtxInpaintRequest
 
     payload, service, calls = shot
     req = CleanPlateRequest.from_payload({**payload, "prompt": "  "})
     assert req.prompt == DEFAULT_PROMPT
     service.run(req, CancellationToken())
     assert service.run(CleanPlateRequest.from_payload(payload), CancellationToken())["cached"]
-    assert len(calls) == 1 and LtxInpaintRequest.from_payload({**payload, "prompt": "  "}).prompt == ""
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("last", [1001, 1003])
@@ -305,7 +304,7 @@ def test_worker_pads_reference_and_publishes_only_native_rgb(shot, tmp_path, mon
     np.testing.assert_array_equal(np.load(tmp_path / "rgb.1001.npy"), np.broadcast_to(colors, (7, 5, 3)))
 
 
-def test_nuke_composite_connects_the_original_and_copies_only_covered_rgb(monkeypatch):
+def test_minimax_nuke_composite_copies_only_covered_rgb(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "hosts/nuke"))
     from kyven_nuke import ltx_clean_plate_node as host
 
@@ -320,10 +319,10 @@ def test_nuke_composite_connects_the_original_and_copies_only_covered_rgb(monkey
         made[name] = node
         return node
 
-    types = ("Input", "Copy", "Write", "Read", "Switch", "OCIOColorSpace", "Output")
+    types = ("Input", "Copy", "Write", "Read", "Switch", "OCIOColorSpace", "Output", "Expression")
     nuke = SimpleNamespace(nodes=SimpleNamespace(**dict.fromkeys(types, create)))
     monkeypatch.setattr(host, "configure_color", Mock())
-    host._graph(nuke, MagicMock(), inpaint=True)
+    host._graph(nuke, MagicMock(), minimax=True)
     copy = made["CleanCoveredRGB"]
     assert copy.inputs == [made["Source"], made["Clean709ToWorking"], made["CleanSupportRead"]]
     copy["maskChannelMask"].setValue.assert_called_once_with("rgba.alpha")

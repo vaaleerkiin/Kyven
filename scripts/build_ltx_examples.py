@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 import OpenEXR
 from capture_ltx_examples import CASES
-from ltx_example_masks import LANDMARKS, ground_transforms
+from ltx_example_masks import ground_transforms
 from ltx_example_plate import (
     BOXES,
     FIRST,
@@ -38,10 +38,6 @@ DEST = ROOT / "docs/images/demos/ltx-pf0061"
 LAYOUT = {
     "alpha": ("Alpha Gen", "Extract the runner"),
     "clean-plate": ("Clean Plate", "Reconstruct the parking lot"),
-    "remove": ("Inpaint (Beta)", "Remove the runner"),
-    "change": ("Inpaint (Beta)", "Change the sweatshirt"),
-    "add": ("Inpaint (Beta)", "Add a traffic cone"),
-    "fracture-test": ("Inpaint (Beta)", "Pavement fracture trial"),
 }
 BG, INK, SOFT, ACCENT = "#121921", "#f2f4f4", "#b3c2ca", "#89ddca"
 PANEL = (376, 312)
@@ -61,18 +57,11 @@ def font(size: int, bold: bool = False) -> ImageFont.ImageFont:
 TITLE, SUBTITLE, LABEL, SMALL = font(27, True), font(23), font(18, True), font(15)
 
 
-def viewport(case: str, frame: int, mask: Image.Image | None = None) -> tuple[int, int, int, int]:
+def viewport(frame: int) -> tuple[int, int, int, int]:
     keys = sorted(BOXES)
     box = [np.interp(frame, keys, [BOXES[i][j] for i in keys]) for j in range(4)]
     cx, cy = 2 * (box[0] + box[2]), 2 * (box[1] + box[3])
     width = 894
-    if case == "change":
-        fx, fy, lx, ly, rx, ry = [np.interp(frame, keys, [LANDMARKS[i][j] for i in keys]) for j in range(6)]
-        cx, cy, width = (2 * fx + lx + rx) / 4, (2 * fy + ly + ry) / 4 + 22, 594
-    if case in ("add", "fracture-test") and mask is not None:
-        x0, y0, x1, y1 = mask.getbbox()
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2 - 30
-        width = max(570 if case == "add" else 940, x1 - x0 + 100)
     height = round(width * PANEL[1] / PANEL[0])
     left = int(np.clip(round(cx - width / 2), 0, SIZE[0] - width))
     top = int(np.clip(round(cy - height / 2), 0, SIZE[1] - height))
@@ -100,7 +89,7 @@ def board(case: str, frame: int, record: dict) -> Image.Image:
     node, action = LAYOUT[case]
     _, mask_name, _ = CASES[case]
     with Image.open(frame_path("plate", frame)) as plate, Image.open(frame_path(mask_name, frame)) as mask:
-        roi = viewport(case, frame, mask)
+        roi = viewport(frame)
         src = plate.crop(roi).convert("RGB")
         matte = mask.crop(roi)
     with Image.open(frame_path(case, frame)) as image:
@@ -139,29 +128,6 @@ def encode(frames: Iterable[Image.Image], path: Path) -> None:
         encoder.stdin.close()
         if encoder.wait() != 0:
             raise RuntimeError(f"Could not encode {path.name}")
-
-
-def overview(frame: int) -> Image.Image:
-    page = Image.new("RGB", (948, 530), BG)
-    d = ImageDraw.Draw(page)
-    d.text((16, 5), "LTX  /  Parking lot chase", font=SUBTITLE, fill=INK)
-    d.text((932, 12), f"ActionVFX PF0061    ·    F{frame:03}", anchor="ra", font=SMALL, fill=SOFT)
-    labels = [("plate", "Source"), ("alpha", "Alpha Gen"), ("clean-plate", "Clean Plate"),
-              ("remove", "Inpaint (Beta)  /  Remove"), ("change", "Inpaint (Beta)  /  Wardrobe"),
-              ("add", "Inpaint (Beta)  /  Traffic cone")]
-    for i, (case, name) in enumerate(labels):
-        with Image.open(frame_path("cone", frame)) as mask:
-            roi = viewport(case, frame, mask)
-        with Image.open(frame_path(case, frame)) as pic:
-            # Keep the full aspect of the crop when filling the wider gallery cells.
-            l, t, r, b = roi
-            width = round((b - t) * 302 / 199)
-            l = int(np.clip((l + r - width) // 2, 0, SIZE[0] - width))
-            tile = pic.crop((l, t, l + width, b)).convert("RGB").resize((302, 199), Image.Resampling.LANCZOS)
-        x, y = 16 + (i % 3) * 307, 47 + (i // 3) * 239
-        d.text((x, y), name, font=LABEL, fill=ACCENT if case == "alpha" else INK)
-        page.paste(tile, (x, y + 29))
-    return page
 
 
 def verified_record(case: str) -> dict:
@@ -223,7 +189,7 @@ def match_comparison(record: dict) -> dict:
         for name, result in (("before", before), ("after", after)):
             errors = np.abs(result[edge].astype(np.int16) - expected)
             hist[name] += np.bincount(errors.ravel(), minlength=256)
-        roi = viewport("clean-plate", f)
+        roi = viewport(f)
         page = Image.new("RGB", (1488, 460), BG)
         d = ImageDraw.Draw(page)
         for i, (name, data) in enumerate((("Original plate", source), ("Previous Clean Plate", before),
@@ -285,7 +251,7 @@ def shadow_comparison():
     encode(frames, DEST / "cast-shadow.mp4")
 
 
-def ground_check(clean_preview="clean-plate") -> dict:
+def ground_check() -> dict:
     """Compare pavement behind the lower legs to the same surface visible in other source frames."""
     transforms = ground_transforms()
     plates, silhouettes = {}, {}
@@ -293,7 +259,8 @@ def ground_check(clean_preview="clean-plate") -> dict:
         plates[f] = cv2.resize(cv2.imread(str(frame_path("plate", f))), (960, 540), interpolation=cv2.INTER_AREA)
         mask = cv2.imread(str(frame_path("removal-shadow", f)), cv2.IMREAD_GRAYSCALE)
         silhouettes[f] = cv2.resize(mask, (960, 540), interpolation=cv2.INTER_AREA)
-    errors = {name: 0. for name in ("source", clean_preview, "remove", "surrounding_source")}
+    clean_preview = "clean-plate"
+    errors = {name: 0. for name in ("source", clean_preview, "surrounding_source")}
     count = control_count = contributing = 0
     shadow = {label: {"pixel_frames": 0, "source": 0., clean_preview: 0.} for label in ("footprint", "darkened")}
     for f in FRAMES:
@@ -329,17 +296,16 @@ def ground_check(clean_preview="clean-plate") -> dict:
         src = plates[f][t:b, l:r].astype(np.int16)
         errors["surrounding_source"] += float(np.abs(src[outside] - reference[outside]).sum())
         errors["source"] += float(np.abs(src[selected] - reference[selected]).sum())
-        for name in (clean_preview, "remove"):
-            result = cv2.resize(cv2.imread(str(frame_path(name, f))), (960, 540), interpolation=cv2.INTER_AREA)
-            errors[name] += float(np.abs(result[t:b, l:r][selected] - reference[selected]).sum())
-            if name == clean_preview:
-                area = footprint[t:b, l:r] & reliable
-                darkening = np.mean(reference - src, axis=2)
-                for label, selection in (("footprint", area), ("darkened", area & (darkening >= 4))):
-                    section = shadow[label]
-                    section["pixel_frames"] += int(selection.sum())
-                    section["source"] += float(np.abs(src[selection] - reference[selection]).sum())
-                    section[name] += float(np.abs(result[t:b, l:r][selection] - reference[selection]).sum())
+        result = cv2.resize(cv2.imread(str(frame_path(clean_preview, f))), (960, 540), interpolation=cv2.INTER_AREA)
+        result = result[t:b, l:r]
+        errors[clean_preview] += float(np.abs(result[selected] - reference[selected]).sum())
+        area = footprint[t:b, l:r] & reliable
+        darkening = np.mean(reference - src, axis=2)
+        for label, selection in (("footprint", area), ("darkened", area & (darkening >= 4))):
+            section = shadow[label]
+            section["pixel_frames"] += int(selection.sum())
+            section["source"] += float(np.abs(src[selection] - reference[selection]).sum())
+            section[clean_preview] += float(np.abs(result[selection] - reference[selection]).sum())
         count += int(selected.sum())
         control_count += int(outside.sum())
         contributing += int(selected.any())
@@ -364,18 +330,13 @@ def main() -> None:
               "first_frame": FIRST, "last_frame": LAST, "fps": "24000/1001", "source_size": SIZE,
               "input_decode": "limited-range BT.709 matrix, RGB display gamma 2.4 to linear Rec.709",
               "display": "sRGB", "models": {}, "cases": {}}
-    sequence = []
     for case in args.cases:
         record = verified_record(case)
         frames = [board(case, f, record) for f in FRAMES]
-        frames[(27 if case == "add" else 45) - FIRST].save(DEST / f"{case}.jpg", quality=93, subsampling=0)
+        frames[45 - FIRST].save(DEST / f"{case}.jpg", quality=93, subsampling=0)
         encode(frames, DEST / f"{case}.mp4")
         print(f"Rendered {case}", flush=True)
-        if set(args.cases) == set(CASES) and case != "fracture-test":
-            # Each shot plays twice at source speed in the breakdown.
-            sequence.extend([DEST / f"{case}.mp4"] * 2)
-        model_id = {"ltx_alpha": runtime.PROVIDER_ID, "ltx_clean_plate": runtime.CLEAN_ID,
-                    "ltx_inpaint": runtime.INPAINT_ID}[CASES[case][0]]
+        model_id = {"ltx_alpha": runtime.PROVIDER_ID, "ltx_clean_plate": runtime.CLEAN_ID}[CASES[case][0]]
         report["models"][model_id] = {k: v.sha256 for k, v in assets.weights(model_id).items()}
         public_keys = ("source_size", "processing_roi", "content_size", "canvas", "temporal_windows")
         report["cases"][case] = {"model": model_id, "mask": CASES[case][1], "repeat_cached": True,
@@ -388,18 +349,10 @@ def main() -> None:
             (WORK / "edge-comparison.json").write_text(json.dumps(report["source_plate_match"], indent=2))
             shadow_comparison()
         del frames
-    if sequence:
-        frames = [overview(f) for f in FRAMES]
-        frames[45 - FIRST].save(DEST / "overview.jpg", quality=93)
-        encode(frames, DEST / "overview.mp4")
-        animated_preview(frames, DEST / "overview.webp")
-        listing = WORK / "breakdown-input.txt"
-        listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in sequence), encoding="utf-8")
-        subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
-                        "-c", "copy", "-movflags", "+faststart", str(DEST / "breakdown.mp4")], check=True)
+    if "clean-plate" in args.cases:
         report["pavement_reference"] = ground_check()
         report["alpha_reference"] = json.loads((WORK / "removal-matte-check.json").read_text())["scores"]
-        (DEST / "capture.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    (WORK / "alpha-clean-plate-capture.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

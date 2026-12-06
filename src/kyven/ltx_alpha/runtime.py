@@ -19,10 +19,8 @@ from kyven.ltx_alpha.downloads import check_cancelled
 PROVIDER_ID = "ltx-2.5-alpha-gen"
 CLEAN_ID = "ltx-2.5-clean-plate"
 CLEAN_ADAPTER = "loras/ltx-2.5-22b-ic-lora-clean-plate-1.0.safetensors"
-INPAINT_ID = "ltx-2.5-inpaint"
-INPAINT_ADAPTER = "loras/ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors"
-MANIFEST_NAMES = {PROVIDER_ID: "local.json", CLEAN_ID: "clean-plate.json", INPAINT_ID: "inpaint.json"}
-TASK_NAMES = {PROVIDER_ID: "Alpha Gen", CLEAN_ID: "Clean Plate", INPAINT_ID: "Inpaint (Beta)"}
+MANIFEST_NAMES = {PROVIDER_ID: "local.json", CLEAN_ID: "clean-plate.json"}
+TASK_NAMES = {PROVIDER_ID: "Alpha Gen", CLEAN_ID: "Clean Plate"}
 LICENSE_NAME = "LTX-2.x Community License"
 LICENSE_URL = "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen"
 PREPARE_WORKER = Path(__file__).with_name("prepare_worker.py")
@@ -54,7 +52,7 @@ def validate_precision(precision: str) -> str:
 
 
 def files_for(model_id: str, precision: str = DEFAULT_PRECISION) -> dict[str, str]:
-    adapters = {PROVIDER_ID: FILES["adapter"], CLEAN_ID: CLEAN_ADAPTER, INPAINT_ID: INPAINT_ADAPTER}
+    adapters = {PROVIDER_ID: FILES["adapter"], CLEAN_ID: CLEAN_ADAPTER}
     if model_id not in adapters:
         raise ValueError(f"Unknown LTX model {model_id}")
     return {**FILES, "adapter": adapters[model_id], "transformer": TRANSFORMERS[validate_precision(precision)]}

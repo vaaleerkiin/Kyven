@@ -31,7 +31,7 @@ interface callbacks, alpha-only legacy selectors, Link_Knob reordering and the G
 
 ## Real Nuke checks
 
-The LTX checks cover Alpha Gen, Clean Plate and compatibility with saved LTX Inpaint groups. Run `tests/nuke/ltx_alpha.py` in terminal Nuke to check the matte graph and saved EXR readback. The licensed tests in `tests/test_nuke_runtime.py` check the Clean Plate Guide, the LTX Inpaint (Beta) label on older groups, and the Model Manager dialog in offscreen Qt. [Moving-shot render results and settings](EXAMPLES.md#parking-lot-chase)
+The LTX checks cover Alpha Gen, Clean Plate and MiniMax H3 Inpaint. Run `tests/nuke/ltx_alpha.py` in terminal Nuke to check the matte graph and saved EXR readback. The licensed tests in `tests/test_nuke_runtime.py` check the Clean Plate Guide, the MiniMax H3 Nuke node, and the Model Manager dialog in offscreen Qt. [Moving-shot render results and settings](EXAMPLES.md#parking-lot-chase)
 
 For MiniMax H3 request, cache and optional runtime tests, see the [MiniMax H3 test guide](MINIMAX_INPAINT.md#tests).
 

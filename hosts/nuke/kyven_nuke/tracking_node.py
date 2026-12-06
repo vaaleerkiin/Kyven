@@ -24,7 +24,12 @@ from . import config, input_cache
 from .branding import add_node_branding, compact_header, title_markup
 from .color_management import set_data_io, set_interchange_color_io
 from .knob_tools import suspend_callbacks
-from .node import _add_section, _artist_version_path, _ensure_artist_cache_fields, _reserve_next_version
+from .node import (
+    _add_section,
+    _artist_version_path,
+    _ensure_artist_cache_fields,
+    _reserve_next_version,
+)
 from .runtime import _server_environment
 
 POINT_LIMIT = 32

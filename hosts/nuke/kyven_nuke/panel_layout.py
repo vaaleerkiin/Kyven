@@ -22,7 +22,6 @@ def _update_title(node):
         detail = {
             "LTX Alpha Gen": "LTX 2.5 · Alpha Gen adapter",
             "LTX Clean Plate": "LTX 2.5 · Clean Plate adapter",
-            "LTX Inpaint (Beta)": "LTX 2.5 · Inpaint adapter",
             "STMap": "Native STMap warp",
             "Tracks to STMap": "Tracker4 · Deformable STMap",
             "STMap to Tracks": "STMap · Tracker4 export",

@@ -30,8 +30,6 @@ from kyven.ltx_alpha.request import AlphaRequest
 from kyven.ltx_alpha.service import AlphaService
 from kyven.ltx_clean_plate.request import CleanPlateRequest
 from kyven.ltx_clean_plate.service import CleanPlateService
-from kyven.ltx_inpaint.request import LtxInpaintRequest
-from kyven.ltx_inpaint.service import LtxInpaintService
 from kyven.minimax_h3.request import MiniMaxRequest
 from kyven.minimax_h3.service import MiniMaxService
 from kyven.refine.models import RefineRequest
@@ -110,7 +108,6 @@ class JobManager:
         dlss_service: DlssService | None = None,
         alpha_service: AlphaService | None = None,
         clean_plate_service: CleanPlateService | None = None,
-        ltx_inpaint_service: LtxInpaintService | None = None,
         minimax_service: MiniMaxService | None = None,
     ) -> None:
         self._service = service
@@ -120,7 +117,6 @@ class JobManager:
         self._dlss_service = dlss_service
         self._alpha_service = alpha_service
         self._clean_plate_service = clean_plate_service
-        self._ltx_inpaint_service = ltx_inpaint_service
         self._minimax_service = minimax_service
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyven-gpu")
         self._jobs: dict[str, JobRecord] = {}
@@ -586,11 +582,6 @@ class JobManager:
             raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "Clean Plate service is unavailable.")
         return self._enqueue_ltx("ltx_clean_plate", payload, CleanPlateRequest.from_payload(payload))
 
-    def submit_ltx_inpaint(self, payload: dict[str, Any]) -> str:
-        if self._ltx_inpaint_service is None:
-            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "LTX Inpaint (Beta) service is unavailable.")
-        return self._enqueue_ltx("ltx_inpaint", payload, LtxInpaintRequest.from_payload(payload))
-
     def submit_minimax_inpaint(self, payload: dict[str, Any]) -> str:
         if self._minimax_service is None:
             raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "MiniMax H3 Inpaint service is unavailable.")
@@ -610,8 +601,6 @@ class JobManager:
     def _run_external(self, record: JobRecord) -> None:
         if isinstance(record.request, MiniMaxRequest):
             service, label = self._minimax_service, record.request.task_name
-        elif isinstance(record.request, LtxInpaintRequest):
-            service, label = self._ltx_inpaint_service, record.request.task_name
         elif isinstance(record.request, CleanPlateRequest):
             service, label = self._clean_plate_service, "Clean Plate"
         elif isinstance(record.request, AlphaRequest):
