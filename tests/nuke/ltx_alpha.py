@@ -3,6 +3,7 @@ import math
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import nuke
 
@@ -24,6 +25,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     node = ltx_alpha_node.create_ltx_alpha_node()
     node.setInput(0, plate)
     assert node["temporal_overlap"].value() == "50%"
+    assert node["frame_hold"].value() == "×1"
+    node["frame_hold"].setValue("×8")
     node["temporal_overlap"].setValue("25%")
     node["cache_root"].setValue(temp)
     node["range_mode"].setValue("Custom")
@@ -83,20 +86,28 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     nuke.scriptOpen(scene)
     saved = nuke.toNode(name)
     assert saved["temporal_overlap"].value() == "25%"
+    assert saved["frame_hold"].value() == "×8"
     assert saved["crop_to_alpha"].value() and saved.input(1) is not None
     assert math.isclose(sample(saved, "red"), 2.5 * 0.375)
     # Upgrade a group with the previous single-input layout while a matte is attached.
     saved.setInput(1, None)
     for internal in ("LTXCropAlphaWrite", "LTXCropSupport", "LTXMaskOnSource", "Mask"):
         nuke.delete(saved.node(internal))
-    for control in ("context_padding", "crop_to_alpha", "temporal_overlap"):
+    for control in ("context_padding", "crop_to_alpha", "temporal_overlap", "frame_hold"):
         saved.removeKnob(saved[control])
     from kyven_nuke import frame_range
     frame_range.upgrade_loaded()
     frame_range.upgrade_loaded()
     assert saved.input(0) is not None and not saved["crop_to_alpha"].value()
     assert saved["temporal_overlap"].value() == "50%"
+    assert saved["frame_hold"].value() == "×1"
     assert saved.node("Mask")["number"].value() == 1
     assert math.isclose(sample(saved, "red"), 2.5 * 0.375)
+    saved["frame_hold"].setValue("×4")
+    with patch.object(ltx_alpha_node, "_submit") as submit:
+        saved["process_range"].execute()
+    _, payload, kind = submit.call_args.args
+    assert kind == "ltx_alpha" and payload["frame_hold"] == 4
+    assert (payload["first_frame"], payload["last_frame"]) == (1001, 1002)
     nuke.scriptClear()
 print("LTX Alpha Gen Nuke checks passed")

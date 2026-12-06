@@ -14,6 +14,7 @@ EDIT_METHODS = {"Latent Mask": "latent_mask", "Fun ControlNet": "fun_controlnet"
 
 @dataclass(frozen=True)
 class MiniMaxRequest(AlphaRequest):
+    frame_hold: ClassVar[int] = 1
     task_name: ClassVar[str] = "MiniMax H3 Inpaint"
     source_suffixes: ClassVar = {".exr"}
     mask_suffixes: ClassVar = {".exr", ".png"}

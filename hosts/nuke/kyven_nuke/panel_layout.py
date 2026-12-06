@@ -111,7 +111,7 @@ def apply(node: Any) -> bool:
         take("working_size", "ltx_size_help", "ltx_crop_mode", "show_area",
              "ltx_area_info", "ltx_area_bounds", "clean_roi", "clean_crop_padding", "context_padding")
         section("sampling_section", "SAMPLING")
-        take("temporal_window", "custom_temporal_window", "temporal_overlap", "seed",
+        take("temporal_window", "custom_temporal_window", "temporal_overlap", "frame_hold", "seed",
              "guide_padding", "edge_color_match", "plate_match", "color_match")
     for key in ("roi_section", "box_section"):
         if key in main:

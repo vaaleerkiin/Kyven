@@ -152,6 +152,8 @@ class AlphaService:
                      request.crop_mode == "auto" and request.mask_pattern is not None]
         if request.crop_mode == "manual":
             key_parts.extend([request.roi, request.context_padding])
+        if request.frame_hold > 1 and request.first_frame != request.last_frame:
+            key_parts.append(["frame_hold", request.frame_hold])
         # For a fixed range and window size the count determines every origin.
         # Keep the existing cache key whenever the reference grid is used.
         if request.overlap_percent != 50 and windows != request.temporal_plan(50)[1]:
@@ -186,7 +188,7 @@ class AlphaService:
             stage.mkdir()
             job = {"source_pattern": str(request.source_pattern), "first_frame": request.first_frame,
                    "last_frame": request.last_frame, "window": request.window, "seed": request.seed,
-                   "temporal_overlap": overlap,
+                   "temporal_overlap": overlap, "frame_hold": request.frame_hold,
                    "fps": request.fps, **geometry, "core": config["core"],
                    "bytecode": str(bytecode_directory(folder, config)) if "conditioning_key" in config else None,
                    "models": {k: str(path) for k, path in weight_paths(config).items()},

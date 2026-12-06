@@ -40,13 +40,15 @@ The initial settings follow the 57-frame Alpha Gen Beta reference. The worker us
 
 **Working Long Edge** defaults to 1920 and acts as a maximum after cropping. The short-edge limit is 1088 pixels. Any region that fits both limits keeps its native pixel grid. The worker pads the right and bottom edges to multiples of 32, with a model minimum of 64 pixels per axis. For example, a 1280 × 720 plate uses a 1280 × 736 canvas. The worker strips those 16 extra rows on output. Regions over a limit are downsampled proportionally and their predicted matte is restored using bicubic filtering. The node status shows the image size used for inference and the padded canvas.
 
-**Temporal Window** defaults to 57. On a GPU with more memory, try 97, 105, 145 or 193. **Custom** accepts windows from 9 to 993 in steps of eight and rounds your entry to the nearest supported length. For example, 100 becomes 97. Larger windows can change the matte and need more VRAM. A range shorter than the window still runs in one window.
+**Frame Hold** follows the workflow used by Flame compositor ken5319. Leave it at **×1** for normal motion. Try **×2** or **×4** for moderate motion and **×8** for fast-moving hands or feet with blurred edges. At ×8 the model sees A once, B eight times, C eight times, and so on. The exact RGB copies preserve the motion blur in the plate. Kyven keeps the last alpha of each hold (positions 0, 8, 16, …) and writes one EXR per original frame at the original timing. Use **Process Frame Range** to see the effect. All settings give the same input for a single frame.
+
+**Temporal Window** counts frames after Frame Hold and defaults to 57. At ×8, eight source frames fill one 57-frame window. Longer held sequences take more processing time, temporary disk space and decode memory. On a GPU with more memory, try windows of 97, 105, 145 or 193. **Custom** accepts windows from 9 to 993 in steps of eight and rounds your entry to the nearest supported length. For example, 100 becomes 97. Larger windows can change the matte and need more VRAM.
 
 **Temporal Overlap** defaults to **50%**. Choose **25%** to try fewer windows on a long shot. Each window of 57 input frames covers 8 positions on the model's compressed time grid. The planner rounds the requested share down to whole positions, keeps at least one, then spaces the windows evenly so the last one ends with the padded shot. The actual overlap can be larger.
 
 At window sizes of 9 and 17 frames, both settings request one shared position. A range that fits in one window also uses the same render at either setting. The Nuke status shows the window count.
 
-For a 105-frame shot with a window of 57, counting from frame 1, the settings produce these inclusive ranges.
+For a 105-frame shot at ×1 with a window of 57, counting from frame 1, the settings produce these inclusive ranges.
 
 | Temporal Overlap | Windows | Shared source frames per adjacent pair |
 |---|---|---:|
@@ -100,6 +102,7 @@ Submit an authenticated `POST /v1/jobs/ltx-alpha` request, or run `kyven ltx-alp
   "fps": 24.0,
   "long_edge": 1920,
   "window": 57,
+  "frame_hold": 1,
   "overlap_percent": 50,
   "seed": 42
 }

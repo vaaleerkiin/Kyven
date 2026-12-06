@@ -116,6 +116,26 @@ def source_matte(red, roi, content, source_size):
     return matte
 
 
+def retained_indices(first: int, last: int, hold: int) -> range:
+    """Keep A, then the last decode from each group of identical RGB inputs."""
+    return range(0, (last - first) * hold + 1, hold)
+
+
+def fill_guide(pixels, source_pattern, first, kept_indices, roi, content, canvas):
+    """Each source owns the run ending at its retained decode index."""
+    import numpy as np
+    from PIL import Image
+
+    start = 0
+    for frame_number, end in enumerate(kept_indices, first):
+        with Image.open(source_pattern % frame_number) as image:
+            frame = guide_pixels(image, roi, content, canvas)
+            np.divide(frame, 255.0, out=pixels[end], dtype=np.float32)
+        pixels[start:end] = pixels[end]
+        start = end + 1
+    pixels[start:] = pixels[start - 1]
+
+
 def run(job: dict) -> None:
     initialize(Path(job["core"]))
     import comfy.model_management as mm
@@ -126,7 +146,6 @@ def run(job: dict) -> None:
     import OpenEXR
     import torch
     from comfy_extras.nodes_lt import EmptyLTXVLatentVideo, LTXVConditioning
-    from PIL import Image
 
     guide = importlib.import_module("kyven_ltx_library.iclora").LTXAddVideoICLoRAGuide
     fusion = importlib.import_module("kyven_ltx_library.tiled_fusion_sampler").LTXVTiledFusionSampler
@@ -136,8 +155,8 @@ def run(job: dict) -> None:
     roi = tuple(job["processing_roi"])
     source_size = tuple(job["source_size"])
     first, last = job["first_frame"], job["last_frame"]
-    count = last - first + 1
-    padded = max(9, ((count - 1 + 7) // 8) * 8 + 1)
+    kept_indices = retained_indices(first, last, job.get("frame_hold", 1))
+    padded = max(9, ((kept_indices[-1] + 7) // 8) * 8 + 1)
     with torch.inference_mode():
         cond = empty_conditioning(files["encoder"], Path(job["conditioning_cache"]))
         positive, negative = LTXVConditioning.execute(cond, cond, job["fps"]).result
@@ -150,11 +169,7 @@ def run(job: dict) -> None:
         # A file-backed guide lets the OS reclaim frames outside the current window.
         with tempfile.TemporaryFile(dir=job["scratch"]) as backing:
             pixels = np.memmap(backing, dtype=np.float32, mode="w+", shape=(padded, height, width, 3))
-            for index in range(count):
-                with Image.open(job["source_pattern"] % (first + index)) as image:
-                    frame = guide_pixels(image, roi, content, (width, height))
-                    np.divide(frame, 255.0, out=pixels[index], dtype=np.float32)
-            pixels[count:] = pixels[count - 1]
+            fill_guide(pixels, job["source_pattern"], first, kept_indices, roi, content, (width, height))
             progress(0.24, "Encoding temporal guides")
             positive, negative, latent = guide.execute(
                 positive, negative, vae, empty, torch.from_numpy(pixels), frame_idx=0,
@@ -188,10 +203,10 @@ def run(job: dict) -> None:
         decoded = vae.decode(samples).reshape(-1, height, width, 3)
         if len(decoded) != padded:
             raise RuntimeError(f"VAE returned {len(decoded)} frames for {padded} inputs")
-        for i in range(count):
+        for frame_number, i in enumerate(kept_indices, first):
             red = decoded[i, ..., 0].float().cpu().numpy()
             matte = source_matte(red, roi, content, source_size)
-            path = Path(job["stage"]) / f"alpha.{first + i:04d}.exr"
+            path = Path(job["stage"]) / f"alpha.{frame_number:04d}.exr"
             OpenEXR.File({}, {"A": matte}).write(str(path))
         progress(0.96, "Soft mattes written")
         print("KYVEN " + json.dumps({"peak_torch_vram_mb": torch.cuda.max_memory_reserved() // 2**20}),

@@ -16,6 +16,7 @@ The [parking lot chase](EXAMPLES.md#parking-lot-chase) shows a video matte and a
 | A background behind a moving object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Full-frame reconstructed background | Can recover detail visible in other frames |
 | Masked removal, replacement or addition in a shot | [MiniMax H3 Inpaint](MINIMAX_INPAINT.md) | Full-resolution RGB edit inside the matte | Overlapping video windows |
 | A better soft edge on an existing mask | [Refine](#refine) | Soft refined alpha | Independent frames |
+| To recover RGB at the edge of a supplied matte | [FBA Edge Extend — NON-COMMERCIAL TEST](FBA_EDGE_TEST.md) | Straight or premult RGBA with the supplied alpha | Independent frames, commercial use prohibited |
 | To remove an object without a prompt | [Inpaint](#inpaint) | Reconstructed RGB | Independent frames |
 | To add, replace, change or remove content using text | [Generative Fill](#generative-fill) | Generated RGB within the result permission mask | Independent frames |
 | Motion data between adjacent frames | [WAFT SmartVector](#waft-smartvector) | Vector channels | Adjacent-frame optical flow |

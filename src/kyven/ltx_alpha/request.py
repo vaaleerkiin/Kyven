@@ -12,6 +12,7 @@ from kyven.errors import ErrorCode, KyvenError
 
 TEMPORAL_WINDOWS = range(9, 1000, 8)  # Both streaming guide and sampler accept up to 1000.
 WINDOW_PRESETS = (9, 17, 25, 33, 41, 49, 57, 65, 73, 81, 89, 97, 105, 121, 145, 193, 257)
+FRAME_HOLDS = (1, 2, 4, 8)
 SHORT_EDGE_LIMIT = 1088
 
 
@@ -51,6 +52,7 @@ class AlphaRequest:
     context_padding: int = 128
     overlap_percent: int = 50
     roi: tuple[int, int, int, int] | None = None
+    frame_hold: int = 1
 
     @classmethod
     def from_payload(cls, payload: dict) -> AlphaRequest:
@@ -81,6 +83,8 @@ class AlphaRequest:
                 raise ValueError("FPS must be positive and at most 1000")
             if request.window not in cls.temporal_windows:
                 raise ValueError(cls.window_error)
+            if type(request.frame_hold) is not int or request.frame_hold not in FRAME_HOLDS:
+                raise ValueError("Choose a Frame Hold of 1, 2, 4 or 8")
             if type(request.overlap_percent) is not int or request.overlap_percent not in (25, 50):
                 raise ValueError("Choose a temporal overlap of 25 or 50 percent")
             if not 64 <= request.long_edge <= 1920 or not 0 <= request.seed < 2**63:
@@ -105,7 +109,8 @@ class AlphaRequest:
         # A fresh guide starts on an RGB frame shared with its predecessor.
         fraction = max(percent / 100, 1 / window_latents)
         stride_frames = (window_latents - int(window_latents * fraction)) * 8
-        extra_frames = max(0, self.last_frame - self.first_frame + 1 - self.window)
+        guide_frames = 1 + (self.last_frame - self.first_frame) * self.frame_hold
+        extra_frames = max(0, guide_frames - self.window)
         windows = 1 + (extra_frames + stride_frames - 1) // stride_frames
         return fraction, windows
 

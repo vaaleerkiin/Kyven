@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from kyven.atomic_io import replace_with_retry
+from kyven.ltx_alpha.request import FRAME_HOLDS
 from kyven.minimax_h3.request import EDIT_METHODS
 from kyven_nuke import frame_range, input_cache, ltx_controls
 from kyven_nuke import node as host
@@ -104,6 +105,15 @@ def ensure_controls(node: Any) -> None:
                            "A range that fits in one window is processed once at either setting.")
         host._add_knob(nuke, node, overlap)
         host._place_knob_after(node, "temporal_overlap", "temporal_window")
+    if "frame_hold" not in node.knobs():
+        nuke = host._nuke()
+        hold = nuke.Enumeration_Knob("frame_hold", "Frame Hold", [f"×{factor}" for factor in FRAME_HOLDS])
+        hold.setFlag(nuke.NO_ANIMATION)
+        hold.setTooltip("Use ×1 for normal timing. Try ×2 or ×4 for moderate motion and ×8 for fast limbs. "
+                        "The model sees exact RGB repeats after the first frame. Higher settings take longer. "
+                        "The matte keeps the source timing.")
+        host._add_knob(nuke, node, hold)
+        host._place_knob_after(node, "frame_hold", "temporal_overlap")
     ltx_controls.ensure(node)
 
 
@@ -275,6 +285,8 @@ def process(current: bool = False) -> None:
                    "window": ltx_controls.window_frames(node), "seed": int(node["seed"].value()),
                    "overlap_percent": int(node["temporal_overlap"].value().rstrip("%")),
                    "long_edge": "native" if size == "Native" else int(size)}
+        if kind == "ltx_alpha":
+            payload["frame_hold"] = int(node["frame_hold"].value().removeprefix("×"))
         if mode != "Full Frame":
             payload["context_padding"] = round(ltx_controls.padding_knob(node).value())
         if mode == "Auto Crop by Alpha":

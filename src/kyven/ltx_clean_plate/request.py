@@ -11,6 +11,7 @@ DEFAULT_PROMPT = "An unoccupied view of the same location, with the original bac
 
 @dataclass(frozen=True)
 class CleanPlateRequest(AlphaRequest):
+    frame_hold: ClassVar[int] = 1
     source_suffixes: ClassVar = {".exr"}
     mask_suffixes: ClassVar = {".exr", ".png"}
     task_name: ClassVar = "Clean Plate"

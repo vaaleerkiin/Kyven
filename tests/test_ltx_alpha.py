@@ -12,7 +12,7 @@ from kyven.errors import ErrorCode, KyvenError
 from kyven.ltx_alpha import provider, runtime
 from kyven.ltx_alpha.request import AlphaRequest
 from kyven.ltx_alpha.service import AlphaService, _geometry
-from kyven.ltx_alpha.worker import guide_pixels, source_matte
+from kyven.ltx_alpha.worker import fill_guide, guide_pixels, retained_indices, source_matte
 from kyven.segment.providers.registry import ProviderRegistry
 
 
@@ -32,6 +32,7 @@ def payload(tmp_path):
     {"crop_mode": "untracked"}, {"mask_pattern": "relative.%04d.png"}, {"context_padding": -1},
     {"context_padding": 1.5}, {"overlap_percent": 0}, {"overlap_percent": 33},
     {"overlap_percent": 25.0}, {"overlap_percent": True},
+    {"frame_hold": 0}, {"frame_hold": 3}, {"frame_hold": True}, {"frame_hold": 2.0},
 ])
 def test_invalid_requests(payload, changes):
     with pytest.raises(KyvenError) as error:
@@ -47,6 +48,22 @@ def test_reference_and_low_memory_canvas(payload):
     draft = AlphaRequest.from_payload({**payload, "long_edge": 384, "window": 9})
     assert draft.canvas((1920, 1080)) == (384, 224)
     assert next(iter(draft.sources())).name == "rgb.1001.png"
+
+
+@pytest.mark.parametrize("hold", [1, 2, 4, 8])
+@pytest.mark.parametrize("count", [1, 3])
+def test_frame_hold_rgb_and_decode_positions(payload, hold, count):
+    first = payload["first_frame"]
+    kept = retained_indices(first, first + count - 1, hold)
+    assert list(kept) == [i * hold for i in range(count)]
+    source_indices = [0] + [i for i in range(1, count) for _ in range(hold)]
+    padded = max(9, 1 + 8 * ((len(source_indices) + 6) // 8))
+    expected = source_indices + [count - 1] * (padded - len(source_indices))
+    pixels = np.full((padded, 41, 77, 3), np.nan, dtype=np.float32)
+    fill_guide(pixels, payload["source_pattern"], first, kept, (0, 0, 77, 41), (77, 41), (77, 41))
+    for frame, index in zip(pixels, expected, strict=True):
+        rgb = np.array([(first + index) % 256, 80, 120], dtype=np.float32) / 255
+        assert (frame == rgb).all()
 
 
 def test_manual_region_clips_pads_and_ignores_mask_files(payload):
@@ -297,6 +314,27 @@ def test_legacy_link_and_matte_upgrade_reuse_only_identical_conditioning(linked,
     assert Path(old_jobs[1]["conditioning_cache"]) == new_prompt
     assert Path(old_jobs[1]["bytecode"]) == runtime.bytecode_directory(folder, config)
     assert run()["cached"] and len(old_jobs) == 2
+
+
+def test_frame_hold_cache_and_window_count(payload, linked):
+    registry = ProviderRegistry()
+    registry.register(runtime.PROVIDER_ID, FixtureProvider)
+    service = AlphaService(registry, linked[0])
+
+    def run(**settings):
+        request = AlphaRequest.from_payload({**payload, "window": 9, **settings})
+        return service.run(request, CancellationToken())
+
+    normal = run()
+    assert run(frame_hold=1) == {**normal, "cached": True}
+    keys = {normal["cache_key"]}
+    for hold, windows in ((2, 1), (4, 1), (8, 2)):
+        result = run(frame_hold=hold)
+        assert result["temporal_windows"] == windows and result["output_count"] == 3
+        assert result["cache_key"] not in keys and run(frame_hold=hold)["cached"]
+        keys.add(result["cache_key"])
+    still = run(last_frame=1001)
+    assert run(last_frame=1001, frame_hold=8) == {**still, "cached": True}
 
 
 def test_overlap_cache_follows_the_window_origins(payload, linked):

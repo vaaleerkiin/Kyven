@@ -109,6 +109,13 @@ into or embedded in Kyven releases. Preserve all applicable notices and terms
 when redistributing a prepared environment. The Mage worker and boundary solver
 are separate from the GPL LanPaint worker and do not import it.
 
+## FBA Edge Extend — NON-COMMERCIAL TEST
+
+The optional local Nuke conversion uses Marco Forte and François Pitié's FBA
+Matting model. The authors release their code under MIT and restrict use and
+distribution of their published weights to non-commercial purposes. The same
+restriction applies to the converted test model. [Code license](https://github.com/MarcoForte/FBA_Matting/blob/master/LICENSE) · [Model terms](https://github.com/MarcoForte/FBA_Matting#models)
+
 ## Optional LTX Alpha Gen and Clean Plate
 
 Kyven links the workstation's LTX-2.5 INT8 ConvRot weights, Gemma 4 LTX encoder and
