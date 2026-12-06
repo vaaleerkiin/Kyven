@@ -7,7 +7,7 @@ hide:
 
 Compare the main properties panels captured in Nuke 16.0v4. All previews use the same scale. Scroll sideways inside a wide panel or open either image at its original size.
 
-[Дизайн-код панелей Nuke](NODE_PANEL_DESIGN.md)
+[Nuke node panel design guide](NODE_PANEL_DESIGN.md)
 
 <div class="node-panel-gallery" markdown="1">
 

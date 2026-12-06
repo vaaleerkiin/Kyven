@@ -1,37 +1,37 @@
-# Дизайн-код панелей Kyven для Nuke
+# Kyven node panel design guide for Nuke
 
-Alpha Gen задаёт образец общих контролов. Шапка оформлена как у Segment. Слева логотип, рядом крупное название ноды, под ним выбранная модель или активный метод. При смене модели подпись обновляется.
+Use Alpha Gen as the reference for shared controls and Segment as the reference for the header. Place the logo on the left, the node name beside it, and the selected model or active method below the name. Update the subtitle when the selection changes.
 
-## Порядок на главной вкладке
+## Main tab order
 
-| Блок | Что в нём находится |
+| Section | Contents |
 | --- | --- |
-| **Model** | Выбор модели, её настройки и кнопка **Model Manager…**. Для фиксированного LTX-адаптера достаточно названия в шапке и кнопки менеджера. |
-| **Настройки ноды** | У LTX последовательно идут **Prompt**, **Processing Area** и **Sampling**. Alpha Gen начинает с Processing Area. У Segment здесь точки и ROI, у Refine — тайлы и trimap, у трекеров — опорные точки или поверхность. |
-| **Frame Range** | Область действия, **Range**, а при выборе **Custom** — **First** и **Last** включительно. |
-| **Process** | Сразу под диапазоном идут **Process Current Frame**, **Process Frame Range** и **Cancel**. У Segment вторая кнопка ведёт объект от ключевого кадра до обоих концов диапазона. У Point Tracker и Planar Tracker в этом блоке выбирают направление решения. |
-| **Output** | **Output Mode** переключает выход ноды. Здесь же находятся настройки результата и кнопка создания Read у нод, которые записывают результат на диск. |
-| **Cache** | **Cache Folder** у большинства нод при создании пустая. **Cache Name** берётся из имени ноды, **Version** начинается с `v001`. Дальше идут **New Cache Version**, **Cache Frames** и **Refresh Frames** у нод с подготовкой входных кадров. |
-| **Status** | Состояние операции и кнопки сервера у нод, которым он нужен. |
+| **Model** | Model selection, model settings, and **Model Manager…**. For a fixed LTX adapter, show the model name in the header and provide the manager button. |
+| **Node settings** | LTX panels show **Prompt**, **Processing Area**, and **Sampling** in that order. Alpha Gen starts with **Processing Area**. Segment shows points and the ROI, Refine shows tile and trimap controls, and the trackers show reference points or a surface. |
+| **Frame Range** | Use **Range** to select the frames. With **Custom**, **First** and **Last** are both inclusive. |
+| **Process** | Place **Process Current Frame**, **Process Frame Range**, and **Cancel** directly below the range. In Segment, **Process Frame Range** tracks the object from the keyframe to both ends of the range. Point Tracker and Planar Tracker provide solve direction controls here. |
+| **Output** | **Output Mode** switches the node output. This section also holds result settings and a button to create a Read node when the tool writes results to disk. |
+| **Cache** | Most new nodes start with an empty **Cache Folder**. **Cache Name** defaults to the node name, and **Version** starts at `v001`. Nodes that prepare input frames also show **New Cache Version**, **Cache Frames**, and **Refresh Frames**. |
+| **Status** | Show the current operation status and server controls for nodes that use the local server. |
 
-Файлы попадают в `Cache Folder / Cache Name / Version`. **Cache Frames** подготавливает недостающие входные кадры. **Refresh Frames** заново записывает входы для выбранных кадров после правок в композе. **New Cache Version** создаёт следующую свободную версию. При открытии сцены сохраняются выбранные папка, имя и версия.
+Files are written to `Cache Folder / Cache Name / Version`. **Cache Frames** prepares missing input frames. **Refresh Frames** rewrites inputs for the selected frames after changes to the comp. **New Cache Version** creates the next available version. The selected folder, name, and version are preserved when the script is reopened.
 
-WAFT рассчитывает кадры средствами Nuke. Конвертеры карт и треков сохраняют свои команды запекания и экспорта. Для записи карт на диск используются те же три поля кэша. Снимки реальных панелей собраны на [странице сравнения](NODE_PANELS.md).
+WAFT processes frames in Nuke. Map and track converters retain their bake and export commands. Writing maps to disk uses the same three cache fields. See the [node panel comparison](NODE_PANELS.md) for screenshots from Nuke.
 
-## Общие контролы LTX
+## Shared LTX controls
 
-- **Working Long Edge** задаёт рабочий размер. Короткая подсказка находится сразу под списком. В Clean Plate дополнительный пункт **Native** сохраняет исходную сетку пикселей.
-- **Crop Mode** в Alpha Gen и Clean Plate — один список в порядке **Full Frame**, **Auto Crop by Alpha**, **Manual ROI**. **Show Area** находится рядом. Ниже видны текущий кадр и размер источника.
-- **Auto Crop by Alpha** берёт общие границы альфы за диапазон. **Manual ROI** открывает редактируемый прямоугольник в координатах Source. В обоих режимах **Context Padding (px)** расширяет прямоугольник в пределах кадра.
-- В **Sampling** первыми идут **Temporal Window**, **Custom Window (frames)** при выборе Custom, **Temporal Overlap** и **Seed**. Затем идут параметры конкретного адаптера.
-- **Create Result Read** открывает закэшированную последовательность. У Alpha Gen это матт, у Clean Plate — результат обработки RGB. У MiniMax H3 свои Edit Method, Crop to Input Alpha и размеры окна.
+- **Working Long Edge** sets the working size. A short help message appears below the menu. Clean Plate also offers **Native** to preserve the source pixel grid.
+- **Crop Mode** in Alpha Gen and Clean Plate lists **Full Frame**, **Auto Crop by Alpha**, and **Manual ROI** in that order. **Show Area** sits beside the menu. The current frame and source dimensions appear below.
+- **Auto Crop by Alpha** uses the combined alpha bounds across the frame range. **Manual ROI** exposes an editable rectangle in Source coordinates. In both modes, **Context Padding (px)** expands the rectangle within the frame.
+- **Sampling** starts with **Temporal Window**, **Custom Window (frames)** when **Custom** is selected, **Temporal Overlap**, and **Seed**. Adapter-specific controls follow.
+- **Create Result Read** opens the cached sequence in a Read node. Alpha Gen outputs a matte and Clean Plate outputs processed RGB. MiniMax H3 has its own **Edit Method**, **Crop to Input Alpha**, and temporal window choices.
 
-## Реализация и проверка
+## Implementation and verification
 
-Логотип занимает 28 × 28 логических пикселей Qt. Крупное название — полужирный текст размера 5 в разметке Nuke, цвет `#dce9f2`. У подписи модели обычный размер текста Nuke и цвет `#91a3b0`. Разметку шапки для групп задаёт `hosts/nuke/kyven_nuke/branding.py`. Заголовок раздела — отдельная строка полужирными прописными буквами цвета `#9fc7e8`. Подписи параметров, списки, кнопки и их иконки используют системный стиль Nuke. Кнопки запуска и отмены находятся внутри Process. У нод с серверными заданиями Cancel доступна во время работы.
+The logo occupies 28 × 28 Qt logical pixels. The node name uses bold text at Nuke markup size 5 and color `#dce9f2`. The model subtitle uses Nuke’s default text size and color `#91a3b0`. Group header markup lives in `hosts/nuke/kyven_nuke/branding.py`. Section headings occupy a separate line in bold uppercase text at `#9fc7e8`. Parameter labels, menus, buttons, and icons use Nuke’s native styling. Start and cancel controls sit in **Process**. **Cancel** is available while a server job is running.
 
-Общий порядок и шапку задаёт `hosts/nuke/kyven_nuke/panel_layout.py`. Вызывай `apply(node)` после создания контролов и при обновлении сохранённой группы. Для одинакового действия используй одинаковую подпись, единицы измерения, подсказку и тип Nuke-кноба. Сохраняй внутренние имена и значения, на которые могут ссылаться старые сцены.
+`hosts/nuke/kyven_nuke/panel_layout.py` defines the shared order and header. Call `apply(node)` after creating the controls and when upgrading a saved group. Use the same label, units, tooltip, and Nuke knob type for the same action. Preserve internal names and values that existing scripts may reference.
 
-Общие LTX-контролы, предпросмотр области и перенос старого выбора кропа находятся в `hosts/nuke/kyven_nuke/ltx_controls.py`. Заголовок раздела оформляется через `_section_markup`, кнопки одной операции выравниваются через `STARTLINE`. Подсказка к конкретному параметру находится рядом с этим параметром или в его tooltip.
+`hosts/nuke/kyven_nuke/ltx_controls.py` contains the shared LTX controls, area preview, and migration for saved crop settings. Use `_section_markup` for section headings and `STARTLINE` to align related buttons. Put parameter help beside the relevant control or in its tooltip.
 
-После изменения проверь новую ноду и повторное открытие сохранённой сцены. Для области обработки сравни границы в Viewer с фактическим запросом. Для визуальной сверки сними содержимое основной вкладки через Qt `QWidget.grab()` при той же ширине и DPI, что у Alpha Gen. Для текущей галереи это 610 логических пикселей при масштабе 150 %, то есть 915 пикселей изображения. Сохрани снимок **Current** в исходном разрешении. Галерея применяет один масштаб ко всем снимкам и даёт прокрутить более широкие архивные панели.
+After a change, test a new node and reopen a saved script. Compare the processing bounds shown in the Viewer with the bounds sent in the request. To verify the layout visually, capture the contents of the main tab with Qt `QWidget.grab()` at the same width and display scaling as Alpha Gen. For the current gallery, use 610 logical pixels at 150% scaling, which gives a 915-pixel-wide image. Save the **Current** screenshot at its original resolution. The gallery applies the same scale to every screenshot and lets readers scroll wider archived panels horizontally.
