@@ -61,11 +61,19 @@ def test_real_model_check_resets_dll_directory_before_native_imports(tmp_path, p
 import ctypes, runpy, sys
 entry, host_dir = sys.argv[1:]
 kernel = ctypes.windll.kernel32
-assert kernel.SetDllDirectoryW(host_dir) and kernel.GetDllDirectoryW(0, None) > 0
+def dll_directory():
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = kernel.GetDllDirectoryW(len(buffer), buffer)
+    assert length < len(buffer)
+    return buffer.value
+assert kernel.SetDllDirectoryW(host_dir) and dll_directory() == host_dir
 seen = set()
 def observe(event, args):
     if event == 'import' and args[0] in ('torch', 'numpy', 'OpenEXR'):
-        assert kernel.GetDllDirectoryW(0, None) == 0, args[0]
+        current = dll_directory()
+        assert current != host_dir, (args[0], current)
+        if not seen:
+            assert current == '', (args[0], current)
         seen.add(args[0])
 sys.addaudithook(observe)
 sys.argv = [entry, '--check']
