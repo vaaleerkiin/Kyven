@@ -36,6 +36,8 @@ def main() -> None:
     modes.add_argument("--core", action="store_true", help="Also install the pinned core runtime.")
     modes.add_argument("--check", action="store_true", help="Verify the installed runtime.")
     args = parser.parse_args()
+    # A git update may be newer than the Kyven wheel already installed in .venv.
+    sys.path.insert(0, str(REQUIREMENTS.parent / "src"))
     if args.check:
         check_runtime()
         return
@@ -65,10 +67,10 @@ def main() -> None:
         subprocess.run([sys.executable, "-m", "pip", "uninstall", "--yes", "SAM-2"], check=True)
 
     probe = [sys.executable, "-I", str(Path(__file__).resolve()), "--check"]
-    if conflict or subprocess.run(probe, capture_output=True, check=False).returncode:
-        # Restore just the verified SAM package without replacing working PyTorch.
-        subprocess.run([*install, "--force-reinstall", "--no-deps", *source], check=True)
-        subprocess.run(probe, check=True)
+    from kyven.runtime_checks import verify_torch_install
+
+    verify_torch_install(probe, [*install, "--force-reinstall", "--no-deps", *source],
+                         repair_required=conflict)
 
 
 if __name__ == "__main__":

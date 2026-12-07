@@ -41,10 +41,6 @@ class ServerStartCancelled(RuntimeError):
 
 
 def _runtime_probe(runtime_id: str) -> str:
-    if runtime_id == "tracking":
-        return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
-                "reset_inherited_dll_directory(); "
-                "from kyven.runtime_checks import check_tracking; check_tracking()")
     if runtime_id == "base":
         return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
                 "reset_inherited_dll_directory(); import numpy, PIL, onnxruntime, cv2, OpenEXR; "
@@ -62,15 +58,15 @@ def _runtime_probe(runtime_id: str) -> str:
         return ("import subprocess; subprocess.run([" + repr(str(executable)) +
                 ", '-I', " + repr(str(config.root() / "scripts/setup_moss_fill.py")) +
                 ", '--check'], check=True)")
-    if runtime_id in {"core", "hq-sam2"}:
+    if runtime_id == "core":
         # Compare with this checkout's wheel, including when .venv still contains
         # an older Kyven whose SAM package passes the old native hole-fill probe.
         setup = str(config.root() / "scripts/setup_sam2.py")
-        core = ("import torch, onnxruntime, timm, cv2; from scipy.sparse.linalg import splu; "
-                "from transformers import VitMatteForImageMatting; ") if runtime_id == "core" else ""
-        return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
-                f"reset_inherited_dll_directory(); {core}"
-                f"import runpy; runpy.run_path({setup!r})['check_runtime']()")
+        bootstrap = str(config.root() / "src/kyven/server/bootstrap.py")
+        return (f"import runpy; runpy.run_path({bootstrap!r})['reset_inherited_dll_directory'](); "
+                "import torch, onnxruntime, timm, cv2; from scipy.sparse.linalg import splu; "
+                "from transformers import VitMatteForImageMatting; "
+                f"runpy.run_path({setup!r})['check_runtime']()")
     if runtime_id == "generative-fill":
         executable = config.runtime_dir() / "generative-fill/venv" / (
             "Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -112,8 +108,13 @@ def _runtime_install_command(runtime_id: str, executable: Path) -> list[str]:
 def _probe_runtime(executable: Path, runtime_id: str) -> bool:
     if not executable.is_file():
         return False
+    scripts = {"tracking": "setup_tracking.py", "hq-sam2": "setup_sam2.py"}
+    if runtime_id in scripts:
+        args = [str(config.root() / "scripts" / scripts[runtime_id]), "--check"]
+    else:
+        args = ["-c", _runtime_probe(runtime_id)]
     result = subprocess.run(
-        [str(executable), "-I", "-c", _runtime_probe(runtime_id)],
+        [str(executable), "-I", *args],
         env=_server_environment(executable_dir=executable.parent),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False)
@@ -162,6 +163,8 @@ def _run_runtime_installer(command, progress_callback=None, cancel_requested=Non
     environment["KYVEN_RUNTIME_DIR"] = str(config.runtime_dir())
     environment["KYVEN_MODELS_DIR"] = str(config.models_dir())
     if Path(command[0]).name.lower() in {"powershell.exe", "pwsh.exe"}:
+        # Let PowerShell discover its own modules, including Resolve-Path.
+        environment.pop("PSMODULEPATH", None)
         # A first install must find the user's Python/py launcher. The inference
         # server's minimal PATH intentionally hides those locations.
         host = Path(sys.executable)

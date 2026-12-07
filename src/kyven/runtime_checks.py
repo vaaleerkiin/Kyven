@@ -1,10 +1,42 @@
 """Functional checks run in Kyven's external interpreter during runtime setup."""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import warnings
 from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.metadata import PackageNotFoundError, requires, version
+from pathlib import Path
+
+
+def verify_torch_install(probe: list[str], repair: list[str], *, repair_required: bool) -> None:
+    """Run a fresh verification process and repair the model package if necessary."""
+    env = None
+    if os.name == "nt":
+        from kyven.server.bootstrap import reset_inherited_dll_directory
+
+        # A Windows child inherits SetDllDirectory even when given a clean PATH.
+        reset_inherited_dll_directory()
+        windows = Path(os.environ["SystemRoot"])
+        path = os.pathsep.join(map(str, (Path(probe[0]).parent, windows / "System32", windows)))
+        env = {**os.environ, "PATH": path}
+    if not repair_required:
+        if subprocess.run(probe, env=env, capture_output=True, check=False).returncode == 0:
+            return
+        if os.name == "nt":
+            # Reinstalling SAM or TAPNet cannot repair a failure in PyTorch itself.
+            subprocess.run([probe[0], "-I", "-c", "import torch"], env=env, check=True)
+    subprocess.run(repair, check=True)
+    subprocess.run(probe, env=env, check=True)
+
+
+def _prepare_windows_torch() -> None:
+    if os.name == "nt":
+        from kyven.server.bootstrap import reset_inherited_dll_directory
+
+        reset_inherited_dll_directory()
+        import torch  # noqa: F401 - load before OpenEXR, torchvision or SAM initializes native DLLs
 
 
 def check_opencv() -> None:
@@ -34,6 +66,7 @@ def check_dependencies(package: str) -> None:
 
 
 def check_tracking() -> None:
+    _prepare_windows_torch()
     import OpenEXR  # noqa: F401
     import torchvision  # noqa: F401
     from tapnet.tapnextpp.votsp2026.model import TAPNextPP  # noqa: F401
@@ -44,6 +77,7 @@ def check_tracking() -> None:
 
 
 def check_sam2() -> None:
+    _prepare_windows_torch()
     from sam2.build_sam import build_sam2, build_sam2_hq_video_predictor  # noqa: F401
     from sam2.modeling.sam2_hq_base import SAM2HQBase  # noqa: F401
 

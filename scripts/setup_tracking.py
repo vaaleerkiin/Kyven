@@ -21,9 +21,16 @@ def pinned(package: Distribution) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Verify the installed tracking runtime.")
     parser.add_argument("--if-installed", action="store_true",
                         help="Repair a previously installed tracking runtime during a core update.")
     args = parser.parse_args()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from kyven.runtime_checks import check_tracking, verify_torch_install
+
+    if args.check:
+        check_tracking()
+        return
     try:
         package = distribution("tapnet")
     except PackageNotFoundError:
@@ -36,13 +43,9 @@ def main() -> None:
     target = f"tapnet=={package.version}" if package and pinned(package) else TAPNET
     subprocess.run([*install, "opencv-python>=4.10,<5", "OpenEXR==3.4.14", "dm-tree==0.1.10",
                     "einops==0.8.2", "einshape==1.0", target], check=True)
-    probe = [sys.executable, "-I", "-c",
-             "from kyven.runtime_checks import check_tracking; check_tracking()"]
-    if not pinned(distribution("tapnet")) or subprocess.run(probe, capture_output=True, check=False).returncode:
-        # Upstream revisions share the same package version. pip can keep a
-        # different revision even after resolving the requested archive's dependencies.
-        subprocess.run([*install, "--force-reinstall", "--no-deps", TAPNET], check=True)
-        subprocess.run(probe, check=True)
+    probe = [sys.executable, "-I", str(Path(__file__).resolve()), "--check"]
+    verify_torch_install(probe, [*install, "--force-reinstall", "--no-deps", TAPNET],
+                         repair_required=not pinned(distribution("tapnet")))
     subprocess.run([sys.executable, "-m", "pip", "check"], check=True)
 
 

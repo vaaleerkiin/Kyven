@@ -16,6 +16,12 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
+# Standalone launches can inherit module paths from a different PowerShell.
+foreach ($ModuleName in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility') {
+    $Manifest = [IO.Path]::Combine($PSHOME, 'Modules', $ModuleName, "$ModuleName.psd1")
+    Import-Module -Name $Manifest -Scope Local -ErrorAction Stop
+}
+
 $KyvenRoot = (Resolve-Path -LiteralPath $PSScriptRoot).Path
 $VenvRoot = Join-Path $KyvenRoot ".venv"
 $VenvPython = Join-Path $VenvRoot "Scripts\python.exe"
@@ -251,6 +257,7 @@ if (-not (Test-Python $VenvPython @())) {
     throw "The repository .venv is not a supported Python environment: $VenvPython"
 }
 
+$InstallerPath = $env:PATH
 Push-Location $KyvenRoot
 try {
     Stop-LocalKyvenLaunchers
@@ -300,6 +307,8 @@ try {
     }
 
     Write-Step "Checking the installed runtime"
+    # Match the external server's DLL search path once dependency installation is complete.
+    $env:PATH = "$VenvRoot\Scripts;$env:SystemRoot\System32;$env:SystemRoot"
     if ($Lightweight) {
         Invoke-Native $VenvPython @("-I", "-c", "import numpy, PIL, onnxruntime, cv2, OpenEXR; from scipy.sparse.linalg import splu; import kyven.server.app; print('Kyven lightweight base ready')")
     }
@@ -317,6 +326,7 @@ try {
     )
 }
 finally {
+    $env:PATH = $InstallerPath
     Pop-Location
 }
 

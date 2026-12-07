@@ -67,6 +67,13 @@ After updating, unload the idle model or restart the server to load the new work
 
 ## Portable installer fails
 
+If Model Manager or `install.cmd` reports `The term 'Resolve-Path' is not recognized`,
+run `git status -sb` and `git log -1 --oneline` in the Kyven folder shown in the error
+to check your branch and revision. The updated `install.ps1` loads its built-in modules
+from the running PowerShell installation. After updating, rerun `install.cmd` or
+restart Nuke and retry in Model Manager. If a module still fails to load, keep the
+module path and error message printed by the installer.
+
 Double-click `install.cmd`, or run the installer from the repository root in PowerShell:
 
 ```powershell
@@ -130,6 +137,23 @@ authenticated Kyven service on port `18788`; it does not terminate Nuke or unrel
 - Check the selected cache work directory for the trimap preview. Legacy nodes use `.runtime/nuke_cache/<node-uuid>/`.
 
 ## CUDA or model loading fails
+
+If Model Manager reports `WinError 1114` loading `torch\lib\c10.dll`, open a fresh
+Windows PowerShell from Start, go to the Kyven folder shown in the error and run
+the following checks.
+
+```powershell
+.\.venv\Scripts\python.exe -I -c "import torch; print(torch.__version__, torch.version.cuda)"
+.\.venv\Scripts\python.exe -I .\scripts\setup_sam2.py --check
+$LASTEXITCODE
+```
+
+For a Point Tracker or TAPNet error, run `.\.venv\Scripts\python.exe -I .\scripts\setup_tracking.py --check`
+and read `$LASTEXITCODE` immediately afterward.
+
+An exit code of `0` means the SAM check passed in that shell. To finish core setup
+there, run `.\install.cmd -Model none -RuntimeProfile full` and restart Nuke.
+If the standalone import also fails, keep the full DLL error for diagnosis.
 
 Run these commands outside Nuke:
 
