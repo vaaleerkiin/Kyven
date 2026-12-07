@@ -171,7 +171,7 @@ def test_tracking_repair_resolves_dependencies_of_the_pinned_revision(monkeypatc
     migration, resolve, verify, check = calls
     assert Path(migration[-1]).name == "setup_opencv.py"
     assert resolve[-1] == "tapnet==0.1.0" and "--no-deps" not in resolve
-    assert "check_tracking()" in verify[-1]
+    assert Path(verify[-2]).name == "setup_tracking.py" and verify[-1] == "--check"
     assert check[-2:] == ["pip", "check"]
 
 

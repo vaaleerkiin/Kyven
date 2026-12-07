@@ -257,6 +257,7 @@ if (-not (Test-Python $VenvPython @())) {
     throw "The repository .venv is not a supported Python environment: $VenvPython"
 }
 
+$InstallerPath = $env:PATH
 Push-Location $KyvenRoot
 try {
     Stop-LocalKyvenLaunchers
@@ -306,6 +307,8 @@ try {
     }
 
     Write-Step "Checking the installed runtime"
+    # Match the external server's DLL search path once dependency installation is complete.
+    $env:PATH = "$VenvRoot\Scripts;$env:SystemRoot\System32;$env:SystemRoot"
     if ($Lightweight) {
         Invoke-Native $VenvPython @("-I", "-c", "import numpy, PIL, onnxruntime, cv2, OpenEXR; from scipy.sparse.linalg import splu; import kyven.server.app; print('Kyven lightweight base ready')")
     }
@@ -323,6 +326,7 @@ try {
     )
 }
 finally {
+    $env:PATH = $InstallerPath
     Pop-Location
 }
 

@@ -42,3 +42,7 @@ jobs:
           python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.10.0+cpu torchvision==0.25.0+cpu
           python -I scripts/setup_sam2.py
           python -m pytest -q -p no:cacheprovider tests/test_sam2_components.py tests/test_sam2_attention.py
+      - name: Install the pinned TAPNet runtime
+        run: python -I scripts/setup_tracking.py
+      - name: Verify SAM 2 and TAPNet with a host DLL directory
+        run: python -m pytest -q -p no:cacheprovider tests/test_torch_install_verification.py

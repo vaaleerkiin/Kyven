@@ -138,6 +138,23 @@ authenticated Kyven service on port `18788`; it does not terminate Nuke or unrel
 
 ## CUDA or model loading fails
 
+If Model Manager reports `WinError 1114` loading `torch\lib\c10.dll`, open a fresh
+Windows PowerShell from Start, go to the Kyven folder shown in the error and run
+the following checks.
+
+```powershell
+.\.venv\Scripts\python.exe -I -c "import torch; print(torch.__version__, torch.version.cuda)"
+.\.venv\Scripts\python.exe -I .\scripts\setup_sam2.py --check
+$LASTEXITCODE
+```
+
+For a Point Tracker or TAPNet error, run `.\.venv\Scripts\python.exe -I .\scripts\setup_tracking.py --check`
+and read `$LASTEXITCODE` immediately afterward.
+
+An exit code of `0` means the SAM check passed in that shell. To finish core setup
+there, run `.\install.cmd -Model none -RuntimeProfile full` and restart Nuke.
+If the standalone import also fails, keep the full DLL error for diagnosis.
+
 Run these commands outside Nuke:
 
 ```powershell
