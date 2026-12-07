@@ -162,6 +162,8 @@ def _run_runtime_installer(command, progress_callback=None, cancel_requested=Non
     environment["KYVEN_RUNTIME_DIR"] = str(config.runtime_dir())
     environment["KYVEN_MODELS_DIR"] = str(config.models_dir())
     if Path(command[0]).name.lower() in {"powershell.exe", "pwsh.exe"}:
+        # Let PowerShell discover its own modules, including Resolve-Path.
+        environment.pop("PSMODULEPATH", None)
         # A first install must find the user's Python/py launcher. The inference
         # server's minimal PATH intentionally hides those locations.
         host = Path(sys.executable)

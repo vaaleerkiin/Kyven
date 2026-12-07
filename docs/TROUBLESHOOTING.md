@@ -67,6 +67,12 @@ After updating, unload the idle model or restart the server to load the new work
 
 ## Portable installer fails
 
+If Model Manager says `The term 'Resolve-Path' is not recognized`, update Kyven,
+restart Nuke and retry the install. The updated launcher lets Windows PowerShell
+find its own modules. If the error persists, open Windows PowerShell from the Start
+menu and run `Get-Command Resolve-Path`. The expected source is
+`Microsoft.PowerShell.Management`.
+
 Double-click `install.cmd`, or run the installer from the repository root in PowerShell:
 
 ```powershell

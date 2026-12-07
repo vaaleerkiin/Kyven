@@ -209,6 +209,8 @@ def test_bootstrap_retains_external_python_but_excludes_nuke_paths(tmp_path, mon
     monkeypatch.setattr(sys, "executable", str(host))
     monkeypatch.setenv("PATH", os.pathsep.join([str(host.parent), str(host.parent / "plugins"), str(python)]))
     monkeypatch.setenv("PYTHONHOME", "Nuke")
+    host_modules = str(tmp_path / "host modules")
+    monkeypatch.setenv("PSModulePath", host_modules)
     monkeypatch.setattr(runtime.config, "root", lambda: tmp_path)
     monkeypatch.setattr(runtime.config, "python_executable", lambda: tmp_path / ".venv/python.exe")
     captured = {}
@@ -224,16 +226,20 @@ def test_bootstrap_retains_external_python_but_excludes_nuke_paths(tmp_path, mon
     assert str(python) in path and str(host.parent) not in path
     assert str(host.parent / "plugins") not in path
     assert "PYTHONHOME" not in captured["env"]
+    assert "PSMODULEPATH" not in captured["env"]
+    assert os.environ["PSModulePath"] == host_modules
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows bootstrap process integration")
 def test_manager_bootstraps_components_through_powershell_with_no_backend(tmp_path, monkeypatch):
     root = tmp_path / "checkout with spaces \u0416"
     root.mkdir()
+    monkeypatch.setenv("PSModulePath", str(tmp_path / "host modules"))
     (root / "install.ps1").write_text('''param([string]$Model)
 if ($Model -ne "none") { throw "Bootstrap must not download model weights" }
+$root = (Resolve-Path -LiteralPath $PSScriptRoot).Path
 Write-Output "Installing test runtime"
-New-Item -ItemType File -Path (Join-Path $PSScriptRoot "verified-runtime") -Force | Out-Null
+New-Item -ItemType File -Path (Join-Path $root "verified-runtime") -Force | Out-Null
 ''', encoding="utf-8")
     monkeypatch.setattr(manager.config, "root", lambda: root)
     monkeypatch.setattr(manager.config, "python_executable", lambda: root / ".venv/Scripts/python.exe")
