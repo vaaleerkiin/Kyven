@@ -97,6 +97,24 @@ catch { exit 2 }
         assert json.loads(result.stdout) == expected
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell and CMD entry points")
+@pytest.mark.parametrize("entry", ["install.ps1", "install.cmd"])
+def test_portable_installer_with_foreign_module_path(tmp_path, monkeypatch, entry):
+    root = Path(__file__).parents[1]
+    monkeypatch.setenv("PSModulePath", str(tmp_path / "foreign modules"))
+    if entry == "install.cmd":
+        command = [os.environ["COMSPEC"], "/d", "/c", entry]
+    else:
+        command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", entry]
+    # An unknown model exercises startup and stops before creating a runtime or downloading files.
+    result = subprocess.run(
+        [*command, "-Model", "invalid-test-model"], cwd=root, input=b"\r\n",
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, check=False,
+    )
+    assert result.returncode == 1, result.stdout
+    assert b"Unknown model 'invalid-test-model'" in result.stdout, result.stdout
+
+
 def test_runtime_installer_and_requirements_have_no_git_only_dependencies():
     root = Path(__file__).parents[1]
     paths = [root/'install.ps1', *list((root/'requirements').glob('*.txt'))]

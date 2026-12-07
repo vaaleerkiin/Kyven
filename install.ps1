@@ -16,6 +16,12 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
+# Standalone launches can inherit module paths from a different PowerShell.
+foreach ($ModuleName in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility') {
+    $Manifest = [IO.Path]::Combine($PSHOME, 'Modules', $ModuleName, "$ModuleName.psd1")
+    Import-Module -Name $Manifest -Scope Local -ErrorAction Stop
+}
+
 $KyvenRoot = (Resolve-Path -LiteralPath $PSScriptRoot).Path
 $VenvRoot = Join-Path $KyvenRoot ".venv"
 $VenvPython = Join-Path $VenvRoot "Scripts\python.exe"
