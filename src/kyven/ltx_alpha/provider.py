@@ -43,8 +43,10 @@ class AlphaProvider:
         request = scratch / "job.json"
         request.write_text(json.dumps(job), encoding="utf-8")
         log = scratch / "worker.log"
-        cache = Path(job["conditioning_cache"]).parent
+        cache = scratch.parent / "worker-cache"
         env = worker_environment(cache, job.get("temporal_overlap", 0.5))
+        env.update(TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch),
+                   TORCHINDUCTOR_CACHE_DIR=str(cache / "inductor"))
         command = worker_command(python, job.get("bytecode"))
         cancellation.raise_if_cancelled()
         tail: deque[str] = deque(maxlen=10)

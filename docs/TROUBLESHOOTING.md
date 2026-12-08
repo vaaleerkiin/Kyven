@@ -42,7 +42,7 @@ The managed runtime checks system RAM and pending device commit as well as VRAM.
 The worker recognizes this error and retries once at a smaller working size when
 **Retry Smaller After Memory Error** is enabled. Try Processing Resolution 512 or
 256 and close unused memory-heavy applications if both attempts fail. Full details
-remain in `.runtime/mage-fill/worker.log`. Result mask grow/blur do not affect it.
+are in `_kyven_work/worker.log` inside the selected cache version. Result mask grow/blur do not affect it.
 After updating, unload the idle model or restart the server to load the new worker.
 
 ## WAFT is missing or fails

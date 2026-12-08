@@ -194,8 +194,8 @@ assert stabilize_native.input(0) == source
 uv = apply_native.input(1)
 inverse_uv = stabilize_native.input(1)
 for frame in (2, 8):
-    assert uv.metadata("input/filename", frame).endswith(f"uv.{frame:04d}.exr")
-assert inverse_uv.metadata("input/filename", 8).endswith("uv.0008.exr")
+    assert uv.metadata("input/filename", frame).endswith(f"matchmove.{frame:04d}.exr")
+assert inverse_uv.metadata("input/filename", 8).endswith("stabilize.0008.exr")
 def mapped_frame(sequence, frame):
     # nuke.sample uses the terminal context, which may reuse another frame on a
     # freshly added Read. The metadata above separately verifies the sequence.
@@ -250,6 +250,11 @@ standalone["map_cache"].setValue((folder / "maps").as_posix())
 computed_inverse = mapped_frame(maps.bake_inverse(standalone), 8)
 assert abs(nuke.sample(computed_inverse, "rgba.red", 120.5, 80.5) * 320 - 128) < .15
 recover = maps.create_map_to_track()
+for field in ("map_cache", "track_name", "cache_version", "cache_section"):
+    recover.removeKnob(recover[field])
+from kyven_nuke.node import upgrade_cache_fields
+upgrade_cache_fields(recover)
+recover["map_cache"].setValue((folder / "maps").as_posix())
 recover.setInput(0, source)
 recover.setInput(1, mesh)
 recover["range_mode"].setValue("Custom")
@@ -383,7 +388,7 @@ assert all(60 <= p[0] <= 180 and 55 <= p[1] <= 155
            for p in tracking._reference_points(restored_point, 2)[0])
 assert nuke.toNode("KyvenCameraTracker")["userTracks"].getValueAt(8, 2) > 117.5
 restored_mesh = nuke.toNode("KyvenTrackToSTMap")
-assert restored_mesh.node("MatchMoveCache").metadata("input/filename", 3).endswith("uv.0003.exr")
+assert restored_mesh.node("MatchMoveCache").metadata("input/filename", 3).endswith("matchmove.0003.exr")
 assert nuke.toNode(standalone_name)["baked_inverse"].value()
 group = nuke.nodes.Group(name="TrackerExportContext")
 with group:

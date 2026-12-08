@@ -114,7 +114,7 @@ internals mean performance and VRAM do not always scale directly with crop area.
 
 ## Artist cache
 
-Choose a **Cache Folder**, use the node name or a shot-specific **Cache Name**, and start with **Version** `v001`. Most new nodes start with an empty folder. MiniMax H3 has a local default and labels its name field **Plate Name**. **Cache Frames** prepares missing inputs. **Refresh Frames** rewrites the inputs in the selected scope after upstream edits. **New Cache Version** uses the next available version and preserves earlier files.
+Choose a **Cache Folder**, use the node name or a shot-specific **Cache Name**, and start with **Version** `v001`. **Cache Frames** prepares missing inputs. **Refresh Frames** rewrites the inputs in the selected scope after upstream edits. **New Cache Version** uses the next available version and preserves earlier files.
 
 Segment, Refine, Inpaint and Generative Fill write PNG sequences. DLSS, Alpha Gen, Clean Plate and MiniMax H3 write EXR sequences. Their published frames use the following layout.
 
@@ -126,6 +126,8 @@ Segment, Refine, Inpaint and Generative Fill write PNG sequences. DLSS, Alpha Ge
         ├── <Name>_<Version>.1002.png  (or .exr)
         └── _kyven_work/
 ```
+
+Alpha Gen uses `alpha.%04d.exr`, Clean Plate uses `clean.%04d.exr`, and MiniMax H3 uses `minimax.%04d.exr` with `support.%04d.exr`. A single-frame render adds or replaces that frame in the version root. Shot inputs, temporary files and render caches stay on the selected volume, including SMB shares.
 
 The field is labelled **Cache Name**. The UUID is not part of the
 public path. Two nodes with the same Folder, Name, and Version intentionally share and may overwrite

@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from kyven.atomic_io import replace_with_retry
+from kyven.cache_layout import scratch_root
 from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
@@ -413,7 +414,7 @@ class InpaintService:
             )
             preview = _prompt_context_preview(request.context, cancellation) if use_vision else None
             if preview is not None:
-                with tempfile.TemporaryDirectory(prefix="kyven-prompt-context-") as directory:
+                with tempfile.TemporaryDirectory(prefix="kyven-prompt-context-", dir=scratch_root(request.context.output)) as directory:
                     path = Path(directory) / "selection.png"
                     preview.save(path)
                     cancellation.raise_if_cancelled()
@@ -489,7 +490,7 @@ class InpaintService:
             )
         token.report_progress(0.12, "Preparing inpaint crop")
         provider = self._registry.activate(request.provider_id)
-        with tempfile.TemporaryDirectory(prefix="kyven-inpaint-") as directory:
+        with tempfile.TemporaryDirectory(prefix="kyven-inpaint-", dir=scratch_root(request.output)) as directory:
             root = Path(directory)
             crop_source_path = root / "source.png"
             crop_mask_path = root / "mask.png"

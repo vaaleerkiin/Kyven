@@ -1,20 +1,17 @@
 """Generate and publish full-frame Clean Plate RGB through the shared queue."""
 from __future__ import annotations
 
-import json
-import re
 import shutil
 import tempfile
-import uuid
 from pathlib import Path
 
 import numpy as np
 
-from kyven.atomic_io import replace_with_retry
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
 from kyven.ltx_alpha import runtime
 from kyven.ltx_alpha.provider import WORKER as ALPHA_WORKER
+from kyven.ltx_alpha.sequence_cache import SequenceCache
 from kyven.ltx_alpha.service import _digest, _input_hashes, processing_region
 from kyven.ltx_clean_plate import images
 from kyven.ltx_clean_plate.provider import CleanPlateProvider
@@ -77,15 +74,11 @@ def _output_hashes(folder, request, token, output_pattern):
     return hashes
 
 
-def _cached_version(root, request, token, pattern):
+def _cached_version(cache, request, token, pattern):
     try:
-        saved = json.loads((root / "current.json").read_text(encoding="utf-8"))
-        version = saved["version"]
-        if re.fullmatch("[0-9a-f]{32}", version):
-            folder = root / version
-            hashes = _output_hashes(folder, request, token, pattern)
-            if hashes == saved["hashes"]:
-                return folder
+        folder, saved = cache.read()
+        if _output_hashes(folder, request, token, pattern) == saved["hashes"]:
+            return folder
     except (ValueError, KeyError, TypeError, OSError):
         pass
     return None
@@ -115,15 +108,15 @@ class CleanPlateService:
         recipe = [base["cache_key"], "source-plate-match", request.plate_match,
                   cached_file_sha256(Path(plate_match.__file__)), None if cv is None else cv.__version__]
         key = _digest(recipe)
-        root = request.output_dir / key
+        cache = SequenceCache(request, key)
+        root = cache.root
         result = {**base, "cache_key": key, "generation_cache_key": base["cache_key"],
                   "generation_cached": base["cached"], "generation_output_pattern": base["output_pattern"],
                   "plate_match": request.plate_match}
-        folder = _cached_version(root, request, token, self.result_pattern)
+        folder = _cached_version(cache, request, token, self.result_pattern)
         cached = folder is not None
         if not cached:
-            root.mkdir(parents=True, exist_ok=True)
-            version = uuid.uuid4().hex
+            cache.prepare()
             with tempfile.TemporaryDirectory(dir=root, prefix=".match-") as work:
                 scratch = Path(work)
                 stage = scratch / "final"
@@ -150,12 +143,7 @@ class CleanPlateService:
                 hashes = _output_hashes(stage, request, token, self.result_pattern)
                 if _input_hashes(request, token) != input_hashes:
                     raise KyvenError(ErrorCode.INVALID_REQUEST, "The source or mask changed during plate matching.")
-                temporary = scratch / "current.json"
-                temporary.write_text(json.dumps({"version": version, "hashes": hashes}), encoding="utf-8")
-                token.raise_if_cancelled()
-                folder = root / version
-                stage.rename(folder)
-                replace_with_retry(temporary, root / "current.json")
+                folder = cache.publish(stage, [self.result_pattern, SUPPORT], hashes, token)
         token.report_progress(1, f"Matched {request.task_name} ready")
         return {**result, "cached": cached, "output_pattern": str(folder / self.result_pattern),
                 "support_pattern": str(folder / SUPPORT)}
@@ -196,12 +184,12 @@ class CleanPlateService:
             if self.color_match is not None:
                 recipe.append(request.edge_color_match)
         key = _digest(recipe)
-        root = request.output_dir / key
-        current = root / "current.json"
+        cache = SequenceCache(request, key)
+        root = cache.root
         result = {**geom, "model_id": self.model_id, "cache_key": key,
                   "first_frame": request.first_frame, "last_frame": request.last_frame,
                   "output_count": request.last_frame-request.first_frame+1, "temporal_windows": windows if config else 0}
-        folder = _cached_version(root, request, token, self.result_pattern)
+        folder = _cached_version(cache, request, token, self.result_pattern)
         def output(folder):
             paths = {"output_pattern": str(folder / self.result_pattern)}
             if request.uses_mask:
@@ -211,23 +199,23 @@ class CleanPlateService:
         if folder:
             token.report_progress(ready, f"Reused the complete {request.task_name} result")
             return {**result, "cached": True, **output(folder)}
-        root.mkdir(parents=True, exist_ok=True)
-        version = uuid.uuid4().hex
+        cache.prepare()
         metrics = {}
         with tempfile.TemporaryDirectory(dir=root, prefix=".job-") as work:
             scratch = Path(work)
             stage = scratch / "final"
             stage.mkdir()
             if config:
-                cache = runtime.directory(self.models_dir)
+                assets = runtime.directory(self.models_dir)
                 if request.prompt:
                     text_key = _digest([1, config["conditioning_key"], request.prompt])
-                    prompt_path = cache / f"scene-{text_key}.safetensors"
+                    prompt_path = assets / f"scene-{text_key}.safetensors"
                 else:
-                    prompt_path = cache / f"empty-{config['conditioning_key']}.safetensors"
+                    prompt_path = assets / f"empty-{config['conditioning_key']}.safetensors"
+                prompt_path = cache.conditioning_path(prompt_path)
                 job = {**geom, **request.guide_options(), "core": config["core"],
                        "models": {k: str(v) for k, v in runtime.weight_paths(config).items()},
-                       "bytecode": str(runtime.bytecode_directory(cache, config)), "scratch": work, "stage": work,
+                       "bytecode": str(runtime.bytecode_directory(assets, config)), "scratch": work, "stage": work,
                        "first_frame": request.first_frame, "last_frame": request.last_frame, "fps": request.fps,
                        "source_pattern": str(request.source_pattern), "prompt": request.prompt, "seed": request.seed,
                        "window": request.window, "temporal_overlap": overlap}
@@ -293,10 +281,7 @@ class CleanPlateService:
             if _input_hashes(request, token) != input_hashes or (config and config != runtime.configuration(
                     self.models_dir, model_id=self.model_id)):
                 raise KyvenError(ErrorCode.INVALID_REQUEST, f"{request.task_name} inputs or weights changed during processing.")
-            temporary = scratch / "current.json"
-            temporary.write_text(json.dumps({"version": version, "hashes": hashes}), encoding="utf-8")
-            token.raise_if_cancelled()
-            stage.rename(root/version)
-            replace_with_retry(temporary, current)
+            patterns = [self.result_pattern, SUPPORT] if request.uses_mask else [self.result_pattern]
+            folder = cache.publish(stage, patterns, hashes, token)
         token.report_progress(ready, f"{request.task_name} ready")
-        return {**result, **metrics, "cached": False, **output(root / version)}
+        return {**result, **metrics, "cached": False, **output(folder)}

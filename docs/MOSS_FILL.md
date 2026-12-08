@@ -83,7 +83,7 @@ CPU inference is supported but slow. One OOM retry reduces the working size;
 a second failure is recoverable. Cancellation and timeout terminate the worker.
 
 Klein's dependency pins and model files are retained. MOSS uses its own Diffusers,
-Transformers and tensor-kernel packages. Logs are in `.runtime/moss-fill/worker.log`.
+Transformers and tensor-kernel packages. Render logs are in `_kyven_work/worker.log` inside the selected cache version.
 Range generation remains independent per frame and provides no temporal guarantee.
 
 ## Verification

@@ -10,7 +10,7 @@ from kyven.generative_fill.canvas import resize_mask_coverage
 
 
 def background_guide(
-    source: Image.Image, selected: np.ndarray, models_dir: Path,
+    source: Image.Image, selected: np.ndarray, models_dir: Path, work_dir: Path | None = None,
 ) -> tuple[Image.Image, np.ndarray, np.ndarray] | None:
     """Return a conditioning plate, the remaining sampling mask and FLUX mix."""
     import cv2
@@ -32,7 +32,7 @@ def background_guide(
     work = source.copy()
     work.thumbnail((768, 768), Image.Resampling.LANCZOS)
     mask = Image.fromarray(selected.astype(np.uint8) * 255)
-    with TemporaryDirectory(prefix="kyven-flux-background-") as directory:
+    with TemporaryDirectory(prefix="kyven-flux-background-", dir=work_dir) as directory:
         folder = Path(directory)
         request = InpaintRequest(folder / "source.png", folder / "mask.png", folder / "result.png")
         reduced_mask = resize_mask_coverage(mask, work.size)

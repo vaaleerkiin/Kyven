@@ -146,7 +146,7 @@ class Runtime:
             raise RuntimeError(f"{stage} failed ({process.returncode}): {detail}")
         return text
 
-    def enhance(self, settings, context_image=None):
+    def enhance(self, settings, context_image=None, work_dir=None):
         from kyven.generative_fill.prompts import removal_with_addition
 
         if self.llama is None:
@@ -178,7 +178,7 @@ class Runtime:
             + "\nReturn only the English editing instruction.<|im_end|>\n<|im_start|>user\n"
             + settings["prompt"] + "<|im_end|>\n<|im_start|>assistant\n"
         )
-        with tempfile.TemporaryDirectory(prefix="kyven-mage-text-") as directory:
+        with tempfile.TemporaryDirectory(prefix="kyven-mage-text-", dir=work_dir) as directory:
             path = Path(directory) / "prompt.txt"
             path.write_text(prompt, encoding="utf-8")
             command = [
@@ -318,7 +318,7 @@ class Runtime:
                 prompt = self.enhance({
                     "prompt": prompt, "temperature": 0, "seed": settings["seed"],
                     "timeout_seconds": min(90, settings["timeout_seconds"] / 2),
-                })["prompt"]
+                }, work_dir=Path(payload["output"]).parent)["prompt"]
             except (RuntimeError, OSError, ValueError, zipfile.BadZipFile, subprocess.TimeoutExpired) as exc:
                 translation_failed = True
                 print(f"Mage translation unavailable; using original instruction: {exc}", file=sys.stderr)
@@ -330,7 +330,7 @@ class Runtime:
         attempts = list(fill_canvases(original.size, maximum, settings["oom_retry"],
                                       focused_addition=settings.get("mage_focus_small_additions", False)))
         operation = mage_edit_operation(settings["prompt"])
-        with tempfile.TemporaryDirectory(prefix="kyven-mage-fill-") as directory:
+        with tempfile.TemporaryDirectory(prefix="kyven-mage-fill-", dir=Path(payload["output"]).parent) as directory:
             root = Path(directory)
             for attempt, (content, canvas) in enumerate(attempts):
                 draft = None
@@ -378,7 +378,7 @@ class Runtime:
                         raise MemoryError(
                             f"Mage ran out of RAM or VRAM at {canvas[0]} x {canvas[1]} px. "
                             "Use a smaller Processing Resolution or enable automatic retry. "
-                            "Details are in .runtime/mage-fill/worker.log."
+                            "See worker.log in this render's cache."
                         ) from exc
                     else:
                         emit("progress", progress=0.3,
@@ -438,7 +438,7 @@ class Runtime:
             composite = np.where(selected[..., None], generated, source).astype(np.uint8)
             distance = cv2.distanceTransform(selected.astype(np.uint8), cv2.DIST_L2, 5)
             ring = selected & (distance <= width)
-            with tempfile.TemporaryDirectory(prefix="kyven-mage-seam-") as directory:
+            with tempfile.TemporaryDirectory(prefix="kyven-mage-seam-", dir=Path(payload["output"]).parent) as directory:
                 root = Path(directory)
                 height, wide = selected.shape
                 scale = min(1, settings.get("working_size", 512) / max(height, wide))
@@ -500,7 +500,7 @@ def main():
             if runtime is None:
                 runtime = Runtime(args.models, args.device)
             if payload["action"] == "enhance":
-                result = runtime.enhance(payload.get("settings", {}), payload.get("context_image"))
+                result = runtime.enhance(payload.get("settings", {}), payload.get("context_image"), payload.get("work_dir"))
             else:
                 result = getattr(runtime, payload["action"])(payload)
             emit("result", **result)

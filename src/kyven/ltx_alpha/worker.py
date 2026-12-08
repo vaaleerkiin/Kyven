@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import sys
-import tempfile
 import traceback
 import types
 import uuid
@@ -167,7 +166,8 @@ def run(job: dict) -> None:
         del weights
         empty = EmptyLTXVLatentVideo.execute(width, height, padded)[0]
         # A file-backed guide lets the OS reclaim frames outside the current window.
-        with tempfile.TemporaryFile(dir=job["scratch"]) as backing:
+        guide_file = Path(job["scratch"]) / "guide.bin"
+        with guide_file.open("w+b") as backing:
             pixels = np.memmap(backing, dtype=np.float32, mode="w+", shape=(padded, height, width, 3))
             fill_guide(pixels, job["source_pattern"], first, kept_indices, roi, content, (width, height))
             progress(0.24, "Encoding temporal guides")
@@ -177,6 +177,7 @@ def run(job: dict) -> None:
                 tile_size=256, tile_overlap=64, use_streaming=True, tile_frames=job["window"],
             ).result
             del pixels
+        guide_file.unlink()
         progress(0.34, "Loading the transformer and Alpha Gen adapter")
         model = comfy.sd.load_diffusion_model(files["transformer"])
         lora = comfy.utils.load_torch_file(files["adapter"], safe_load=True)

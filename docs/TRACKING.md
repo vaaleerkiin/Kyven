@@ -16,6 +16,8 @@ predicted position and check the first measured frame after it reappears.
 3. Choose **Range**. **Global** uses the project range and is the default. **Input** follows Source. **Custom** exposes First and Last. Include the reference frame in the range.
 4. Choose **Method**. **Classical** runs on the CPU. **AI Hybrid** combines local tracking with the selected point model. Open **Model Manager** to install BootsTAPIR or TAPNext++. New nodes select AI Hybrid when the selected checkpoint is installed. **Process Resolution** sets the AI working size, with **Auto** using the model default.
 
+Baking match-move and stabilize maps writes `matchmove.%04d.exr` and `stabilize.%04d.exr` in the version root. An explicit **STMap Folder** selects the destination for those exports. Worker inputs and temporary files use `_kyven_work` at that destination.
+
 ## Example 1 · Follow a marker through an occlusion
 
 When the point reappears within the tracked range, Point Tracker checks nearby texture from the last visible frame before the gap and the first visible frame after it. If both estimates agree, it blends their positions across the gap. These frames still count as predicted. Include the reappearance in the render range to use this automatically.

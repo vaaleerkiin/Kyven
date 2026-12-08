@@ -1,18 +1,16 @@
 """Masked H3 inference and lossless native-resolution shot publication."""
 from __future__ import annotations
 
-import json
 import shutil
 import tempfile
-import uuid
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from kyven.atomic_io import replace_with_retry
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
+from kyven.ltx_alpha.sequence_cache import SequenceCache
 from kyven.ltx_alpha.service import _digest, _input_hashes
 from kyven.ltx_clean_plate import images
 from kyven.ltx_clean_plate.service import (
@@ -124,16 +122,16 @@ class MiniMaxService:
         runtime = None if geom["empty_mask"] else self.runtime_factory()
         signature = runtime.signature() if runtime else None
         settings = {k: v for k, v in vars(request).items()
-                    if k not in ("source_pattern", "mask_pattern", "output_dir")}
+                    if k not in ("source_pattern", "mask_pattern", "output_dir", "artist_sequence")}
         key = _digest([MODEL_ID, settings, geom, source_hashes, request.mask_pattern is not None, signature,
                        [cached_file_sha256(path) for path in (*RECIPE, Path(images.__file__))]])
-        root = request.output_dir / key
-        folder = _cached_version(root, request, token, RESULT)
+        cache = SequenceCache(request, key)
+        root = cache.root
+        folder = _cached_version(cache, request, token, RESULT)
         cached = folder is not None
         count = sum(1 for _ in request.windows()) if runtime else 0
         if not cached:
-            root.mkdir(parents=True, exist_ok=True)
-            version = uuid.uuid4().hex
+            cache.prepare()
             with tempfile.TemporaryDirectory(dir=root, prefix=".h3-") as work:
                 scratch = Path(work)
                 stage = scratch / "final"
@@ -157,12 +155,7 @@ class MiniMaxService:
                 hashes = _output_hashes(stage, request, token, RESULT)
                 if _input_hashes(request, token) != source_hashes or (runtime and runtime.signature() != signature):
                     raise KyvenError(ErrorCode.INVALID_REQUEST, "MiniMax H3 inputs or weights changed mid-render.")
-                index = scratch / "current.json"
-                index.write_text(json.dumps({"version": version, "hashes": hashes}), encoding="utf-8")
-                token.raise_if_cancelled()
-                folder = root / version
-                stage.rename(folder)
-                replace_with_retry(index, root / "current.json")
+                folder = cache.publish(stage, [RESULT, SUPPORT], hashes, token)
         token.report_progress(1, "MiniMax H3 Inpaint ready")
         return {**geom, "model_id": MODEL_ID, "cache_key": key, "cached": cached,
                 "first_frame": request.first_frame, "last_frame": request.last_frame,

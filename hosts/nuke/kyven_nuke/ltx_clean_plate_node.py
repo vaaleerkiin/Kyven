@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from kyven.minimax_h3.request import EDIT_METHODS, MiniMaxRequest
-from kyven_nuke import config, frame_range, ltx_clean_plate_guide, ltx_controls
+from kyven_nuke import frame_range, ltx_clean_plate_guide, ltx_controls
 from kyven_nuke import node as host
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import configure_ocio, project_rgb, set_data_io
@@ -61,17 +61,17 @@ def upgrade_output_mask(node):
 def attach(node, result):
     reads = (("CleanRGBRead", "output_pattern"),)
     if node["kyven_kind"].value() == "minimax_inpaint":
-        bind_output_reads(node, result, (*reads, ("CleanSupportRead", "support_pattern")))
+        first, last = bind_output_reads(node, result, (*reads, ("CleanSupportRead", "support_pattern")))
         upgrade_output_mask(node)
     else:
-        bind_output_reads(node, result, reads)
+        first, last = bind_output_reads(node, result, reads)
         legacy = node.node("CleanCoveredRGB")
         if legacy is not None:
             for child in node.nodes():
                 if child.Class() == "Switch" and child.input(1) == legacy:
                     child.setInput(1, node.node("Clean709ToWorking"))
-    node["clean_first"].setValue(result["first_frame"])
-    node["clean_last"].setValue(result["last_frame"])
+    node["clean_first"].setValue(first)
+    node["clean_last"].setValue(last)
     node["clean_ready"].setValue(True)
     host._refresh_node_output(node, clear_cache=False)
 
@@ -313,12 +313,7 @@ def _create_rgb_node(*, minimax: bool) -> Any:
         cb = node["knobChanged"]
         cb.setValue(cb.value() + "\nif nuke.thisKnob().name() == 'crop_to_alpha':\n"
                     "    nuke.thisNode()['context_padding'].setEnabled(bool(nuke.thisKnob().value()))")
-    if minimax:
-        add(nuke.File_Knob("cache_root", "Cache Folder"), (config.cache_dir() / kind.replace("_", "-")).as_posix())
-        add(nuke.String_Knob("alpha_name", "Plate Name"), node.name())
-        add(nuke.String_Knob("cache_version", "Version"), "v001")
-    else:
-        host._ensure_artist_cache_fields(node, name_field="alpha_name")
+    host._ensure_artist_cache_fields(node, name_field="alpha_name")
     for key, label, module, action in (
         ("cache_frames", "Cache Frames", "input_cache", "cache_frames()"),
         ("refresh_frames", "Refresh Frames", "input_cache", "cache_frames(refresh=True)"),

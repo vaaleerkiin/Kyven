@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from kyven.cache_layout import scratch_root
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.generative_fill.assets import bundle_ready, manifest_checksum
@@ -42,6 +43,7 @@ class KleinLanPaintProvider(InpaintProvider):
         self._reader: threading.Thread | None = None
         self._log: Any = None
         self._verified = False
+        self._work_dir: Path | None = None
 
     @property
     def capabilities(self) -> InpaintCapabilities:
@@ -53,7 +55,8 @@ class KleinLanPaintProvider(InpaintProvider):
         )
 
     def _start(self) -> None:
-        if self._process is not None and self._process.poll() is None:
+        log_path = (self._work_dir or self.runtime) / "worker.log"
+        if self._process is not None and self._process.poll() is None and self._log.name == str(log_path):
             return
         self.unload()
         if not self.python.is_file():
@@ -66,10 +69,14 @@ class KleinLanPaintProvider(InpaintProvider):
                                  "Generative Fill model bundle is missing or failed verification.",
                                  recoverable=True, suggested_action="Install the selected Generative Fill model in Model Manager.")
             self._verified = True
-        self.runtime.mkdir(parents=True, exist_ok=True)
-        self._log = (self.runtime / "worker.log").open("a", encoding="utf-8")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._log = log_path.open("a", encoding="utf-8")
         environment = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                            HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false")
+        if self._work_dir is not None:
+            environment.update(TMP=str(self._work_dir), TEMP=str(self._work_dir), TMPDIR=str(self._work_dir),
+                               TORCHINDUCTOR_CACHE_DIR=str(self._work_dir / "inductor"),
+                               TRITON_CACHE_DIR=str(self._work_dir / "triton"))
         self._messages = queue.Queue()
         messages = self._messages
         try:
@@ -131,7 +138,7 @@ class KleinLanPaintProvider(InpaintProvider):
                 elif event == "closed":
                     raise KyvenError(ErrorCode.INFERENCE_FAILED,
                                      "The Generative Fill worker stopped unexpectedly.",
-                                     recoverable=True, suggested_action=f"Check {self.runtime / 'worker.log'}.")
+                                     recoverable=True, suggested_action=f"Check {(self._work_dir or self.runtime) / 'worker.log'}.")
             raise KyvenError(ErrorCode.INFERENCE_FAILED, "Generative Fill exceeded its time limit.",
                              recoverable=True, suggested_action="Reduce Working Size or increase Advanced timeout.")
         except (BrokenPipeError, OSError) as exc:
@@ -148,7 +155,8 @@ class KleinLanPaintProvider(InpaintProvider):
         from tempfile import TemporaryDirectory
 
         request.fill.validate()
-        with TemporaryDirectory(prefix="kyven-fill-output-") as directory:
+        self._work_dir = scratch_root(request.output)
+        with TemporaryDirectory(prefix="kyven-fill-output-", dir=self._work_dir) as directory:
             output = Path(directory) / "patch.png"
             response = self._exchange({
                 "action": "fill", "source": str(request.source), "mask": str(request.mask),
@@ -164,7 +172,7 @@ class KleinLanPaintProvider(InpaintProvider):
     def stitch(self, generated: np.ndarray, source: np.ndarray, mask: np.ndarray,
                cancellation: CancellationToken) -> tuple[np.ndarray, dict]:
         from tempfile import TemporaryDirectory
-        with TemporaryDirectory(prefix="kyven-fill-stitch-") as directory:
+        with TemporaryDirectory(prefix="kyven-fill-stitch-", dir=self._work_dir) as directory:
             root = Path(directory)
             for name, pixels in (("generated", generated), ("source", source), ("mask", mask)):
                 Image.fromarray(pixels).save(root / f"{name}.png")
@@ -183,6 +191,11 @@ class KleinLanPaintProvider(InpaintProvider):
                  context_image: Path | None = None) -> dict:
         request.validate()
         payload = {"action": "enhance", "settings": request.canonical()}
+        self._work_dir = Path(request.work_dir) if request.work_dir else (
+            scratch_root(context_image) if context_image is not None else None)
+        if self._work_dir is not None:
+            self._work_dir.mkdir(parents=True, exist_ok=True)
+            payload["work_dir"] = str(self._work_dir)
         if context_image is not None:
             payload["context_image"] = str(context_image)
         response = self._exchange(payload, cancellation, request.timeout_seconds)

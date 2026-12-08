@@ -455,8 +455,8 @@ Inputs: `0` Source, `1` Mask.
 | **Temporal Overlap** (`temporal_overlap`) | 50% |  Choices: 50%; 25%. |
 | **Seed** (`seed`) | 42 |  |
 | **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Folder** (`cache_root`) | .runtime/nuke_cache/minimax-inpaint |  |
-| **Plate Name** (`alpha_name`) | KyvenMiniMaxH3Inpaint |  |
+| **Cache Folder** (`cache_root`) | Empty | Choose the directory that will contain this cache. |
+| **Cache Name** (`alpha_name`) | KyvenMiniMaxH3Inpaint |  |
 | **Version** (`cache_version`) | v001 |  |
 | **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
 | **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source. |

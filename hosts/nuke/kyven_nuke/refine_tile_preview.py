@@ -8,10 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kyven_nuke import config
 from kyven_nuke.color_management import set_data_io
 from kyven_nuke.knob_tools import suspend_callbacks
-from kyven_nuke.node import _inside, _nuke, _nuke_file_path, _refresh_node_output
+from kyven_nuke.node import _cache_root_path, _inside, _nuke, _nuke_file_path, _refresh_node_output
 from kyven_nuke.refine_tiling import preview_info
 from kyven_nuke.runtime import ensure_server
 
@@ -162,7 +161,11 @@ def _start(name: str, revision: int) -> None:
         node['tile_preview_info'].setValue(preview_info('Connect Source and Mask.'))
         return
     frame = int(nuke.frame())
-    root = config.runtime_dir() / 'refine_tile_previews' / str(node['kyven_uuid'].value())
+    try:
+        root = _cache_root_path(node) / '_kyven_work' / 'tile_preview'
+    except RuntimeError as exc:
+        node['tile_preview_info'].setValue(preview_info(str(exc)))
+        return
     token = f'{frame:04d}_{revision}_{uuid.uuid4().hex[:8]}'
     mask_path, output = root / f'mask_{token}.tif', root / f'tiles_{token}.png'
     with _lock:
@@ -175,7 +178,7 @@ def _start(name: str, revision: int) -> None:
             version = _input_versions.get(name, 0)
             cached = _snapshots.get(name)
         if (cached is not None and cached.frame == frame and cached.version == version
-                and cached.size == size and cached.path.is_file()):
+                and cached.size == size and cached.path.parent == root and cached.path.is_file()):
             mask_path = cached.path
         else:
             writer = _inside(node, 'KyvenRefineMaskWrite')

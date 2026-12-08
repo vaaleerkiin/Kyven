@@ -199,10 +199,13 @@ class EnhancePromptRequest:
     timeout_seconds: int = 600
     provider_id: str = PROVIDER_ID
     context: GenerativeFillRequest | None = None
+    work_dir: str | None = None
 
     def validate(self) -> None:
         if self.provider_id not in FILL_PROVIDERS:
             _invalid("Choose a supported prompt enhancement model.")
+        if self.work_dir is not None and (not isinstance(self.work_dir, str) or not Path(self.work_dir).is_absolute()):
+            _invalid("Use an absolute prompt cache directory.")
         if self.context is not None and self.context.provider_id != self.provider_id:
             _invalid("Prompt context must use the selected Generative Fill model.")
         if not isinstance(self.prompt, str) or not self.prompt.strip() or len(self.prompt) > 16000:
@@ -223,6 +226,7 @@ class EnhancePromptRequest:
 
     def canonical(self) -> dict[str, Any]:
         settings = asdict(self)
+        settings.pop("work_dir")
         settings.pop("context")
         if self.context is not None:
             settings["context"] = self.context.canonical()

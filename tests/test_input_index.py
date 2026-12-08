@@ -9,6 +9,17 @@ from kyven import input_index
 from kyven.cache_layout import work_root
 
 
+def test_opening_existing_index_on_a_share_preserves_receipts_in_rollback_mode(tmp_path, monkeypatch):
+    source = tmp_path / "_kyven_work" / "source.1001.tif"
+    monkeypatch.setattr(input_index, "is_windows_share", lambda _: False)
+    input_index.write(source, {"frame": 1001})
+    monkeypatch.setattr(input_index, "is_windows_share", lambda _: True)
+    assert input_index.read(source) == {"frame": 1001}
+    with sqlite3.connect(source.parent / "inputs.sqlite3") as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    connection.close()
+
+
 @pytest.mark.parametrize('action', ['read', 'write', 'forget'])
 @pytest.mark.parametrize('batched', [False, True])
 def test_corrupt_database_is_quarantined_and_operations_resume(tmp_path, action, batched):

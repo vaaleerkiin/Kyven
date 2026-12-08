@@ -44,7 +44,7 @@ def test_failed_revision_restore_preserves_all_current_files(tmp_path, monkeypat
                 raise PermissionError("Result is open in the host")
             replace_with_retry(source, target)
 
-        monkeypatch.setattr("kyven.cache_manifest.replace_with_retry", publish)
+        monkeypatch.setattr("kyven.cache_layout.replace_with_retry", publish)
         with pytest.raises(PermissionError):
             read_valid_manifest(matte, "A", outputs)
     else:

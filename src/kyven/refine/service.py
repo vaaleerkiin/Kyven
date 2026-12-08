@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from kyven.cache_layout import scratch_root
 from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
@@ -85,7 +86,7 @@ class RefineService:
         token.report_progress(0.10, "Prepared ViTMatte trimap")
         trimap_output = request.trimap_output
         token.report_progress(0.15, "Preparing refinement inputs")
-        with tempfile.TemporaryDirectory(prefix="kyven-refine-") as directory:
+        with tempfile.TemporaryDirectory(prefix="kyven-refine-", dir=scratch_root(request.output)) as directory:
             root = Path(directory)
             source_path = request.source
             trimap_path = root / "trimap.png"

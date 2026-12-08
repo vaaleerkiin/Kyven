@@ -14,6 +14,8 @@ On a frame range, Clean Plate also aligns neighboring generated frames using the
 
 Older groups preserve their cached outputs. After the first new render the group switches to the full-frame EXRs. Earlier footage comparisons on this site show archived versions of the masked workflow. [Archived comparisons](EXAMPLES.md#parking-lot-chase)
 
+Frame and range jobs write `clean.1001.exr`, `clean.1002.exr` and subsequent frames directly inside **Cache Folder / Cache Name / Version**. The Read follows this sequence as frames are added. Input snapshots, scene-prompt conditioning and temporary render files use the version's `_kyven_work` folder, including on an SMB share.
+
 ## Model Manager
 
 **Model Manager…** opens **LTX Clean Plate**. The frame and range buttons both require this adapter.

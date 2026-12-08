@@ -1,15 +1,20 @@
 """Cache layout and publication shared with lightweight host adapters."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import shutil
 import tempfile
+import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from kyven.atomic_io import replace_with_retry
-from kyven.hashing import cached_file_sha256
+from kyven.atomic_io import replace_with_retry, retry_share_io
+from kyven.hashing import cached_file_sha256, file_sha256
+
+WAITING_FOR_READ = "Waiting for Nuke to release the cached frame: "
 
 
 def work_root(output: Path) -> Path:
@@ -17,6 +22,13 @@ def work_root(output: Path) -> Path:
         if parent.name == "_kyven_work":
             return parent
     return output.parent / "_kyven_work"
+
+
+def scratch_root(output: Path) -> Path:
+    """Place temporary render files inside the selected cache, even on a share."""
+    root = work_root(output)
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def manifest_path(output: Path) -> Path:
@@ -81,6 +93,103 @@ def publish_cached_output(source: Path, target: Path) -> None:
     temporary = Path(name)
     try:
         temporary.write_bytes(encoded)
+        replace_with_retry(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def _publication_lock(root: Path, check_cancelled):
+    """Serialize writers sharing a version, including writers on another SMB client."""
+    with (root / "publish.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            def acquire():
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            def acquire():
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            if check_cancelled is not None:
+                check_cancelled()
+            try:
+                acquire()
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES):
+                    raise
+                time.sleep(0.1)
+        yield  # Closing the descriptor releases the lock, also after a process exit.
+
+
+def publish_files(copies: list[tuple[Path, Path]], *, check_cancelled=None, checksums=None, on_locked=None) -> None:
+    """Stage the whole revision and roll back earlier replacements on a write failure."""
+    if not copies:
+        return
+    if len(copies) == 1 and not checksums and on_locked is None:
+        copy_atomic(*copies[0])
+        return
+    with ExitStack() as cleanup:
+        root = scratch_root(copies[0][1])
+        cleanup.enter_context(_publication_lock(root, check_cancelled))
+        folders: dict[Path, Path] = {}
+        staged = []
+        for index, (source, target) in enumerate(copies):
+            if check_cancelled is not None:
+                check_cancelled()
+            parent = target.parent
+            if parent not in folders:
+                parent.mkdir(parents=True, exist_ok=True)
+                folders[parent] = Path(cleanup.enter_context(
+                    tempfile.TemporaryDirectory(prefix=".publish-", dir=scratch_root(target))
+                ))
+            folder = folders[parent]
+            incoming = folder / f"{index}.new"
+            retry_share_io(shutil.copyfile, source, incoming)
+            if checksums and source in checksums and retry_share_io(file_sha256, incoming) != checksums[source]:
+                raise OSError(f"Checksum mismatch while publishing {target}")
+            backup = None
+            if target.is_file():
+                backup = folder / f"{index}.old"
+                try:
+                    os.link(target, backup)
+                except OSError:
+                    shutil.copy2(target, backup)
+            staged.append((incoming, target, backup))
+        applied = []
+        try:
+            if check_cancelled is not None:
+                check_cancelled()
+            for incoming, target, backup in staged:
+                try:
+                    replace_with_retry(incoming, target)
+                except PermissionError:
+                    if on_locked is None:
+                        raise
+                    on_locked(target)
+                    replace_with_retry(incoming, target, attempts=100)
+                applied.append((target, backup))
+        except BaseException:
+            for target, backup in reversed(applied):
+                if backup is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    replace_with_retry(backup, target)
+            raise
+
+
+def copy_atomic(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(prefix=".cache-", suffix=destination.suffix,
+                                       dir=destination.parent)
+    os.close(descriptor)
+    temporary = Path(name)
+    try:
+        shutil.copyfile(source, temporary)
         replace_with_retry(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)

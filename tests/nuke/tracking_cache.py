@@ -56,6 +56,26 @@ class TrackingCacheTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Cache Folder"):
             maps._cache_folder(node, "mesh")
 
+    def test_separate_inverse_bakes_append_to_the_version_root(self):
+        node = maps.create_stmap_node()
+        node["map_cache"].setValue(self.folder.as_posix())
+        node["track_name"].setValue("Shot A")
+        node["range_mode"].setValue("Custom")
+        fmt = nuke.addFormat("64 48 0 0 64 48 1 KyvenInverseCacheTest")
+        plate = nuke.nodes.Constant(format=fmt.name())
+        uv = nuke.nodes.Expression(inputs=[plate], channel0="rgba.red", expr0="(x+0.5)/width",
+                                   channel1="rgba.green", expr1="(y+0.5)/height",
+                                   channel3="rgba.alpha", expr3="1")
+        node.setInput(1, uv)
+        root = self.folder / "Shot A" / "v001"
+        for frame in (2, 1):
+            for name in ("first", "last", "reference"):
+                node[name].setValue(frame)
+            read = maps.bake_inverse(node)
+            self.assertEqual(Path(read["file"].value()), root / "inverse.%04d.exr")
+        self.assertEqual([read[key].value() for key in ("first", "last")], [1, 2])
+        self.assertEqual({p.name for p in root.iterdir()}, {"_kyven_work", "inverse.0001.exr", "inverse.0002.exr"})
+
     def test_invalid_namespace_is_rejected(self):
         node = self.tracker()
         for knob, value in (("cache_root", "  "), ("track_name", ".."),

@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import tempfile
 import zipfile
 from collections.abc import Iterable
-from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +14,7 @@ import numpy as np
 from PIL import Image
 
 from kyven.atomic_io import replace_with_retry
-from kyven.cache_layout import manifest_path, revision_path, work_root
+from kyven.cache_layout import copy_atomic, manifest_path, publish_files, revision_path, work_root
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
 
@@ -105,7 +103,7 @@ def read_valid_manifest(
     if archived is not None:
         restore.append((archived, manifest_path(output)))
     if restore:
-        _restore_files(restore)
+        publish_files(restore)
     return payload
 
 
@@ -127,7 +125,7 @@ def write_manifest_atomic(
         digest = cached_file_sha256(item)
         stored = _artifact_path(output, digest, item.suffix)
         if not _matches(stored, digest):
-            _copy_atomic(item, stored)
+            copy_atomic(item, stored)
         artifacts[str(item.resolve())] = {"sha256": digest}
     payload = {
         "version": CACHE_MANIFEST_VERSION,
@@ -149,7 +147,7 @@ def write_manifest_atomic(
             encoding="utf-8",
         )
         revision = revision_path(output, cache_key)
-        _copy_atomic(temporary, revision)
+        copy_atomic(temporary, revision)
         replace_with_retry(temporary, path)
     finally:
         if temporary is not None:
@@ -168,56 +166,3 @@ def _matches(path: Path, digest: str) -> bool:
         return path.is_file() and cached_file_sha256(path) == digest
     except OSError:
         return False
-
-
-def _restore_files(copies: list[tuple[Path, Path]]) -> None:
-    """Stage the whole revision and roll back earlier replacements on a write failure."""
-    if len(copies) == 1:
-        _copy_atomic(*copies[0])
-        return
-    with ExitStack() as cleanup:
-        folders: dict[Path, Path] = {}
-        staged = []
-        for index, (source, target) in enumerate(copies):
-            parent = target.parent
-            if parent not in folders:
-                parent.mkdir(parents=True, exist_ok=True)
-                folders[parent] = Path(cleanup.enter_context(
-                    tempfile.TemporaryDirectory(prefix=".kyven-restore-", dir=parent)
-                ))
-            folder = folders[parent]
-            incoming = folder / f"{index}.new"
-            shutil.copyfile(source, incoming)
-            backup = None
-            if target.is_file():
-                backup = folder / f"{index}.old"
-                try:
-                    os.link(target, backup)
-                except OSError:
-                    shutil.copy2(target, backup)
-            staged.append((incoming, target, backup))
-        applied = []
-        try:
-            for incoming, target, backup in staged:
-                replace_with_retry(incoming, target)
-                applied.append((target, backup))
-        except OSError:
-            for target, backup in reversed(applied):
-                if backup is None:
-                    target.unlink(missing_ok=True)
-                else:
-                    replace_with_retry(backup, target)
-            raise
-
-
-def _copy_atomic(source: Path, destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(prefix=".cache-", suffix=destination.suffix,
-                                       dir=destination.parent)
-    os.close(descriptor)
-    temporary = Path(name)
-    try:
-        shutil.copyfile(source, temporary)
-        replace_with_retry(temporary, destination)
-    finally:
-        temporary.unlink(missing_ok=True)

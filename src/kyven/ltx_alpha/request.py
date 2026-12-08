@@ -80,6 +80,7 @@ class AlphaRequest:
     overlap_percent: int = 50
     roi: tuple[int, int, int, int] | None = None
     frame_hold: int = 1
+    artist_sequence: bool = False
 
     @classmethod
     def from_payload(cls, payload: dict) -> AlphaRequest:
@@ -90,6 +91,8 @@ class AlphaRequest:
                              "output_dir": Path(payload["output_dir"])})
             if not request.output_dir.is_absolute():
                 raise ValueError("Use an absolute output path")
+            if type(request.artist_sequence) is not bool:
+                raise ValueError("artist_sequence must be a boolean")
             if request.crop_mode not in cls.crop_modes:
                 raise ValueError("Crop mode must be one of " + ", ".join(cls.crop_modes))
             if request.crop_mode == "manual":

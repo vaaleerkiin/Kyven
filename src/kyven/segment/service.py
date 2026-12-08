@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from kyven.cache_layout import scratch_root
 from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
@@ -141,7 +142,7 @@ class SegmentService:
                 prepared = replace(request, points=points, box=box, roi=None)
                 prediction = provider.predict(prepared, token)
             else:
-                with tempfile.TemporaryDirectory(prefix="kyven-roi-") as directory:
+                with tempfile.TemporaryDirectory(prefix="kyven-roi-", dir=scratch_root(request.output)) as directory:
                     cropped_source = Path(directory) / "source.png"
                     image.crop((region.x0, region.y0, region.x1, region.y1)).save(cropped_source)
                     prepared = replace(

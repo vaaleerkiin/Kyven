@@ -383,7 +383,7 @@ class Runtime:
                 from kyven.generative_fill.background import background_guide
 
                 emit("progress", progress=0.23, message="Reconstructing the background with Big-LaMa on CPU")
-                background = background_guide(resized, selected, self.root.parent)
+                background = background_guide(resized, selected, self.root.parent, Path(payload["output"]).parent)
                 if background is not None:
                     resized, selected, weight = background
                     background_used = True

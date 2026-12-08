@@ -1,13 +1,14 @@
 """Native Nuke nodes for warping, converting and baking tracking maps."""
 from __future__ import annotations
 
-import shutil
 import tempfile
 from pathlib import Path
 
 import nuke
 
-from kyven_nuke import frame_range
+from kyven.cache_layout import scratch_root
+from kyven_nuke import cache_reads, frame_range
+from kyven_nuke.node import _sequence_frame_range
 
 from . import tracking_node as tracking
 from .branding import add_node_branding
@@ -44,7 +45,7 @@ def _button(node, name, label, *, new_row=False, tooltip=None):
     node.addKnob(button)
 
 
-def _range_controls(node, source, cache=False):
+def _range_controls(node, source):
     tracking._section(node, "range_section", "FRAME RANGE")
     first, last, ref = tracking._frame_defaults(source)
     frame_range.add(nuke, node)
@@ -56,10 +57,9 @@ def _range_controls(node, source, cache=False):
     frame_range.update(node)
     frame_range.install_map_callback(node)
     _button(node, "set_reference", "Set Reference to Current")
-    if cache:
-        tracking._section(node, "cache_section", "CACHE")
-        from .node import _ensure_artist_cache_fields
-        _ensure_artist_cache_fields(node, name_field="track_name", folder_field="map_cache")
+    tracking._section(node, "cache_section", "CACHE")
+    from .node import _ensure_artist_cache_fields
+    _ensure_artist_cache_fields(node, name_field="track_name", folder_field="map_cache")
     node.addKnob(nuke.Text_Knob("status", "Status", "Ready"))
 
 
@@ -98,7 +98,7 @@ def create_stmap_node():
     node.addKnob(nuke.Text_Knob("directions", "",
                               "Connect match-move UV. For Stabilize, connect an inverse map or bake it."))
     node.addKnob(nuke.Tab_Knob("inverse_settings", "Reference & Inverse"))
-    _range_controls(node, source, cache=True)
+    _range_controls(node, source)
     tracking._knob(node, nuke.Boolean_Knob("baked_inverse", "Use Baked Inverse"), False)
     _control(node, "tear", "Tear Threshold (px)", 64).setTooltip(
         "Reject UV jumps across different surfaces. Zero disables the check.")
@@ -126,7 +126,7 @@ def create_stmap_node():
 def create_track_to_map():
     source = next(iter(nuke.selectedNodes()), None)
     node = _group("KyvenTrackToSTMap", "Tracks to STMap")
-    _range_controls(node, source, cache=True)
+    _range_controls(node, source)
     tracking._section(node, "deform_section", "DEFORMATION")
     tracking._knob(node, nuke.Boolean_Knob("predicted", "Include Disabled Tracks"), False)
     node.addKnob(nuke.Enumeration_Knob("direction", "Direction", ["Match-move", "Stabilize"]))
@@ -150,6 +150,9 @@ def create_track_to_map():
 
 
 def _cache_root(node):
+    if "map_cache" not in node.knobs():
+        from .node import _ensure_artist_cache_fields
+        _ensure_artist_cache_fields(node, name_field="track_name", folder_field="map_cache")
     path = node["map_cache"].value()
     if "track_name" in node.knobs():
         return tracking.cache_namespace(path, node["track_name"].value(),
@@ -161,17 +164,18 @@ def _cache_root(node):
 
 def _cache_folder(node, prefix):
     root = _cache_root(node)
-    root.mkdir(exist_ok=True, parents=True)
-    return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=scratch_root(root / "result.exr"))
 
 
 def _connect_read(node, path, frames):
+    frames = _sequence_frame_range(path) or frames
     set_data_io(node)
     node["file"].fromUserText(f"{path.as_posix()} {frames[0]}-{frames[-1]}")
     for name, value in (("first", frames[0]), ("last", frames[-1]),
                         ("origfirst", frames[0]), ("origlast", frames[-1])):
         node[name].setValue(value)
     node["disable"].setValue(False)
+    node["reload"].execute()
     return node
 
 
@@ -194,25 +198,24 @@ def bake_mesh(node):
                  for frame in frames]
     flags = [[permit or table.getValueAt(frame, 31 * index) > .5 for index in indexes]
              for frame in frames]
-    cache = _cache_folder(node, "mesh-")
+    root = _cache_root(node)
     progress = nuke.ProgressTask("Bake Kyven Deformable STMap")
-    try:
+    with _cache_folder(node, "mesh-") as tmp:
+        cache = Path(tmp)
+        copies = []
         for stabilize, name in ((False, "matchmove"), (True, "stabilize")):
             request = {"bake": True, "mesh": True, "stabilize": stabilize, "frames": frames,
                        "points": positions, "enabled": flags,
                        "reference_points": positions[frames.index(ref)],
                        "shape": [fmt.height(), fmt.width()], "pixel_aspect": fmt.pixelAspect(),
                        "output": str(cache / name)}
-            with tempfile.TemporaryDirectory(prefix="kyven-mesh-") as work:
-                tracking._worker(request, Path(work), progress, 0)
-    except BaseException:
-        if cache.resolve().parent == _cache_root(node):
-            shutil.rmtree(cache, ignore_errors=True)
-        raise
-    _connect_read(node.node("MatchMoveCache"), cache / "matchmove/uv.%04d.exr", frames)
-    _connect_read(node.node("StabilizeCache"), cache / "stabilize/uv.%04d.exr", frames)
+            tracking._worker(request, cache, progress, 0)
+            copies.extend((cache / name / f"uv.{frame:04d}.exr", root / f"{name}.{frame:04d}.exr") for frame in frames)
+        cache_reads.publish(nuke, copies)
+    _connect_read(node.node("MatchMoveCache"), root / "matchmove.%04d.exr", frames)
+    _connect_read(node.node("StabilizeCache"), root / "stabilize.%04d.exr", frames)
     node["status"].setValue(f"Baked {len(frames)} frames from {len(indexes)} tracks.")
-    return cache
+    return root
 
 
 def create_map_to_track():
@@ -262,27 +265,24 @@ def bake_inverse(node):
     if source is None:
         raise ValueError("Connect the MatchMoveUV input.")
     frames, _ = _range(node)
-    cache = _cache_folder(node, "inverse-")
+    root = _cache_root(node)
     progress = nuke.ProgressTask("Invert Kyven UV")
     original_frame = nuke.frame()
     try:
-        with tempfile.TemporaryDirectory(prefix="kyven-invert-") as tmp:
+        with _cache_folder(node, "inverse-") as tmp:
             work = Path(tmp)
             _write(node, "MatchMoveUV", work / "input.%04d.exr", frames)
             request = {"invert_uv": True, "frames": frames,
                        "paths": [str(work / f"input.{frame:04d}.exr") for frame in frames],
                        "alpha": node["coverage"].value(), "tear": max(0, node["tear"].value()),
-                       "output": str(cache), "pixel_aspect": source.format().pixelAspect()}
+                       "output": str(work), "pixel_aspect": source.format().pixelAspect()}
             tracking._worker(request, work, progress, 35)
-    except BaseException:
-        if cache.resolve().parent == _cache_root(node):
-            shutil.rmtree(cache, ignore_errors=True)
-        raise
+            cache_reads.publish(nuke, [(work / f"uv.{frame:04d}.exr", root / f"inverse.{frame:04d}.exr") for frame in frames])
     finally:
         nuke.frame(original_frame)
     node["baked_inverse"].setValue(True)
     node["status"].setValue(f"Baked {len(frames)} inverse UV frames.")
-    return _connect_read(node.node("BakedInverse"), cache / "uv.%04d.exr", frames)
+    return _connect_read(node.node("BakedInverse"), root / "inverse.%04d.exr", frames)
 
 
 def map_to_tracks(node):
@@ -295,7 +295,7 @@ def map_to_tracks(node):
     progress = nuke.ProgressTask("Recover Kyven Tracks from UV")
     original_frame = nuke.frame()
     try:
-        with tempfile.TemporaryDirectory(prefix="kyven-uv-tracking-") as tmp:
+        with _cache_folder(node, "uv-tracks-") as tmp:
             folder = Path(tmp)
             progress.setMessage("Exporting float UV input")
             _write(node, "UVMap", folder / "uv.%04d.exr", frames)
@@ -316,7 +316,7 @@ def map_to_tracks(node):
 def create_vector_tracker():
     source = next(iter(nuke.selectedNodes()), None)
     node = _group("KyvenVectorTracker", "Vector Tracker")
-    _range_controls(node, source, cache=True)
+    _range_controls(node, source)
     tracking._section(node, "vector_section", "VECTORS AND STMAP")
     node.addKnob(nuke.Enumeration_Knob("output", "Output",
                                      ["Plate", "Motion Vectors", "Smart Vectors", "STMap"]))
@@ -359,16 +359,17 @@ def bake_vectors(node, action):
     frames, ref = _range(node)
     mode = {"bake_motion": "Motion Vectors", "bake_smart": "Smart Vectors",
             "bake_vector_map": "STMap"}[action]
-    cache = _cache_folder(node, "vectors-")
-    path = cache / "result.%04d.exr"
+    root = _cache_root(node)
+    name = {"Motion Vectors": "motion", "Smart Vectors": "smart", "STMap": "uv"}[mode]
+    path = root / (name + ".%04d.exr")
     before = node["output"].value()
     original_frame = nuke.frame()
     try:
-        if mode == "STMap":
-            path = cache / "uv.%04d.exr"
-            progress = nuke.ProgressTask("Compose Kyven Vector STMap")
-            with tempfile.TemporaryDirectory(prefix="kyven-vector-map-") as tmp:
-                work = Path(tmp)
+        with _cache_folder(node, "vectors-") as tmp:
+            work = Path(tmp)
+            stage = work / path.name
+            if mode == "STMap":
+                progress = nuke.ProgressTask("Compose Kyven Vector STMap")
                 progress.setMessage("Rendering adjacent motion vectors")
                 node["output"].setValue("Motion Vectors")
                 _write(node, None, work / "flow.%04d.exr", frames)
@@ -380,18 +381,16 @@ def bake_vectors(node, action):
                                                    frames, progress)
                 request = {"vector_map": True, "frames": frames, "reference": ref,
                            "paths": [str(work / f"flow.{frame:04d}.exr") for frame in frames],
-                           "output": str(cache), "holdout": holdout,
+                           "output": str(work), "holdout": holdout,
                            "pixel_aspect": node.input(0).format().pixelAspect(),
                            "consistency": max(0., node["consistency"].value())}
                 tracking._worker(request, work, progress, 35)
+            else:
+                node["output"].setValue(mode)
+                _write(node, None, stage, frames)
+            cache_reads.publish(nuke, [(work / (stage.name % f), root / (path.name % f)) for f in frames])
+        if mode == "STMap":
             _connect_read(node.node("ReferenceMap"), path, frames)
-        else:
-            node["output"].setValue(mode)
-            _write(node, None, path, frames)
-    except BaseException:
-        if cache.resolve().parent == _cache_root(node):
-            shutil.rmtree(cache, ignore_errors=True)
-        raise
     finally:
         node["output"].setValue(before)
         nuke.frame(original_frame)

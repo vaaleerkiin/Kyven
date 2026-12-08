@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from kyven.atomic_io import replace_with_retry
+from kyven.cache_layout import WAITING_FOR_READ
 from kyven.ltx_alpha.request import FRAME_HOLDS
 from kyven.minimax_h3.request import EDIT_METHODS
-from kyven_nuke import frame_range, input_cache, ltx_controls
+from kyven_nuke import cache_reads, frame_range, input_cache, ltx_controls
 from kyven_nuke import node as host
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import configure_source_exports, set_data_io
@@ -26,19 +27,12 @@ LTX_TASKS = {
 
 
 def _cache(node: Any) -> Path:
-    if node["kyven_kind"].value() != "minimax_inpaint":
-        return host._cache_root_path(node)
-    folder = str(node["cache_root"].value()).strip()
-    if not folder:
-        raise ValueError("Choose a Cache Folder for this LTX shot.")
-    name = host._cache_path_component(node["alpha_name"].value(), node["alpha_name"].label())
-    version = host._cache_path_component(node["cache_version"].value(), "Version")
-    return Path(folder).expanduser().resolve() / name / version
+    return host._cache_root_path(node)
 
 
 def source_pattern(node: Any) -> Path:
     suffix = "png" if node["kyven_kind"].value() == "ltx_alpha" else "exr"
-    return _cache(node) / "_kyven_work" / node["kyven_uuid"].value() / f"source.%04d.{suffix}"
+    return _cache(node) / "_kyven_work" / node["kyven_kind"].value() / f"source.%04d.{suffix}"
 
 
 def mask_pattern(node: Any) -> Path:
@@ -134,6 +128,10 @@ def bind_output_reads(node, result, reads):
             path = Path(str(result[key]) % frame)
             if not path.is_file() or path.stat().st_size == 0:
                 raise RuntimeError(f"Missing or empty output for frame {frame}: {path}")
+    # Single-frame jobs contribute to the same sequence, including frames from earlier sessions.
+    span = host._sequence_frame_range(Path(result["output_pattern"]))
+    if span:
+        first, last = span
     for name, key in reads:
         read = node.node(name)
         for field in ("first", "origfirst"):
@@ -143,6 +141,7 @@ def bind_output_reads(node, result, reads):
         read["file"].setValue(Path(result[key]).as_posix())
         set_data_io(read)
         read["reload"].execute()
+    return first, last
 
 
 def _attach(node: Any, result: dict) -> None:
@@ -181,8 +180,14 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
     def cancelled() -> bool:
         return host._range_cancelled(name) or host._progress_cancelled(name) or host._operation_node(name) is None
 
+    released = []
+
     def update(job: dict) -> None:
         msg = job.get("progress_message") or job["status"]
+        if msg.startswith(WAITING_FOR_READ):
+            target = Path(msg[len(WAITING_FOR_READ):])
+            if target.parent == Path(payload["output_dir"]):
+                cache_reads.release(nuke, target, released)
         host._update_progress(name, round(100 * job.get("progress", 0)), msg)
         host._set_status(name, msg)
 
@@ -245,9 +250,13 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
         record["error"] = str(exc)
         main_thread(host._set_status, name, f"{label} failed during {record['stage']}: {exc}")
     finally:
-        _write_job_log(log_path, record)
-        main_thread(host._finish_progress, name)
-        main_thread(host._set_busy, name, False)
+        try:
+            if released:
+                main_thread(cache_reads.restore, released)
+        finally:
+            _write_job_log(log_path, record)
+            main_thread(host._finish_progress, name)
+            main_thread(host._set_busy, name, False)
 
 
 def process(current: bool = False) -> None:
@@ -279,7 +288,7 @@ def process(current: bool = False) -> None:
         clean = kind == "ltx_clean_plate"
         mode = ltx_controls.crop_mode(node)
         size = node["working_size"].value()
-        payload = {"source_pattern": str(source_pattern(node)), "output_dir": str(_cache(node) / ("plates" if rgb_output else "mattes")),
+        payload = {"source_pattern": str(source_pattern(node)), "output_dir": str(_cache(node)), "artist_sequence": True,
                    "first_frame": first, "last_frame": last, "fps": float(nuke.root()["fps"].value()),
                    "crop_mode": "full",
                    "window": ltx_controls.window_frames(node), "seed": int(node["seed"].value()),

@@ -1057,7 +1057,7 @@ _ARTIST_CACHE_NAME_FIELDS = ("roto_name", "refine_name", "inpaint_name", "dlss_n
 def _artist_cache_name_field(node: Any) -> str | None:
     knobs = node.knobs() if hasattr(node, "knobs") else {}
     if "alpha_name" in knobs and "kyven_kind" in knobs and node["kyven_kind"].value() in {
-        "ltx_alpha", "ltx_clean_plate", "ltx_inpaint"
+        "ltx_alpha", "ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"
     }:
         return "alpha_name"
     return next((name for name in _ARTIST_CACHE_NAME_FIELDS if name in knobs), None)
@@ -1147,7 +1147,7 @@ def _sequence_frame_range(pattern: Path) -> tuple[int, int] | None:
     frames = []
     for candidate in pattern.parent.iterdir():
         match = expression.fullmatch(candidate.name)
-        if candidate.is_file() and match is not None:
+        if match is not None and candidate.is_file():
             frames.append(int(match.group(1)))
     return (min(frames), max(frames)) if frames else None
 
@@ -1285,6 +1285,8 @@ def _ensure_unique_cache_uuid(node: Any) -> bool:
             return False
 
         node["kyven_uuid"].setValue(uuid.uuid4().hex)
+        if _uses_artist_cache(node):
+            return True
         # A pasted Group can also contain Reads pointing at the original node cache.
         # Disconnect them immediately so it cannot display the other node's result.
         _disconnect_cached_matte(node)
@@ -2633,6 +2635,11 @@ def _ensure_artist_cache_fields(
 def upgrade_cache_fields(node: Any) -> None:
     """Keep saved fields and Reads while migrating groups with a legacy cache layout."""
     knobs = node.knobs()
+    if "map_to_tracks" in knobs and "cache_section" not in knobs:
+        from .tracking_node import _section
+        _section(node, "cache_section", "CACHE")
+        _place_knob_after(node, "cache_section", "set_reference")
+        knobs = node.knobs()
     if "cache_section" not in knobs:
         return
     kind = knobs["kyven_kind"].value() if "kyven_kind" in knobs else ""
@@ -2642,7 +2649,7 @@ def upgrade_cache_fields(node: Any) -> None:
     folder = "cache_root"
     if "planar" in knobs:
         name = "track_name"
-    elif "map_cache" in knobs:
+    elif "map_cache" in knobs or "map_to_tracks" in knobs:
         name, folder = "track_name", "map_cache"
     else:
         name = names.get(kind)
@@ -2986,14 +2993,15 @@ def repair_segment_nodes() -> None:
             _ensure_cache_version_control(node)
             node_id = str(node["kyven_uuid"].value()).strip()
             artist_layout = _uses_artist_cache(node)
-            if (not artist_layout or "alpha_name" in knobs) and (not node_id or node_id in seen_ids):
+            if not node_id or node_id in seen_ids:
                 node_id = uuid.uuid4().hex
                 node["kyven_uuid"].setValue(node_id)
-                _disconnect_cached_matte(node)
+                if not artist_layout:
+                    _disconnect_cached_matte(node)
                 for cache_knob in ("cache_location", "cache_folder"):
-                    if cache_knob in knobs:
+                    if not artist_layout and cache_knob in knobs:
                         node[cache_knob].setValue(str(config.cache_dir().resolve() / node_id))
-                if "kyven_status" in knobs:
+                if not artist_layout and "kyven_status" in knobs:
                     node["kyven_status"].setValue(
                         "Copied node isolated: a new cache was assigned."
                     )

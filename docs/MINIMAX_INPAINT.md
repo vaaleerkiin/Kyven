@@ -8,7 +8,7 @@ MiniMax H3 edits the masked area across a video shot. For independent still-fram
 
 1. [Prepare the local runtime and weights](#local-setup).
 2. In Nuke choose **Kyven → MiniMax H3 Inpaint**. Connect the shot to **Source** and an animated matte to **Mask**. With Mask disconnected the node uses Source alpha. White permits an edit, black preserves Source and gray mixes the result in scene-linear RGB.
-3. Set **Cache Folder**, **Plate Name** and **Version**. Pick a representative frame for **Process Current Frame**. Choose **Input** or an inclusive **Custom** range for **Process Frame Range**. **Global** uses the project range.
+3. Set **Cache Folder**, **Cache Name** and **Version**. Pick a representative frame for **Process Current Frame**. Choose **Input** or an inclusive **Custom** range for **Process Frame Range**. **Global** uses the project range.
 
 ## Mask and prompt
 

@@ -24,10 +24,11 @@ assert node["temporal_window"].values() == ["5", "22", "39", "56", "73", "90", "
 assert node["temporal_window"].value() == "22" and node["working_size"].value() == "384"
 assert node["minimax_method"].value() == "Latent Mask"
 assert node.input(1) == mask and "fill_method" not in node.knobs()
-assert len(input_patterns(node)) == 2
+assert not node["cache_root"].value()
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
     node["cache_root"].setValue(work)
+    assert len(input_patterns(node)) == 2
     node["range_mode"].setValue("Custom")
     node["range_first"].setValue(1)
     node["range_last"].setValue(2)

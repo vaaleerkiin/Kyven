@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from kyven.cache_layout import copy_if_changed
+from kyven.cache_layout import copy_if_changed, scratch_root
 from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
@@ -342,7 +342,7 @@ class VideoSegmentService:
                 message=f"Provider does not support video propagation: {request.provider_id}",
             )
         confidence_requested = request.logits_output_pattern is not None or request.trimap_output_pattern is not None
-        temporary_logits = (tempfile.TemporaryDirectory(prefix="kyven-video-logits-")
+        temporary_logits = (tempfile.TemporaryDirectory(prefix="kyven-video-logits-", dir=scratch_root(request.output_pattern))
                             if confidence_requested else nullcontext())
         with temporary_logits as directory:
             prepared = (replace(request, logits_output_pattern=Path(directory) / "logits.%04d.npz",
@@ -503,7 +503,7 @@ class VideoSegmentService:
             metadata["animated_processing_roi"] = bool(request.rois)
             return replace(result, metadata=metadata)
 
-        with tempfile.TemporaryDirectory(prefix="kyven-video-roi-") as directory:
+        with tempfile.TemporaryDirectory(prefix="kyven-video-roi-", dir=scratch_root(request.output_pattern)) as directory:
             temporary_root = Path(directory)
             cropped_frames = temporary_root / "frames"
             cropped_frames.mkdir()

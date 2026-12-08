@@ -40,7 +40,6 @@ def run():
     nuke.executeInMainThread = lambda call, args=(), kwargs=None: call(*args, **(kwargs or {}))
     preview._schedule = lambda *args: None  # Dispatch explicitly for deterministic headless checks.
     preview.threading = SimpleNamespace(Thread=InlineWorker)
-    preview.config = SimpleNamespace(runtime_dir=lambda: root)
     client = NukeKyvenClient(os.environ['KYVEN_NUKE_TILE_PREVIEW_URL'], 'x'*32)
     plans = []
 
@@ -56,6 +55,7 @@ def run():
     source['color'].setValue([0.1, 0.2, 0.3, 1])
     mask = nuke.nodes.Expression(inputs=[source], expr3='x<180 ? 0 : x<184 ? 0.5 : 1')
     node = refine_node.create_refine_node()
+    node["cache_root"].setValue(root.as_posix())
     node.setInput(refine_node.SOURCE_INPUT, source)
     node.setInput(refine_node.MASK_INPUT, mask)
     node['crop_mode'].setValue('manual')
@@ -109,6 +109,7 @@ def run():
 
     refresh()
     check('initial preview exports the mask once', len(exports) == 1)
+    check('preview uses the chosen version', Path(exports[0]).parent == root / node['refine_name'].value() / 'v001/_kyven_work/tile_preview')
     check('preview is the appended eighth output', int(node['output_mode'].getValue()) == 7)
     check('CPU plan counts active and skipped tiles', plans[-1]['tiles'] == 3
           and plans[-1]['tiles_total'] == 9 and plans[-1]['tiles_skipped'] == 6)

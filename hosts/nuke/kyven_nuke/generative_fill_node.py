@@ -471,6 +471,8 @@ def _improve_prompt(name: str) -> None:
         "top_p": float(node["qwen_top_p"].value()), "seed": int(node["seed"].value()),
         "timeout_seconds": int(node["qwen_timeout"].value()),
     }
+    if str(node["cache_root"].value()).strip():
+        settings["work_dir"] = str(inpaint_node._cache_root_path(node) / "_kyven_work")
     if not _begin_node_operation(node):
         return
     with inpaint_node._export_cancel_lock:

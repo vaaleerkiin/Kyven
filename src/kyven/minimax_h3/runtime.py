@@ -93,6 +93,8 @@ class MiniMaxRuntime:
         if self.conservative_offload:
             args.extend(["--disable-dynamic-vram", "--disable-async-offload", "--disable-pinned-memory", "--lowvram"])
         env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONFAULTHANDLER": "1"}
+        env.update(TEMP=str(directories["temp"]), TMP=str(directories["temp"]), TMPDIR=str(directories["temp"]),
+                   TORCHINDUCTOR_CACHE_DIR=str(scratch / "inductor"), TRITON_CACHE_DIR=str(scratch / "triton"))
         log = scratch / "comfy.log"
         with log.open("wb") as stream:
             try:

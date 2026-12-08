@@ -20,6 +20,8 @@ The camera pans with a runner through a parking lot. A loose animated box locate
 4. Use **Alpha** to inspect the matte in RGB, **Source + Alpha** for the original plate carrying the matte, and **Cutout** to inspect the premultiplied result. **Create Result Read** exposes the half-float EXR sequence as a regular Nuke Read with one raw `A` channel at the source dimensions and frame numbers.
 5. After changing upstream pixels, use **Refresh Frames** before processing again. **Cache Frames** prepares the selected range on its own. The active render shows progress and supports cancellation. Completed mattes are readable after stopping the server or reopening the script.
 
+With **Cache Folder** set to `D:\shot`, **Cache Name** set to `roto`, and **Version** set to `v001`, frame 1001 is `D:\shot\roto\v001\alpha.1001.exr`. Processing another frame or a range updates the same sequence. Windows UNC paths and mapped drives visible to Kyven Server use the same layout. Input snapshots, the file-backed guide and job scratch use `_kyven_work` inside the version. Allow space for them on the selected volume.
+
 The Nuke adapter uses the shared project-color transform when exporting model RGB as sRGB. Only this model input undergoes the transform. **Source + Alpha** takes RGB and auxiliary channels from the connected plate, including HDR values.
 
 On the 57-frame 1920 × 1080 test clip, caching the RGB plate and crop mask took 5.4 seconds, down from 44.1 seconds. A second **Cache Frames** pass reused all 57 pairs in under 0.1 seconds. These timings cover input caching only.
@@ -114,6 +116,6 @@ Supply display-encoded RGB PNG, JPEG or TIFF frames at one size. To crop, pass `
 
 Poll `GET /v1/jobs/{id}` or cancel via `POST /v1/jobs/{id}/cancel`. Set `overlap_percent` to 25 or 50. Omitting it uses 50. The result includes `output_pattern`, frame count, `temporal_windows`, `source_size`, `content_size` before padding, `canvas`, and `processing_roi` as left, top, right, bottom in top-left source coordinates with exclusive right and bottom. It also reports an empty-guide fallback and cache-hit status.
 
-The cache covers the whole shot. Source contents, active guide contents, crop and inference settings, and local model/runtime identities determine reuse. Completed sequences have immutable paths. A retry publishes a new sequence only after all frames have been written and verified, so an open Nuke Read can keep its existing path.
+The cache covers the whole shot. Source contents, active guide contents, crop and inference settings, and local model/runtime identities determine reuse. Nuke sends `artist_sequence: true` to publish verified frames at the version root. API clients that omit this field keep the immutable generation layout.
 
 Model behavior and terms are described in the [Alpha Gen model card](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen).

@@ -1,5 +1,7 @@
 """Exercise range previews, sparse snapshots, and extended LTX windows in Nuke."""
 import json
+import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -9,6 +11,7 @@ import nuke
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
+from kyven.cache_layout import WAITING_FOR_READ, publish_files
 from kyven_nuke import frame_range, input_cache, ltx_alpha_node, ltx_clean_plate_node, ltx_controls
 
 fmt = nuke.addFormat("192 96 0 0 192 96 1 KyvenLTXAreaTest")
@@ -61,6 +64,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             node["process_frame"].execute()
             sent = submit.call_args.args[1]
             assert (sent["crop_mode"], sent["roi"], sent["context_padding"]) == ("manual", [32, 60, 84, 88], 2)
+            assert Path(sent["output_dir"]) == ltx_alpha_node._cache(node) and sent["artist_sequence"]
+            assert node["kyven_uuid"].value() not in Path(sent["source_pattern"]).parts
             assert "mask_pattern" not in sent
         ltx_alpha_node.host._finish_progress(node.fullName())
         ltx_alpha_node.host._set_busy(node.fullName(), False)
@@ -80,8 +85,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             with patch.object(ltx_alpha_node, "ensure_server") as connect:
                 client = connect.return_value
                 client.submit_ltx_clean_plate.return_value = "single-frame-test"
+                public = ltx_alpha_node._cache(node) / "clean.%04d.exr"
+                for f in (2, 3):
+                    shutil.copyfile(str(src) % f, str(public) % f)
                 result = {"first_frame": 3, "last_frame": 3, "source_size": (192, 96), "content_size": (192, 96),
-                          "canvas": (192, 96), "output_pattern": str(src),
+                          "canvas": (192, 96), "output_pattern": str(public),
                           "temporal_windows": 1, "cached": False}
                 client.wait.return_value = {"status": "succeeded", "result": result}
                 node["process_frame"].execute()
@@ -89,11 +97,34 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
                 assert sent["long_edge"] == "native" and sent["first_frame"] == sent["last_frame"] == 3
                 assert sent["color_match"] and "mask_pattern" not in sent and "plate_match" not in sent
                 assert "LTX Clean Plate for frame 3." in node["kyven_status"].value()
-                assert all(node.node("CleanRGBRead")[key].value() == 3 for key in ("first", "last"))
+                assert [node.node("CleanRGBRead")[key].value() for key in ("first", "last")] == [2, 3]
+                assert [node[key].value() for key in ("clean_first", "clean_last")] == [2, 3]
                 report = src.with_name("last-job.json")
                 job = json.loads(report.read_text())
                 assert job["stage"] == "output attached" and job["model"] == "ltx-2.5-clean-plate"
                 assert job["job_id"] == "single-frame-test" and "error" not in job
+                if os.name == "nt":
+                    detached = nuke.nodes.Read(file=public.as_posix(), first=2, last=3, raw=True)
+                    assert detached.sample("rgba.red", 10, 10) > .5
+                    replacement = src.with_name("replacement.exr")
+                    black = nuke.nodes.Constant(format=fmt.name())
+                    writer = nuke.nodes.Write(inputs=[black], file=replacement.as_posix(), file_type="exr")
+                    nuke.execute(writer, 3, 3)
+                    target = Path(str(public) % 3)
+                    def publish_update(_job_id, *, progress_callback, **kwargs):
+                        def unlock(path):
+                            progress_callback({"status": "running", "progress": .99,
+                                               "progress_message": WAITING_FOR_READ + str(path)})
+                        publish_files([(replacement, target)], on_locked=unlock)
+                        return {"status": "succeeded", "result": result}
+                    client.wait.side_effect = publish_update
+                    node["process_frame"].execute()
+                    assert "LTX Clean Plate for frame 3." in node["kyven_status"].value(), node["kyven_status"].value()
+                    assert detached["file"].value() == public.as_posix()
+                    assert node.node("CleanRGBRead")["file"].value()
+                    assert detached.sample("rgba.red", 10, 10) < .001
+                    assert Path(str(public) % 2).is_file()
+                    client.wait.side_effect = None
                 previous = node.node("CleanRGBRead")["file"].value()
                 result["output_pattern"] = str(src.with_name("missing.%04d.exr"))
                 node["process_frame"].execute()

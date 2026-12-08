@@ -73,7 +73,7 @@ class MageProvider(KleinLanPaintProvider):
         from pathlib import Path
         from tempfile import TemporaryDirectory
 
-        with TemporaryDirectory(prefix="kyven-mage-boundary-") as directory:
+        with TemporaryDirectory(prefix="kyven-mage-boundary-", dir=self._work_dir) as directory:
             root = Path(directory)
             for name, pixels in (("generated", generated), ("source", source), ("mask", mask)):
                 Image.fromarray(pixels).save(root / (name + ".png"))

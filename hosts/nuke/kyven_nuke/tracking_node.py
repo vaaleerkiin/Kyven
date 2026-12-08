@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -18,7 +17,8 @@ import nuke
 
 from kyven import input_index
 from kyven.atomic_io import replace_with_retry
-from kyven_nuke import frame_range
+from kyven.cache_layout import scratch_root
+from kyven_nuke import cache_reads, frame_range
 
 from . import config, input_cache
 from .branding import add_node_branding, compact_header, title_markup
@@ -29,6 +29,7 @@ from .node import (
     _artist_version_path,
     _ensure_artist_cache_fields,
     _reserve_next_version,
+    _sequence_frame_range,
 )
 from .runtime import _server_environment
 
@@ -613,7 +614,7 @@ def fit_surface(node):
     corners = [[x + margin_x, y + margin_y], [r - margin_x, y + margin_y],
                [r - margin_x, t - margin_y], [x + margin_x, t - margin_y]]
     if _track_input(node, 2) is not None and node.node("AreaMatte") is not None:
-        with tempfile.TemporaryDirectory(prefix="kyven-surface-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="kyven-surface-", dir=_tracking_scratch(node)) as tmp:
             folder = Path(tmp)
             path = folder / "mask.png"
             with node:
@@ -674,6 +675,7 @@ def _worker(request, folder, progress, first_progress):
     input_path.write_text(json.dumps(request), encoding="utf-8")
     env = _server_environment(executable_dir=executable.parent)
     env["PYTHONPATH"] = str(config.root() / "src")
+    env.update(TEMP=str(folder), TMP=str(folder), TMPDIR=str(folder))
     log_path = folder / "worker.txt"
     frames = request["frames"]
     total = len(frames)
@@ -1574,6 +1576,14 @@ def _cache_path(node):
     return cache_namespace(path, node["track_name"].value(), node["cache_version"].value())
 
 
+def _tracking_scratch(node):
+    root = _cache_path(node)
+    if root is None:
+        _ensure_artist_cache_fields(node, name_field="track_name")
+        root = _cache_path(node)
+    return scratch_root(root / "tracking.json")
+
+
 def cache_namespace(path, name, version):
     if not path or not str(path).strip():
         raise ValueError("Choose a Cache Folder.")
@@ -1700,7 +1710,7 @@ def seed_from_area(node):
     frame = nuke.frame()
     progress = nuke.ProgressTask("Find Kyven Tracking Points")
     try:
-        with tempfile.TemporaryDirectory(prefix="kyven-seed-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="kyven-seed-", dir=_tracking_scratch(node)) as tmp:
             folder = Path(tmp)
             inputs = _tracking_inputs(node, [ref], ref, False, progress, folder)
             request = {"seed": True, "frames": [ref], "roi": roi, **inputs,
@@ -1762,7 +1772,7 @@ def refine_track(node):
     progress = nuke.ProgressTask("Kyven Refine Track")
     current = nuke.frame()
     try:
-        with tempfile.TemporaryDirectory(prefix="kyven-refine-track-") as work:
+        with tempfile.TemporaryDirectory(prefix="kyven-refine-track-", dir=_tracking_scratch(node)) as work:
             folder = Path(work)
             request.update(_tracking_inputs(node, frames, ref, False, progress, folder))
             refined = _worker(request, folder, progress, 28)
@@ -1844,7 +1854,7 @@ def analyze(node, action="analyze"):
     progress = nuke.ProgressTask("Kyven Track")
     original_frame = nuke.frame()
     try:
-        with tempfile.TemporaryDirectory(prefix="kyven-track-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="kyven-track-", dir=_tracking_scratch(node)) as tmp:
             folder = Path(tmp)
             request.update(_tracking_inputs(node, frames, ref, False, progress, folder))
             result = _worker(request, folder, progress, 28)
@@ -2371,30 +2381,27 @@ def bake_map(node, stabilize=False):
     height = result["shape"][0]
     folder = node["map_cache"].value()
     if not folder and _cache_path(node) is not None:
-        folder = str(_cache_path(node) / "stmap")
+        folder = str(_cache_path(node))
     if not folder:
         raise ValueError("Choose an STMap Folder before baking.")
     target = Path(folder).expanduser().resolve()
     target.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="stabilize-" if stabilize else "matchmove-", dir=target))
+    pattern = target / ("stabilize.%04d.exr" if stabilize else "matchmove.%04d.exr")
     frames = result["frames"]
     # Fill stepped ranges when a user has exported separate directional runs.
     frames = list(range(frames[0], frames[-1] + 1))
     positions = [[_to_raster(_xy_at(node[f"track{i}"], frame), height) for i in range(4)]
                  for frame in frames]
     reference = [_to_raster(_xy_at(node[f"track{i}"], result["reference"]), height) for i in range(4)]
-    request = {"bake": True, "stabilize": stabilize, "frames": frames, "points": positions,
-                   "reference_points": reference, "shape": result["shape"], "output": str(output),
+    with tempfile.TemporaryDirectory(prefix=".map-", dir=scratch_root(pattern)) as tmp:
+        stage = Path(tmp)
+        request = {"bake": True, "stabilize": stabilize, "frames": frames, "points": positions,
+                   "reference_points": reference, "shape": result["shape"], "output": str(stage),
                    "pixel_aspect": result["pixel_aspect"]}
-    try:
-        with tempfile.TemporaryDirectory(prefix="kyven-map-") as tmp:
-            _worker(request, Path(tmp), nuke.ProgressTask("Bake Kyven STMap"), 0)
-    except BaseException:
-        if output.resolve().parent == target:
-            shutil.rmtree(output, ignore_errors=True)
-        raise
-    read = nuke.nodes.Read(file=(output / "uv.%04d.exr").as_posix(), first=frames[0], last=frames[-1],
-                           origfirst=frames[0], origlast=frames[-1])
+        _worker(request, stage, nuke.ProgressTask("Bake Kyven STMap"), 0)
+        cache_reads.publish(nuke, [(stage / f"uv.{frame:04d}.exr", target / (pattern.name % frame)) for frame in frames])
+    first, last = _sequence_frame_range(pattern)
+    read = nuke.nodes.Read(file=pattern.as_posix(), first=first, last=last, origfirst=first, origlast=last)
     read.setName("KyvenRead", uncollide=True)
     _place_export(read, node, 160, 45)
     set_data_io(read)

@@ -3,15 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import tempfile
-import uuid
 from contextlib import nullcontext
 from pathlib import Path
 
 from PIL import Image
 
-from kyven.atomic_io import replace_with_retry
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
@@ -25,6 +22,7 @@ from kyven.ltx_alpha.runtime import (
     directory,
     weight_paths,
 )
+from kyven.ltx_alpha.sequence_cache import SequenceCache
 from kyven.refine.regions import full_region, with_context
 from kyven.segment.providers.registry import ProviderRegistry
 from kyven.segment.roi import ResolvedRegion
@@ -159,21 +157,20 @@ class AlphaService:
         if request.overlap_percent != 50 and windows != request.temporal_plan(50)[1]:
             key_parts.append(["temporal_windows", windows])
         key = _digest(key_parts)
-        root = request.output_dir / key
-        current = root / "current.json"
+        cache = SequenceCache(request, key)
+        root = cache.root
         result = {"cache_key": key, "first_frame": request.first_frame, "last_frame": request.last_frame,
                   "output_count": request.last_frame - request.first_frame + 1, "temporal_windows": windows}
         try:
-            manifest = json.loads(current.read_text(encoding="utf-8"))
-            version = manifest["version"]
+            destination, manifest = cache.read()
             saved_hash = manifest.get("conditioning_sha256")
             if prompt_hash and not saved_hash:
                 # Older results used the worker-specific embedding. Reuse them if its bytes match.
                 saved_hash = cached_file_sha256(folder / f"empty-{legacy_key}.safetensors")
-            if (saved_hash == prompt_hash and re.fullmatch("[0-9a-f]{32}", version)
-                    and _outputs(root / version, request, token) == manifest["hashes"]):
+            if (saved_hash == prompt_hash
+                    and _outputs(destination, request, token) == manifest["hashes"]):
                 token.report_progress(1, "Reused the complete cached matte")
-                return {**result, **manifest["geometry"], "output_pattern": str(root / version / PATTERN), "cached": True}
+                return {**result, **manifest["geometry"], "output_pattern": str(destination / PATTERN), "cached": True}
         except (OSError, ValueError, KeyError, TypeError):
             pass
         geometry = _geometry(request, token)
@@ -181,8 +178,7 @@ class AlphaService:
         canvas_width, canvas_height = geometry["canvas"]
         token.report_progress(0.05, f"Preparing {width}×{height} image on {canvas_width}×{canvas_height} model canvas"
                               f" ({windows} temporal window{'s' if windows != 1 else ''})")
-        root.mkdir(parents=True, exist_ok=True)
-        version = uuid.uuid4().hex
+        cache.prepare()
         with tempfile.TemporaryDirectory(dir=root, prefix=".job-") as work:
             stage = Path(work) / "matte"
             stage.mkdir()
@@ -194,6 +190,7 @@ class AlphaService:
                    "models": {k: str(path) for k, path in weight_paths(config).items()},
                    "scratch": work, "stage": str(stage)}
             provider = self.registry.activate(PROVIDER_ID)
+            prompt = cache.conditioning_path(prompt)
             with conditioning_target(prompt, prompt_hash) as target:
                 job["conditioning_cache"] = str(target)
                 metrics = provider.generate(config["python"], job, token)
@@ -209,12 +206,7 @@ class AlphaService:
             if configuration(self.models_dir) != config:
                 raise KyvenError(ErrorCode.INVALID_REQUEST, "LTX assets changed during Alpha Gen.",
                                  recoverable=True, suggested_action="Retry with the linked runtime and weights.")
-            temporary = Path(work) / "current.json"
-            temporary.write_text(json.dumps({"version": version, "hashes": output_hashes, "geometry": geometry,
-                                             "conditioning_sha256": cached_file_sha256(prompt) if prompt_hash else None}),
-                                 encoding="utf-8")
-            token.raise_if_cancelled()
-            stage.rename(root / version)
-            replace_with_retry(temporary, current)
+            destination = cache.publish(stage, [PATTERN], output_hashes, token, geometry=geometry,
+                                        conditioning_sha256=cached_file_sha256(prompt) if prompt_hash else None)
         token.report_progress(1, "Alpha Gen matte ready")
-        return {**result, **geometry, "output_pattern": str(root / version / PATTERN), "cached": False, **metrics}
+        return {**result, **geometry, "output_pattern": str(destination / PATTERN), "cached": False, **metrics}

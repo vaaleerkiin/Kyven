@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from kyven import input_index
+from kyven.atomic_io import replace_with_retry
 from kyven.hashing import cached_file_sha256
 from kyven_nuke import input_cache
 from kyven_nuke.color_management import configure_source_exports
@@ -59,7 +60,7 @@ def _publish(node, patterns, stage, records, encoder, pool):
         output = stage / path.name
         if not output.is_file() or not output.stat().st_size:
             raise RuntimeError(f"Input export did not create frame {frame}: {path.name}")
-        output.replace(path)
+        replace_with_retry(output, path)
         input_index.write(path, {"frame": frame, "sha256": cached_file_sha256(path),
                                  "state": input_cache._snapshot_state(node, frame, path)})
 

@@ -67,7 +67,10 @@ def upgrade(nuke, node):
 def upgrade_loaded():
     import nuke
 
+    from .cache_reads import all_reads, restore
     from .node import upgrade_cache_fields
+
+    restore(all_reads(nuke))
 
     for node in nuke.allNodes("Group", recurseGroups=True):
         knobs = node.knobs()

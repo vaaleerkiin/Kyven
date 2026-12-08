@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import sys
-import tempfile
 import uuid
 from pathlib import Path
 
@@ -81,7 +80,8 @@ def run(job, *, reference=_plate_reference, task="Clean Plate"):
         vae.throw_exception_if_invalid()
         del weights
         empty = EmptyLTXVLatentVideo.execute(width, height, padded)[0]
-        with tempfile.TemporaryFile(dir=job["scratch"]) as backing:
+        guide_file = Path(job["scratch"]) / "guide.bin"
+        with guide_file.open("w+b") as backing:
             video = np.memmap(backing, dtype=np.float32, mode="w+", shape=(padded, height, width, 3))
             for i in range(count):
                 frame = first + i
@@ -95,6 +95,7 @@ def run(job, *, reference=_plate_reference, task="Clean Plate"):
                 latent_downscale_factor=1, crop="disabled", use_tiled_encode=False, tile_size=256,
                 tile_overlap=64, use_streaming=True, tile_frames=job["window"]).result
             del video
+        guide_file.unlink()
         progress(.34, f"Loading the {task} adapter and transformer")
         model = comfy.sd.load_diffusion_model(files["transformer"])
         lora = comfy.utils.load_torch_file(files["adapter"], safe_load=True)

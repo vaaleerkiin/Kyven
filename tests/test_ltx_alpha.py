@@ -1,5 +1,7 @@
+import hashlib
 import json
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -9,7 +11,7 @@ from PIL import Image
 
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
-from kyven.ltx_alpha import provider, runtime
+from kyven.ltx_alpha import network_cache, provider, runtime, sequence_cache
 from kyven.ltx_alpha.request import AlphaRequest, temporal_workload
 from kyven.ltx_alpha.service import AlphaService, _geometry
 from kyven.ltx_alpha.worker import fill_guide, guide_pixels, retained_indices, source_matte
@@ -480,6 +482,107 @@ def test_cache_is_for_the_entire_shot_and_retries_are_atomic(payload, linked):
     Image.new("RGB", (80, 41)).save(Path(payload["source_pattern"] % 1003))
     with pytest.raises(KyvenError, match="1003"):
         run()
+
+
+def test_artist_frames_and_ranges_share_one_visible_sequence(payload, linked, monkeypatch):
+    registry = ProviderRegistry()
+    registry.register(runtime.PROVIDER_ID, FixtureProvider)
+    service = AlphaService(registry, linked[0])
+    root = Path(payload["output_dir"]) / "shot" / "v001"
+    pattern = root / "alpha.%04d.exr"
+    monkeypatch.setattr(tempfile, "tempdir", str(root / "forbidden-system-temp"))
+
+    def render(first, last):
+        request = AlphaRequest.from_payload({**payload, "output_dir": str(root), "artist_sequence": True,
+                                             "first_frame": first, "last_frame": last})
+        result = service.run(request, CancellationToken())
+        assert Path(result["output_pattern"]) == pattern
+        return result["cached"]
+
+    assert not render(1003, 1003) and not render(1001, 1001)
+    assert render(1003, 1003)
+    assert not render(1001, 1002)
+    assert {p.name for p in root.iterdir()} == {"_kyven_work", "alpha.1001.exr", "alpha.1002.exr", "alpha.1003.exr"}
+    assert render(1001, 1002)
+    (root / "alpha.1002.exr").write_bytes(b"corrupt")
+    assert not render(1001, 1002)
+    assert (root / "alpha.1003.exr").read_bytes() == b"fixture 1003"
+
+
+def test_network_cache_publishes_verified_frames_and_reuses_them(payload, linked, monkeypatch):
+    share = Path(payload["output_dir"])
+    stages = []
+
+    class Capture(FixtureProvider):
+        def generate(self, python, job, token):
+            stages.append(Path(job["stage"]))
+            assert Path(job["scratch"]).is_relative_to(share)
+            return super().generate(python, job, token)
+
+    monkeypatch.setattr(sequence_cache, "is_windows_share", lambda _: True)
+    registry = ProviderRegistry()
+    registry.register(runtime.PROVIDER_ID, Capture)
+    service = AlphaService(registry, linked[0])
+    request = AlphaRequest.from_payload(payload)
+
+    # Simulate both a partial transfer and a lost acknowledgement of a successful rename.
+    copyfile = network_cache.shutil.copyfile
+    replace = network_cache.replace_with_retry
+    copied = []
+
+    def disconnect():
+        error = OSError("SMB disconnected")
+        error.winerror = 59
+        raise error
+
+    def copy(source, target):
+        copied.append(target.name)
+        if len(copied) == 1:
+            target.write_bytes(b"partial")
+            disconnect()
+        return copyfile(source, target)
+
+    def commit(source, target):
+        replace(source, target)
+        disconnect()
+
+    monkeypatch.setattr(network_cache.shutil, "copyfile", copy)
+    monkeypatch.setattr(network_cache, "replace_with_retry", commit)
+    result = service.run(request, CancellationToken())
+    assert copied == ["alpha.1001.exr", "alpha.1001.exr", "alpha.1002.exr", "alpha.1003.exr"]
+    assert Path(result["output_pattern"] % 1002).is_relative_to(share)
+    assert service.run(request, CancellationToken()) == {**result, "cached": True}
+    assert len(stages) == 1 and not stages[0].exists()
+
+
+@pytest.mark.parametrize("failure", ["corrupt", "disconnect", "cancel"])
+def test_failed_network_copy_preserves_previous_manifest(tmp_path, monkeypatch, failure):
+    current = tmp_path / "current.json"
+    current.write_text("previous")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    token = CancellationToken()
+    copies = []
+
+    def copy(source, target):
+        copies.append(target.name)
+        target.write_bytes(b"incomplete")
+        if failure == "disconnect":
+            error = OSError("SMB disconnected")
+            error.winerror = 59
+            raise error
+        if failure == "cancel":
+            token.cancel()
+
+    monkeypatch.setattr(network_cache.shutil, "copyfile", copy)
+    digest = hashlib.sha256(b"incomplete").hexdigest()
+    with pytest.raises(KyvenError) as error:
+        network_cache.publish_frames(stage, tmp_path / "new", ["alpha.%04d.exr"], 1,
+                                     ["bad" if failure == "corrupt" else digest], "new", token)
+    assert error.value.code == (ErrorCode.CANCELLED if failure == "cancel" else ErrorCode.OUTPUT_FAILED)
+    assert len(copies) == (3 if failure == "disconnect" else 1)
+    assert current.read_text() == "previous"
+    assert not (tmp_path / "new").exists() and not list(tmp_path.glob(".current-*.tmp"))
 
 
 def test_cancel_terminates_the_actual_child(tmp_path, monkeypatch):

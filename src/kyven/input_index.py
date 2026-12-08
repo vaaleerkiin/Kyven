@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TypeVar
 
+from kyven.atomic_io import is_windows_share
 from kyven.cache_layout import work_root
 
 _active: ContextVar[dict | None] = ContextVar("input_index_connections", default=None)
@@ -44,7 +45,8 @@ def _connection(path: Path, create: bool = False) -> Iterator[sqlite3.Connection
     database.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(database, timeout=10)
     try:
-        connection.execute("PRAGMA journal_mode=WAL")
+        # WAL needs shared memory on a single machine. Multiple Nuke hosts can open a shot over SMB.
+        connection.execute("PRAGMA journal_mode=DELETE" if is_windows_share(database) else "PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
         connection.execute("CREATE TABLE IF NOT EXISTS inputs (path TEXT PRIMARY KEY, record TEXT NOT NULL)")
         if connections is not None:

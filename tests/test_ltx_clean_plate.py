@@ -65,6 +65,21 @@ def shot(tmp_path, monkeypatch):
     return payload, CleanPlateService(registry, models), calls
 
 
+def test_artist_clean_plate_uses_selected_version_for_every_frame_and_prompt(shot):
+    payload, service, calls = shot
+    root = Path(payload["output_dir"])
+    for frame in (1002, 1001, 1002):
+        request = CleanPlateRequest.from_payload({**payload, "artist_sequence": True,
+                                                  "first_frame": frame, "last_frame": frame})
+        result = service.run(request, CancellationToken())
+        assert Path(result["output_pattern"]) == root / "clean.%04d.exr"
+    assert result["cached"] and len(calls) == 2
+    assert {p.name for p in root.iterdir()} == {"_kyven_work", "clean.1001.exr", "clean.1002.exr"}
+    for job in calls:
+        for field in ("scratch", "stage", "conditioning_cache"):
+            assert Path(job[field]).is_relative_to(root / "_kyven_work")
+
+
 def test_native_full_rgb_ignores_legacy_mask_and_padding(shot):
     payload, service, calls = shot
     req = CleanPlateRequest.from_payload({**payload, "crop_mode": "auto", "plate_match": 1,
