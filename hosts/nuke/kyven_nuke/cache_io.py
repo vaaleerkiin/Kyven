@@ -108,16 +108,23 @@ def submit(path: Path, function: Callable[..., _T], /, *args, **kwargs) -> Calla
     future = pool.submit(execute)
 
     def join():
-        while True:
-            wait((future,), timeout=.04)
+        try:
+            while True:
+                wait((future,), timeout=.04)
+                if not future.done():
+                    _events()
+                    if cancelled():
+                        stop.set()
+                while not messages.empty():
+                    report(messages.get())
+                if future.done():
+                    return future.result()
+        finally:
+            # A node or progress dialog may disappear while a batch is uploading.
+            # The worker must release the stage before its caller can clean it up.
             if not future.done():
-                _events()
-                if cancelled():
-                    stop.set()
-            while not messages.empty():
-                report(messages.get())
-            if future.done():
-                return future.result()
+                stop.set()
+                wait((future,))
 
     return join
 

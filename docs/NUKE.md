@@ -112,7 +112,7 @@ internals mean performance and VRAM do not always scale directly with crop area.
 
 ## Artist cache
 
-Choose a **Cache Folder**, use the node name or a shot-specific **Cache Name**, and start with **Version** `v001`. **Cache Frames** prepares missing inputs. **Refresh Frames** rewrites the inputs in the selected scope after upstream edits. **New Cache Version** uses the next available version and preserves earlier files.
+Choose a **Cache Folder**, use the node name or a shot-specific **Cache Name**, and start with **Version** `v001`. **Cache Frames** prepares missing or invalid inputs. After upstream edits, set the range to the changed frames and use **Refresh Frames** to render those inputs again. **New Cache Version** uses the next available version and preserves earlier files.
 
 Segment, Refine, Inpaint and Generative Fill write PNG sequences. DLSS, Alpha Gen and Clean Plate write EXR sequences. Their published frames use the following layout.
 
@@ -232,9 +232,14 @@ adds only new frames. SAM2 gets a temporary view using local hard links where su
 For SMB inputs it uses verified copies in local scratch. Verified older range JPEGs can be adopted without
 rendering again. New paths replace older PNG/mask exports without deleting previous files.
 
-Inpaint model-mask setting changes invalidate prepared snapshots. Upstream pixel edits require
-Refresh Frames. Nuke renders on its main thread while a worker handles SMB transfers.
-Preparation supports cancellation and preserves completed frames. Existing nodes get controls through the normal node upgrade action.
+Inpaint model-mask setting changes invalidate prepared snapshots. Nuke renders up to 16 frames
+at a time. On SMB, Kyven can transfer one batch while Nuke renders the next. Up to four files
+transfer concurrently. **Refresh Frames** still evaluates the upstream graph, even when Kyven
+can skip replacing byte-identical files on the share. Keep enough temporary space for two batches.
+
+Kyven records only verified files in the input inventory. After cancellation, click **Cache Frames**
+to reuse completed inputs. If you interrupted an upstream edit refresh, run **Refresh Frames** on the
+remaining changed frames. Existing nodes get controls through the normal node upgrade action.
 
 DLSS packs Source RGB/alpha, selected motion components, depth and the active input mask
 into `_kyven_work/inputs/input.<frame>.exr`. The server decodes that file once per request

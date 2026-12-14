@@ -130,22 +130,24 @@ def _render(nuke, node, patterns, missing, frames, publish):
 
     nuke.addAfterFrameRender(frame_finished)
     try:
-        dlss_node._suppress_node_callbacks(
-            lambda current: nuke.executeMultiple(list(writers), [(frames.start, frames.stop - 1, 1)]))(node)
+        try:
+            dlss_node._suppress_node_callbacks(
+                lambda current: nuke.executeMultiple(list(writers), [(frames.start, frames.stop - 1, 1)]))(node)
+        finally:
+            nuke.removeAfterFrameRender(frame_finished)
         if not finished.issuperset(records):
-            raise RuntimeError("Nuke did not finish writing all requested inputs")
+            frame, index = min(set(records) - finished)
+            raise RuntimeError(f"Nuke did not finish writing {patterns[index][1].name % frame}")
     except Exception:
         # A cancelled native render can leave a partly written file. Accept only
         # frames whose writer called its after-frame hook.
-        publish(sorted(finished))
+        publish([record for record in records if record in finished])
         # A Refresh means upstream pixels changed. Never reuse stale recipes
         # for frames whose refresh was cancelled. Leave their bytes untouched.
         for frame, i in set(records) - finished:
             pattern = patterns[i][1]
             input_cache.invalidate(pattern.with_name(pattern.name % frame))
         raise
-    finally:
-        nuke.removeAfterFrameRender(frame_finished)
     publish(records)
 
 
@@ -246,9 +248,11 @@ def render_patterns(nuke, node, patterns, frames, refresh, cancelled, progress, 
                 if previous is not None:
                     join, label = previous
                     previous = None
-                    if progress is not None:
-                        progress.setMessage(label)
-                    join()
+                    try:
+                        if progress is not None:
+                            progress.setMessage(label)
+                    finally:
+                        join()
 
             def publish(records):
                 nonlocal previous

@@ -666,6 +666,19 @@ def test_native_input_batches_overlap_transfers_and_reuse_verified_frames(share,
     assert calls == [(12, 12)] and uploads == [damaged.name]
     assert damaged.read_bytes() == b"pixels 12"
 
+    def incomplete(writers, ranges):
+        render(writers, [(1, 1, 1)])
+        Path(writer["file"].value() % 2).write_bytes(b"partial")
+        # A writer can return without reporting completion for the final file.
+
+    nuke.executeMultiple = incomplete
+    with pytest.raises(RuntimeError, match="source.0002.tif"):
+        input_cache.prepare_range(nuke, node, 1, 2, refresh=True)
+    assert not hooks and frame() == 42 and writer["file"].value() == "original"
+    assert input_cache.ready(node, pattern.parent / "source.0001.tif", 1)
+    second = pattern.parent / "source.0002.tif"
+    assert second.read_bytes() == b"pixels 2" and not input_cache.ready(node, second, 2)
+
 
 def test_smb_batch_failed_replacement_preserves_old_frame_and_indexes_successes(share, tmp_path, monkeypatch):
     from test_input_cache import Node
@@ -695,6 +708,35 @@ def test_smb_batch_failed_replacement_preserves_old_frame_and_indexes_successes(
     assert all(input_cache.ready(node, path, frame) for _, path, frame, _ in records if path != broken)
     input_cache.publish_batch(records)
     assert all(input_cache.ready(node, path, frame) for _, path, frame, _ in records)
+    assert not list(share.rglob(".kyven-*"))
+
+
+def test_cancel_after_partial_input_publication_keeps_completed_receipts(share, tmp_path, monkeypatch):
+    from test_input_cache import Node
+
+    token = CancellationToken()
+    node = Node()
+    records = []
+    for frame in range(5):
+        source = tmp_path / f"source.{frame}.tif"
+        source.write_bytes(b"rendered")
+        records.append((source, share / source.name, frame, input_cache._state(node, frame)))
+    committed = []
+    commit = cache_layout._commit
+
+    def cancel_after_four(changes, *args, **kwargs):
+        commit(changes, *args, **kwargs)
+        committed.extend(change.target for change in changes)
+        if len(committed) == 4:
+            token.cancel()
+
+    monkeypatch.setattr(cache_layout, "_commit", cancel_after_four)
+    with token.cache_io(), pytest.raises(KyvenError) as failed:
+        input_cache.publish_batch(records)
+    assert failed.value.code is ErrorCode.CANCELLED
+    assert len(committed) == 4
+    assert all(input_cache.ready(node, path, frame) for _, path, frame, _ in records[:4])
+    assert not records[-1][1].exists()
     assert not list(share.rglob(".kyven-*"))
 
 

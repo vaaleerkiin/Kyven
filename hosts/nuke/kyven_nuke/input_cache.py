@@ -9,7 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from kyven import input_index
-from kyven.atomic_io import file_exists, remove_file, retry_share_io, temporary_directory
+from kyven.atomic_io import (
+    check_cancelled,
+    file_exists,
+    io_context,
+    remove_file,
+    retry_share_io,
+    temporary_directory,
+)
 from kyven.cache_layout import publish_inputs, scratch_root
 from kyven.hashing import cached_file_sha256
 from kyven_nuke import cache_io, frame_range
@@ -116,8 +123,11 @@ def publish_batch(records: list) -> None:
         for path, digest in publish_inputs(sources):
             completed[path] = {**details[path], "sha256": digest}
     finally:
-        # A partial batch can still be resumed. Only verified transfers get a receipt.
-        input_index.write_many(completed)
+        # A cancellation must not strand verified frames between rename and receipt.
+        # Finish only this bounded index transaction, then honour the cancellation.
+        with io_context():
+            input_index.write_many(completed)
+    check_cancelled()
 
 
 def adopt(node, legacy, path, frame) -> bool:
