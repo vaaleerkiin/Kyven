@@ -1092,44 +1092,27 @@ def _prepare_work_root(root: Path) -> Path:
     cache_io.mkdir(work)
     source_root = work / "source"
     cache_io.mkdir(source_root)
-    for source_pattern in ("source.*", "refine_source.*", "inpaint_source.*"):
-        for source_parent in (root, work):
-            for exported_source in source_parent.glob(source_pattern):
-                try:
-                    replace_with_retry(exported_source, source_root / exported_source.name)
-                except OSError:
-                    pass
-    internal_patterns = (
-        "refine_mask.*",
-        "trimap.*",
-        "trimap_preview*",
-        "inpaint_mask.*",
-        "inpaint_model_mask.*",
-        "inpaint_processed_mask.*",
-        "inpaint_patch.*",
-    )
-    for internal_pattern in internal_patterns:
-        for internal_file in root.glob(internal_pattern):
+    sources = ("source.", "refine_source.", "inpaint_source.")
+    internal = ("refine_mask.", "trimap.", "trimap_preview", "inpaint_mask.",
+                "inpaint_model_mask.", "inpaint_processed_mask.", "inpaint_patch.")
+    # One listing per folder for the old layouts, even on a long shot.
+    for parent in (root, work):
+        for item in cache_io.entries(parent):
+            name = os.path.normcase(item.name)
             try:
-                replace_with_retry(internal_file, work / internal_file.name)
+                if name.startswith(sources):
+                    replace_with_retry(item, source_root / item.name)
+                elif parent == root and name.startswith(internal):
+                    replace_with_retry(item, work / item.name)
+                elif parent == root and name.endswith(".png.kyven.json"):
+                    cache_io.mkdir(work / "manifests")
+                    replace_with_retry(item, work / "manifests" / item.name)
+                elif parent == work and name.startswith("sam2_video_") and item.is_dir():
+                    target = source_root / item.name[len("sam2_video_"):]
+                    if not target.exists():
+                        retry_share_io(item.replace, target)
             except OSError:
-                pass
-    for legacy_range in work.glob("sam2_video_*"):
-        if not legacy_range.is_dir():
-            continue
-        target = source_root / legacy_range.name.removeprefix("sam2_video_")
-        try:
-            if not target.exists():
-                retry_share_io(legacy_range.replace, target)
-        except OSError:
-            pass
-    manifests = work / "manifests"
-    for sidecar in root.glob("*.png.kyven.json"):
-        try:
-            cache_io.mkdir(manifests)
-            replace_with_retry(sidecar, manifests / sidecar.name)
-        except OSError:
-            pass
+                pass  # Legacy migration is best effort.
     return work
 
 

@@ -208,21 +208,25 @@ def _ensure_input_order(node: Any) -> None:
 
 
 def _paths(node: Any, frame: int) -> tuple[Path, Path, Path, Path, Path, Path]:
+    return tuple(pattern.with_name(pattern.name % frame) for pattern in _cache_patterns(node))
+
+
+def _cache_patterns(node: Any) -> tuple[Path, Path, Path, Path, Path, Path]:
     root = _cache_work_root(node) if _uses_artist_cache(node) else _cache_root(node)
     source_root = root / "source" if _uses_artist_cache(node) else root
     cache_io.mkdir(source_root)
     output = (
-        Path(str(_inpaint_public_pattern(node)) % frame)
+        _inpaint_public_pattern(node)
         if _uses_artist_cache(node)
-        else root / f"inpaint_result.{frame:04d}.png"
+        else root / "inpaint_result.%04d.png"
     )
     return (
-        source_root / f"inpaint_source.{frame:04d}.tif",
-        root / f"inpaint_mask.{frame:04d}.tif",
-        root / f"inpaint_model_mask.{frame:04d}.tif",
+        source_root / "inpaint_source.%04d.tif",
+        root / "inpaint_mask.%04d.tif",
+        root / "inpaint_model_mask.%04d.tif",
         output,
-        root / f"inpaint_processed_mask.{frame:04d}.png",
-        root / f"inpaint_patch.{frame:04d}.png",
+        root / "inpaint_processed_mask.%04d.png",
+        root / "inpaint_patch.%04d.png",
     )
 
 
@@ -841,19 +845,8 @@ def process_frame_range_for_node(
     first, last = frame_range.resolve(nuke, node)
     if last < first: nuke.message("Range Last must be equal to or greater than Range First."); return
     _prepare_input_export_graph(node)
-    root = _cache_work_root(node) if _uses_artist_cache(node) else _cache_root(node)
-    source_root = root / "source" if _uses_artist_cache(node) else root
-    cache_io.mkdir(source_root)
-    source_pattern = source_root / "inpaint_source.%04d.tif"
-    mask_pattern = root / "inpaint_mask.%04d.tif"
-    model_mask_pattern = root / "inpaint_model_mask.%04d.tif"
-    output_pattern = (
-        _inpaint_public_pattern(node)
-        if _uses_artist_cache(node)
-        else root / "inpaint_result.%04d.png"
-    )
-    processed_mask_pattern = root / "inpaint_processed_mask.%04d.png"
-    patch_pattern = root / "inpaint_patch.%04d.png"
+    (source_pattern, mask_pattern, model_mask_pattern, output_pattern,
+     processed_mask_pattern, patch_pattern) = _cache_patterns(node)
     source_writer = _inside(node, "KyvenInpaintSourceWrite")
     model_mask_writer = _inside(node, "KyvenInpaintModelMaskWrite")
     combined = _inside(node, "KyvenInpaintCombined") is not None

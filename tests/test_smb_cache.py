@@ -581,6 +581,123 @@ def test_network_input_refresh_never_exposes_partial_pixels(share, monkeypatch):
     assert target.read_bytes() == b"rendered" and Path(writer["file"].value()) == target
 
 
+def test_native_input_batches_overlap_transfers_and_reuse_verified_frames(share, monkeypatch):
+    from types import SimpleNamespace
+
+    from kyven_nuke import node as host
+    from test_input_cache import Knob, Node
+
+    from kyven import hashing
+
+    class Writer(dict):
+        __hash__ = object.__hash__
+
+    node, writer = Node(), Writer(file=Knob("original"))
+    pattern = share / "_kyven_work" / "source" / "source.%04d.tif"
+    setup = Mock(return_value=[(writer, pattern)])
+    monkeypatch.setattr(input_cache, "_patterns", setup)
+    monkeypatch.setattr(host, "_set_status", Mock())
+    task = Mock()
+    task.isCancelled.return_value = False
+    calls, hooks, uploads = [], [], []
+    release = threading.Event()
+    started = threading.Event()
+    current = 42
+
+    def frame(value=None):
+        nonlocal current
+        if value is not None:
+            current = value
+        return current
+
+    def render(writers, ranges):
+        assert threading.current_thread() is threading.main_thread()
+        assert writers == [writer]
+        (first, last, step), = ranges
+        calls.append((first, last))
+        if first == 17:
+            assert started.wait(5)
+            release.set()
+        for number in range(first, last + 1, step):
+            frame(number)
+            path = Path(writer["file"].value() % number)
+            assert not path.is_relative_to(share)
+            path.write_bytes(f"pixels {number}".encode())
+            hooks[0]()
+
+    nuke = SimpleNamespace(ProgressTask=lambda _: task, executeMultiple=render, frame=frame,
+                           thisNode=lambda: writer, addAfterFrameRender=hooks.append,
+                           removeAfterFrameRender=hooks.remove)
+    copy = atomic_io.shutil.copyfile
+
+    def transfer(src, dst):
+        assert threading.current_thread() is not threading.main_thread()
+        assert dst.parent == pattern.parent and dst.suffix == ".tmp"
+        uploads.append(src.name)
+        if src.name == "source.0001.tif" and not started.is_set():
+            started.set()
+            assert release.wait(5), "transfer blocked the next native render"
+            raise disconnected(64)
+        return copy(src, dst)
+
+    monkeypatch.setattr(atomic_io.shutil, "copyfile", transfer)
+    assert input_cache.prepare_range(nuke, node, 1, 33)
+    assert setup.call_count == 1
+    assert calls == [(1, 16), (17, 32), (33, 33)]
+    assert len(uploads) == 34 and uploads.count("source.0001.tif") == 2
+    assert any("WinError 64" in call.args[0] for call in task.setMessage.call_args_list)
+    assert not hooks and frame() == 42 and writer["file"].value() == "original"
+    assert not list(pattern.parent.glob(".kyven-*"))
+
+    uploads.clear()
+    calls.clear()
+    hash_reads = Mock(wraps=hashing._hash)
+    monkeypatch.setattr(hashing, "_hash", hash_reads)
+    assert input_cache.prepare_range(nuke, node, 1, 33)
+    assert not calls and not uploads
+    if hashing.file_version(pattern.parent / "source.0001.tif") is not None:
+        hash_reads.assert_not_called()
+    assert input_cache.prepare_range(nuke, node, 1, 33, refresh=True)
+    assert len(calls) == 3 and not uploads  # Re-render, skip byte-identical SMB replacements.
+    calls.clear()
+    damaged = pattern.parent / "source.0012.tif"
+    damaged.write_bytes(b"damage")
+    assert input_cache.prepare_range(nuke, node, 1, 33)
+    assert calls == [(12, 12)] and uploads == [damaged.name]
+    assert damaged.read_bytes() == b"pixels 12"
+
+
+def test_smb_batch_failed_replacement_preserves_old_frame_and_indexes_successes(share, tmp_path, monkeypatch):
+    from test_input_cache import Node
+
+    node = Node()
+    records = []
+    for frame in range(4):
+        target = share / f"source.{frame}.tif"
+        target.write_bytes(b"previous")
+        source = tmp_path / target.name
+        source.write_bytes(b"rendered")
+        records.append((source, target, frame, input_cache._state(node, frame)))
+    broken = records[2][1]
+    replace = os.replace
+
+    def fail_one(src, dst):
+        if dst == broken:
+            raise disconnected(59)
+        return replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_one)
+        with pytest.raises(OSError):
+            input_cache.publish_batch(records)
+    assert broken.read_bytes() == b"previous"
+    assert not input_cache.ready(node, broken, 2)
+    assert all(input_cache.ready(node, path, frame) for _, path, frame, _ in records if path != broken)
+    input_cache.publish_batch(records)
+    assert all(input_cache.ready(node, path, frame) for _, path, frame, _ in records)
+    assert not list(share.rglob(".kyven-*"))
+
+
 def test_video_recovery_preserves_numeric_order_and_skips_propagation(share, monkeypatch):
     from test_video_segment import ThresholdVideoProvider
 

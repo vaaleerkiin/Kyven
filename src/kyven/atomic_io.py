@@ -12,6 +12,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -68,6 +69,34 @@ def check_cancelled() -> None:
     check = _check.get()
     if check is not None:
         check()
+
+
+def parallel_files(path: Path, function: Callable, items: list) -> Iterator:
+    """Bound independent SMB I/O. Only propagate cancellation and retry reporting."""
+    if len(items) < 2 or not is_windows_share(path):
+        for item in items:
+            check_cancelled()
+            yield function(item)
+        return
+    cancel, report = _check.get(), _progress.get()
+
+    def run(item):
+        with io_context(check_cancelled=cancel, progress=report):
+            check_cancelled()
+            return function(item)
+
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="kyven-transfer") as pool:
+        for index in range(0, len(items), 4):
+            check_cancelled()
+            futures = [pool.submit(run, item) for item in items[index:index + 4]]
+            wait(futures)
+            # Report all successful siblings before stopping on the first failure.
+            for future in futures:
+                if future.exception() is None:
+                    yield future.result()
+            for future in futures:
+                if future.exception() is not None:
+                    future.result()
 
 
 def _wait(delay: float) -> None:
@@ -210,14 +239,14 @@ def temporary_directory(parent: Path, prefix: str) -> Iterator[Path]:
         cleanup(folder, tree=True)
 
 
-def _digest(path: Path) -> str:
+def _digest(path: Path, *, remember: bool = False) -> str:
     from kyven.hashing import file_sha256
 
-    return file_sha256(path)
+    return file_sha256(path, remember=remember)
 
 
-def verify(path: Path, expected: str) -> None:
-    if _digest(path) != expected:
+def verify(path: Path, expected: str, *, remember: bool = False) -> None:
+    if _digest(path, remember=remember) != expected:
         raise IncompleteTransfer(f"Checksum mismatch for {path}")
 
 
@@ -250,7 +279,9 @@ def replace_with_retry(temporary: Path, output: Path, attempts: int = 20, *,
         # Even the last attempt may have succeeded on the server.
         if not disconnected or file_exists(temporary):
             raise
-    retry_share_io(verify, output, expected, action="verify replacement")
+    # Always read the final file. The next Cache Frames can reuse this exact
+    # digest if the file ID, size, last write and change times still match.
+    retry_share_io(verify, output, expected, remember=True, action="verify replacement")
 
 
 def _flush(path: Path) -> None:

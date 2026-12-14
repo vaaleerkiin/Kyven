@@ -87,6 +87,7 @@ def adapter_context(request, tmp_path, monkeypatch):
     if kind == "segment":
         monkeypatch.setattr(segment, "_has_prompts", lambda node: True)
         monkeypatch.setattr(segment, "_range_cancelled", lambda name: False)
+        monkeypatch.setattr(segment, "_cache_patterns", lambda node: patterns()[:3])
         monkeypatch.setattr(segment, "_cache_paths", lambda node, frame:
                             tuple(Path(str(p) % frame) for p in patterns()[:3]))
         monkeypatch.setattr(segment, "_video_cache_paths", lambda node, first, last:

@@ -16,6 +16,7 @@ from kyven.atomic_io import (
     ensure_directory,
     file_exists,
     is_windows_share,
+    parallel_files,
     replace_with_retry,
     retry_share_io,
 )
@@ -41,13 +42,13 @@ def batch() -> Iterator[None]:
 @contextmanager
 def _connection(path: Path, create: bool = False) -> Iterator[sqlite3.Connection | None]:
     database = work_root(path) / "inputs.sqlite3"
-    if not create and not file_exists(database):
-        yield None
-        return
     connections = _active.get()
     existing = connections.get(database) if connections is not None else None
     if existing is not None:
         yield existing
+        return
+    if not create and not file_exists(database):
+        yield None
         return
     ensure_directory(database.parent)
     connection = sqlite3.connect(database, timeout=10)
@@ -124,12 +125,59 @@ def read(path: Path) -> dict | None:
     return _run(path, "read", operation)
 
 
+def _groups(paths) -> Iterator[list[Path]]:
+    groups: dict[Path, list[Path]] = {}
+    for path in paths:
+        groups.setdefault(work_root(path), []).append(path)
+    yield from groups.values()
+
+
+def read_many(paths: list[Path]) -> dict[Path, dict]:
+    """Read a range in bounded queries without holding SQLite locks while hashing media."""
+    def select(connection, keys, rows):
+        placeholders = ",".join("?" for _ in keys)
+        query = f"SELECT path, record FROM inputs WHERE path IN ({placeholders})"
+        for key, data in connection.execute(query, tuple(keys)):
+            try:
+                rows[keys[key]] = json.loads(data)
+            except (TypeError, ValueError):
+                continue  # One malformed receipt only invalidates that frame.
+
+    records = {}
+    for group in _groups(paths):
+        def operation(group=group):
+            rows = {}
+            with _connection(group[0]) as connection:
+                if connection is None:
+                    return rows
+                for start in range(0, len(group), 256):
+                    keys = {str(path.absolute()): path for path in group[start:start + 256]}
+                    select(connection, keys, rows)
+                    # Most Nuke paths are already canonical. Resolve aliases on a miss only.
+                    aliases = {str(retry_share_io(p.resolve)): p for p in keys.values() if p not in rows}
+                    if aliases:
+                        select(connection, aliases, rows)
+            return rows
+        records.update(_run(group[0], "read", operation))
+    return records
+
+
+def write_many(records: dict[Path, dict]) -> None:
+    """One rollback journal and commit per root for a batch of verified frames."""
+    def encode(path):
+        return str(retry_share_io(path.resolve)), json.dumps(records[path], sort_keys=True)
+
+    for group in _groups(records):
+        rows = list(parallel_files(group[0], encode, group))
+
+        def operation(path=group[0], rows=rows):
+            with _connection(path, create=True) as connection, connection:
+                connection.executemany("INSERT OR REPLACE INTO inputs VALUES (?, ?)", rows)
+        _run(group[0], "write", operation)
+
+
 def write(path: Path, record: dict) -> None:
-    def operation():
-        with _connection(path, create=True) as connection, connection:
-            connection.execute("INSERT OR REPLACE INTO inputs VALUES (?, ?)",
-                               (str(path.resolve()), json.dumps(record, sort_keys=True)))
-    _run(path, "write", operation)
+    write_many({path: record})
 
 
 def forget(path: Path) -> None:

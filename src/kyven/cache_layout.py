@@ -24,6 +24,7 @@ from kyven.atomic_io import (
     is_windows_share,
     local_temp,
     native_path,
+    parallel_files,
     remove_file,
     replace_with_retry,
     retry_share_io,
@@ -32,7 +33,7 @@ from kyven.atomic_io import (
     transient_error,
     write_atomic,
 )
-from kyven.hashing import file_sha256
+from kyven.hashing import cached_file_sha256, file_sha256
 
 WAITING_FOR_READ = "Waiting for Nuke to release the cached frame: "
 _LOG = logging.getLogger(__name__)
@@ -151,11 +152,11 @@ class _Change:
     committed: bool = False
 
 
-def _backup(change: _Change) -> None:
+def _backup(change: _Change, *, snapshot: bool = False) -> None:
     target = change.target
     if not file_exists(target):
         return
-    change.original = file_sha256(target)
+    change.original = cached_file_sha256(target) if snapshot else file_sha256(target)
     backup = sibling(target)
     change.backup = backup
 
@@ -205,10 +206,11 @@ def _rollback(applied: list[_Change]) -> None:
                 change.backup = None
 
 
-def _commit(staged: list[_Change], on_locked: Callable[[Path], None] | None) -> None:
+def _commit(staged: list[_Change], on_locked: Callable[[Path], None] | None, *,
+            snapshot: bool = False) -> None:
     for change in staged:
         check_io()
-        _backup(change)
+        _backup(change, snapshot=snapshot)
     applied = []
     try:
         for change in staged:
@@ -261,12 +263,65 @@ def publish_files(copies: list[tuple[Path, Path]], *,
             with _publication_lock(root):
                 _commit(staged, on_locked)
         finally:
-            # Bound cleanup even for a disconnected share with thousands of frames.
-            for change in staged:
-                if not change.committed and not cleanup(change.incoming):
-                    break
-                if change.backup is not None and not cleanup(change.backup):
-                    break
+            _discard(staged)
+
+
+def _discard(staged: list[_Change]) -> None:
+    # Bound cleanup even for a disconnected share with thousands of frames.
+    for change in staged:
+        if not change.committed and not cleanup(change.incoming):
+            break
+        if change.backup is not None and not cleanup(change.backup):
+            break
+
+
+def publish_inputs(sources: dict[Path, Path]) -> Iterator[tuple[Path, str]]:
+    """Prepare independent input snapshots in parallel, then share one writer lock.
+
+    Unlike a sequence result, each input has its own receipt and rollback boundary.
+    Do not hold the version lock during rendering, upload or the initial read-back.
+    """
+    groups: dict[Path, list[Path]] = {}
+    for target, source in sources.items():
+        if is_windows_share(target):
+            groups.setdefault(work_root(target), []).append(target)
+        else:
+            digest = file_sha256(source)
+            copy_atomic(source, target, digest)
+            yield target, digest
+
+    def stage(target):
+        source = sources[target]
+        digest = file_sha256(source)
+        if file_exists(target) and cached_file_sha256(target) == digest:
+            return target, digest, None
+        change = _Change(sibling(target), target, digest)
+        try:
+            copy_verified(source, change.incoming, digest)
+        except BaseException:
+            cleanup(change.incoming)
+            raise
+        return target, digest, change
+
+    def commit(change):
+        _commit([change], None, snapshot=True)
+        return change.target, change.digest
+
+    for root, targets in groups.items():
+        for directory in {root, *(target.parent for target in targets)}:
+            ensure_directory(directory)
+        staged = []
+        try:
+            for target, digest, change in parallel_files(root, stage, targets):
+                if change is None:
+                    yield target, digest
+                else:
+                    staged.append(change)
+            if staged:
+                with _publication_lock(root):
+                    yield from parallel_files(root, commit, staged)
+        finally:
+            _discard(staged)
 
 
 def copy_atomic(source: Path, destination: Path, expected: str | None = None) -> None:

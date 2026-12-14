@@ -73,6 +73,26 @@ def test_parallel_writes_keep_independent_frame_receipts(tmp_path):
     assert not list(tmp_path.rglob('*.corrupt-*'))
 
 
+def test_range_receipts_use_one_commit_and_one_query_per_root(tmp_path, monkeypatch):
+    log = []
+    connect = sqlite3.connect
+
+    def trace(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(log.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", trace)
+    records = {tmp_path / shot / "_kyven_work" / "source" / f"{n:04d}.tif": {"frame": n}
+               for shot in ("a", "b") for n in range(32)}
+    with input_index.batch():
+        input_index.write_many(records)
+        assert input_index.read_many(list(records)) == records
+    assert log.count("COMMIT") == 2
+    assert sum(sql.startswith("SELECT ") for sql in log) == 2
+    assert input_index.read(next(iter(records))) == {"frame": 0}
+
+
 @pytest.mark.parametrize('message', ['database is locked', 'attempt to write a readonly database',
                                     'disk I/O error'])
 def test_lock_and_io_errors_do_not_quarantine_valid_database(tmp_path, monkeypatch, message):

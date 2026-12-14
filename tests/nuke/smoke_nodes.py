@@ -249,8 +249,10 @@ def run():
                                      root / "mask.0001.png", 1)
     check("Segment sends the selected resolution for a frame", single["process_resolution"] == 768)
     node._set_correction_frames(segment, {2})
-    with patch.object(nuke, "thisNode", return_value=segment), patch.object(node.threading, "Thread") as start:
+    # Keep the native Write identity visible to the after-frame completion hook.
+    with patch.object(node.threading, "Thread") as start:
         segment["process_range"].execute()
+    assert start.called, segment["kyven_status"].value()
     tracking = start.call_args.kwargs["args"][1]
     check("Tracking uses the same resolution", tracking["process_resolution"] == 768)
     check("Segment sends key and correction points to tracking",

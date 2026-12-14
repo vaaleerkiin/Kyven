@@ -20,7 +20,10 @@ from kyven.atomic_io import file_exists, retry_share_io, write_atomic
 from kyven.cache_layout import scratch_root
 from kyven_nuke import cache_io, cache_reads, frame_range
 
-from . import config, input_cache
+from . import (
+    config,
+    input_cache,  # noqa: F401 - existing tracking scripts call tracking_node.input_cache
+)
 from .branding import add_node_branding, compact_header, title_markup
 from .color_management import set_data_io, set_interchange_color_io
 from .knob_tools import suspend_callbacks
@@ -1152,30 +1155,20 @@ def resize_viewer_box(node, kind, row=None):
 
 def _cache_sequence(node, index, writer, folder, frames, progress, *, refresh=False,
                     start=0, end=26):
-    if _track_input(node, index) is None:
+    from .input_range import render_patterns
+
+    if not frames or _track_input(node, index) is None:
         return []
-    cache_io.mkdir(folder)
-    original = writer["file"].value()
-    paths = []
+    pattern = folder / "%06d.tif"
+    legacy = {}
     try:
         with input_index.batch(), cache_io.session(progress.setMessage, progress.isCancelled):
-            for step, frame in enumerate(frames):
-                _check_cancel(progress)
-                path = folder / f"{frame:06d}.tif"
-                write = refresh or not input_cache.ready(node, path, frame)
-                if not refresh and not cache_io.run(path, file_exists, path):
-                    legacy = path.with_suffix(".png")
-                    if cache_io.run(legacy, file_exists, legacy) and input_cache.ready(node, legacy, frame):
-                        path, write = legacy, False
-                action = "Caching" if write else "Reusing"
-                progress.setMessage(f"{action} {folder.name} | frame {frame} | {step + 1}/{len(frames)}")
-                if write:
-                    input_cache.export_input(nuke, node, writer, frame, path, refresh=True)
-                progress.setProgress(int(start + (end - start) * (step + 1) / len(frames)))
-                paths.append(str(path))
-    finally:
-        writer["file"].setValue(original)
-    return paths
+            if not render_patterns(nuke, node, [(writer, pattern)], frames, refresh, None, progress,
+                                   legacy_png=legacy, start=start, end=end):
+                raise Cancelled
+    except cache_io.Cancelled as exc:
+        raise Cancelled from exc
+    return [str(legacy.get(frame, folder / f"{frame:06d}.tif")) for frame in frames]
 
 
 def _xy_at(knob, frame):

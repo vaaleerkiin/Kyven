@@ -1,6 +1,7 @@
 """Run SMB calls on an I/O thread. Nuke, Qt and progress tasks stay on the host thread."""
 from __future__ import annotations
 
+import os
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -12,7 +13,13 @@ from queue import SimpleQueue
 from typing import TypeVar
 
 from kyven import input_index
-from kyven.atomic_io import ensure_directory, io_context, is_windows_share, retry_share_io
+from kyven.atomic_io import (
+    ensure_directory,
+    io_context,
+    is_windows_share,
+    native_path,
+    retry_share_io,
+)
 
 _T = TypeVar("_T")
 _active: ContextVar[tuple | None] = ContextVar("nuke_cache_io", default=None)
@@ -77,6 +84,15 @@ def run(path: Path, function: Callable[..., _T], /, *args, **kwargs) -> _T:
 
         with session(report, lambda: task is not None and task.isCancelled()):
             return run(path, function, *args, **kwargs)
+    return submit(path, function, *args, **kwargs)()
+
+
+def submit(path: Path, function: Callable[..., _T], /, *args, **kwargs) -> Callable[[], _T]:
+    """Return a join function. The caller must join before deleting its scratch files."""
+    active = _active.get()
+    if active is None or not is_windows_share(path):
+        result = function(*args, **kwargs)
+        return lambda: result
     pool, report, cancelled = active
     stop = threading.Event()
     messages: SimpleQueue[str] = SimpleQueue()
@@ -90,16 +106,31 @@ def run(path: Path, function: Callable[..., _T], /, *args, **kwargs) -> _T:
             return function(*args, **kwargs)
 
     future = pool.submit(execute)
-    while True:
-        wait((future,), timeout=.04)
-        if not future.done():
-            _events()
-            if cancelled():
-                stop.set()
-        while not messages.empty():
-            report(messages.get())
-        if future.done():
-            return future.result()
+
+    def join():
+        while True:
+            wait((future,), timeout=.04)
+            if not future.done():
+                _events()
+                if cancelled():
+                    stop.set()
+            while not messages.empty():
+                report(messages.get())
+            if future.done():
+                return future.result()
+
+    return join
+
+
+def entries(directory: Path) -> list[Path]:
+    """Read directory names in one pass, without per-child network stat calls."""
+    def scan():
+        with os.scandir(native_path(directory)) as children:
+            return [directory / child.name for child in children]
+    try:
+        return run(directory, retry_share_io, scan, action="list cache directory", path=directory)
+    except FileNotFoundError:
+        return []
 
 
 def mkdir(path: Path) -> None:

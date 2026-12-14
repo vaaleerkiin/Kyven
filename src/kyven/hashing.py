@@ -34,32 +34,36 @@ def file_version(path: Path) -> _FileVersion | None:
 
 def _file_version(path: Path) -> _FileVersion | None:
     """Include file identity and metadata change time even when a writer preserves mtime."""
+    with native_path(path).open("rb") as stream:
+        return _handle_version(stream)
+
+
+def _handle_version(stream) -> _FileVersion | None:
+    stat = os.fstat(stream.fileno())
+    if not stat.st_ino:
+        return None
+    changed = stat.st_ctime_ns
     if os.name == "nt":
-        # Path.stat().st_ctime can be creation time on Windows. Query ChangeTime
-        # from the same open handle as the file ID, size and last-write time.
-        with native_path(path).open("rb") as stream:
-            stat = os.fstat(stream.fileno())
-            info = _FileBasicInfo()
-            handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
-            if not ctypes.windll.kernel32.GetFileInformationByHandleEx(
-                handle, 0, ctypes.byref(info), ctypes.sizeof(info),
-            ) or not info.change:
-                return None
-            changed = info.change
-    else:
-        stat = path.stat()
-        changed = stat.st_ctime_ns
+        # Windows st_ctime can be creation time. Use ChangeTime from the same handle.
+        info = _FileBasicInfo()
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
+        if not ctypes.windll.kernel32.GetFileInformationByHandleEx(
+            handle, 0, ctypes.byref(info), ctypes.sizeof(info),
+        ) or not info.change:
+            return None
+        changed = info.change
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, changed
 
 
-def file_sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
-    return retry_share_io(_hash, path, chunk_size, action="read SHA-256")
+def file_sha256(path: Path, chunk_size: int = 1024 * 1024, *, remember: bool = False) -> str:
+    return retry_share_io(_hash, path, chunk_size, remember, action="read SHA-256")
 
 
-def _hash(path: Path, chunk_size: int) -> str:
+def _hash(path: Path, chunk_size: int, remember: bool) -> str:
     digest = hashlib.sha256()
     with native_path(path).open("rb") as stream:
-        size = os.fstat(stream.fileno()).st_size
+        version = _handle_version(stream) if remember else None
+        size = version[2] if version else os.fstat(stream.fileno()).st_size
         received = 0
         for chunk in iter(lambda: stream.read(chunk_size), b""):
             check_cancelled()
@@ -67,26 +71,35 @@ def _hash(path: Path, chunk_size: int) -> str:
             received += len(chunk)
         if received != size:
             raise IncompleteTransfer(f"Read {received} of {size} bytes from {path}")
+        if version is not None:
+            if _handle_version(stream) != version:
+                raise IncompleteTransfer(f"File changed while verifying: {path}")
+            _remember(str(path.absolute()), version, digest.hexdigest())
     return digest.hexdigest()
 
 
 def cached_file_sha256(path: Path) -> str:
     """Reuse a digest only when the filesystem supplies a matching file version."""
 
-    resolved = retry_share_io(path.resolve)
-    key = str(resolved)
-    version = file_version(resolved)
+    # The handle identifies the actual file even through an alias. Resolving each
+    # path first would incur a separate SMB lookup on every cache hit.
+    key = str(path.absolute())
+    version = file_version(path)
     if version is None:
-        return file_sha256(resolved)
+        return file_sha256(path)
     with _cache_lock:
         cached = _file_cache.get(key)
     if cached is not None and cached[0] == version:
         return cached[1]
-    digest = file_sha256(resolved)
-    if file_version(resolved) != version:
-        raise OSError(f"File changed while hashing: {resolved}")
+    digest = file_sha256(path)
+    if file_version(path) != version:
+        raise OSError(f"File changed while hashing: {path}")
+    _remember(key, version, digest)
+    return digest
+
+
+def _remember(key: str, version: _FileVersion, digest: str) -> None:
     with _cache_lock:
         if key not in _file_cache and len(_file_cache) >= 4096:
             _file_cache.pop(next(iter(_file_cache)))
         _file_cache[key] = (version, digest)
-    return digest
