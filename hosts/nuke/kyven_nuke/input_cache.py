@@ -18,7 +18,7 @@ from kyven.atomic_io import (
     temporary_directory,
 )
 from kyven.cache_layout import publish_inputs, scratch_root
-from kyven.hashing import cached_file_sha256
+from kyven.hashing import cached_file_sha256, remember_verified, verified_version
 from kyven_nuke import cache_io, frame_range
 from kyven_nuke.knob_tools import suspend_callbacks
 
@@ -29,7 +29,16 @@ def _receipt(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".input.json")
 
 
-def _state(node: Any, frame: int) -> dict:
+def project_state(node: Any) -> dict:
+    nuke = sys.modules.get("nuke")
+    if "kyven_kind" in node.knobs() and nuke is not None and hasattr(nuke, "root"):
+        from kyven_nuke.project_color import project_io_available, project_rgb
+        return {"project_rgb": list(project_rgb(nuke) or ()) if project_io_available(nuke)
+                else ["unavailable"]}
+    return {}
+
+
+def _state(node: Any, frame: int, project: dict | None = None) -> dict:
     # Inpaint exports a processed model mask; these edits invalidate that input snapshot.
     names = ("mask_grow", "mask_threshold", "invert_mask", "preprocess_mask", "input_colorspace",
              "in_colorspace", "generate_trimap")
@@ -37,11 +46,7 @@ def _state(node: Any, frame: int) -> dict:
     knobs = node.knobs()
     kind = node["kyven_kind"].value() if "kyven_kind" in knobs else None
     state = {name: _knob_value_at(node[name], frame) for name in names if name in knobs}
-    nuke = sys.modules.get("nuke")
-    if "kyven_kind" in knobs and nuke is not None and hasattr(nuke, "root"):
-        from kyven_nuke.project_color import project_io_available, project_rgb
-        state["project_rgb"] = (list(project_rgb(nuke) or ()) if project_io_available(nuke)
-                                else ["unavailable"])
+    state.update(project_state(node) if project is None else project)
     if "fill_is_mage" in knobs and node["fill_is_mage"].value():
         # Hidden legacy model-mask controls have no effect on Mage exports.
         state.update(mask_grow=0, mask_threshold=0, preprocess_mask=True)
@@ -71,12 +76,36 @@ def _state(node: Any, frame: int) -> dict:
     return state
 
 
-def _snapshot_state(node: Any, frame: int, path: Path) -> dict:
-    state = _state(node, frame)
+def _snapshot_state(node: Any, frame: int, path: Path, project: dict | None = None) -> dict:
+    state = _state(node, frame) if project is None else _state(node, frame, project)
     if "ltx_source" in state and path.name.startswith("crop-alpha."):
         mask = node.input(1)
         state["ltx_mask"] = mask.fullName() if mask is not None else None
     return state
+
+
+def _stamp(version: tuple, digest: str) -> str:
+    return hashlib.sha256(json.dumps([version, digest]).encode()).hexdigest()
+
+
+def receipt_for(path: Path, frame: int, state: dict, digest: str) -> dict:
+    receipt = {"frame": frame, "state": state, "sha256": digest}
+    version = verified_version(path, digest)
+    if version is not None and all(version):
+        receipt["verified_version"] = _stamp(version, digest)
+    return receipt
+
+
+def matches_inventory(path: Path, receipt: dict | None, version: tuple | None) -> bool:
+    if not version or not isinstance(receipt, dict) or type(receipt.get("frame")) is not int:
+        return False
+    digest = receipt.get("sha256")
+    if not isinstance(digest, str) or len(digest) != 64 or digest == _EMPTY_DIGEST:
+        return False
+    if receipt.get("verified_version") != _stamp(version, digest):
+        return False
+    remember_verified(path, version, digest)
+    return True
 
 
 def _verified_receipt(path: Path, receipts: dict | None = None) -> dict | None:
@@ -106,6 +135,19 @@ def invalidate(path: Path) -> None:
     cache_io.run(path, forget)
 
 
+def invalidate_many(paths: list[Path]) -> None:
+    def forget() -> None:
+        with io_context():
+            input_index.forget_many(paths)
+            present = {p for parent in {path.parent for path in paths} for p in cache_io.entries(parent)}
+            for path in paths:
+                if _receipt(path) in present:
+                    remove_file(_receipt(path))
+
+    if paths:
+        cache_io.run(paths[0], forget)
+
+
 def publish_input(node: Any, output: Path, path: Path, frame: int) -> None:
     record = (output, path, frame, _snapshot_state(node, frame, path))
     cache_io.run(path, publish_batch, [record])
@@ -121,7 +163,7 @@ def publish_batch(records: list) -> None:
     completed = {}
     try:
         for path, digest in publish_inputs(sources):
-            completed[path] = {**details[path], "sha256": digest}
+            completed[path] = receipt_for(path, digest=digest, **details[path])
     finally:
         # A cancellation must not strand verified frames between rename and receipt.
         # Finish only this bounded index transaction, then honour the cancellation.

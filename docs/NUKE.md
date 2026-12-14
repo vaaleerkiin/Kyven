@@ -232,10 +232,16 @@ adds only new frames. SAM2 gets a temporary view using local hard links where su
 For SMB inputs it uses verified copies in local scratch. Verified older range JPEGs can be adopted without
 rendering again. New paths replace older PNG/mask exports without deleting previous files.
 
-Inpaint model-mask setting changes invalidate prepared snapshots. Nuke renders up to 16 frames
-at a time. On SMB, Kyven can transfer one batch while Nuke renders the next. Up to four files
-transfer concurrently. **Refresh Frames** still evaluates the upstream graph, even when Kyven
-can skip replacing byte-identical files on the share. Keep enough temporary space for two batches.
+Inpaint model-mask setting changes invalidate prepared snapshots. Nuke renders each contiguous
+range of missing inputs in one pass. Each completed file enters the transfer queue immediately.
+On SMB, up to four workers publish and verify individual files while Nuke renders. At most eight
+files can be in flight, plus the current render and temporary encoding buffers. **Refresh Frames**
+still evaluates the upstream graph, even when Kyven can skip replacing byte-identical files.
+
+On Windows shares that supply stable file IDs and change times, **Cache Frames** compares a
+directory listing with the verified input records. This also works after restarting Nuke.
+Older records may need one full SHA-256 check. If a file changed or its identity is unavailable,
+Kyven checks the file individually. The selected cache folder remains authoritative.
 
 Kyven records only verified files in the input inventory. After cancellation, click **Cache Frames**
 to reuse completed inputs. If you interrupted an upstream edit refresh, run **Refresh Frames** on the

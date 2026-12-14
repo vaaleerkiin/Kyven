@@ -581,7 +581,7 @@ def test_network_input_refresh_never_exposes_partial_pixels(share, monkeypatch):
     assert target.read_bytes() == b"rendered" and Path(writer["file"].value()) == target
 
 
-def test_native_input_batches_overlap_transfers_and_reuse_verified_frames(share, monkeypatch):
+def test_native_input_stream_transfers_immediately_and_reuses_verified_frames(share, monkeypatch):
     from types import SimpleNamespace
 
     from kyven_nuke import node as host
@@ -615,10 +615,10 @@ def test_native_input_batches_overlap_transfers_and_reuse_verified_frames(share,
         assert writers == [writer]
         (first, last, step), = ranges
         calls.append((first, last))
-        if first == 17:
-            assert started.wait(5)
-            release.set()
         for number in range(first, last + 1, step):
+            if number == 2:
+                assert started.wait(5), "the first frame waited for more renders"
+                release.set()
             frame(number)
             path = Path(writer["file"].value() % number)
             assert not path.is_relative_to(share)
@@ -643,7 +643,7 @@ def test_native_input_batches_overlap_transfers_and_reuse_verified_frames(share,
     monkeypatch.setattr(atomic_io.shutil, "copyfile", transfer)
     assert input_cache.prepare_range(nuke, node, 1, 33)
     assert setup.call_count == 1
-    assert calls == [(1, 16), (17, 32), (33, 33)]
+    assert calls == [(1, 33)]
     assert len(uploads) == 34 and uploads.count("source.0001.tif") == 2
     assert any("WinError 64" in call.args[0] for call in task.setMessage.call_args_list)
     assert not hooks and frame() == 42 and writer["file"].value() == "original"
@@ -651,6 +651,8 @@ def test_native_input_batches_overlap_transfers_and_reuse_verified_frames(share,
 
     uploads.clear()
     calls.clear()
+    if os.name == "nt":
+        hashing._file_cache.clear()  # A new session has only the persisted receipts.
     hash_reads = Mock(wraps=hashing._hash)
     monkeypatch.setattr(hashing, "_hash", hash_reads)
     assert input_cache.prepare_range(nuke, node, 1, 33)
@@ -658,7 +660,7 @@ def test_native_input_batches_overlap_transfers_and_reuse_verified_frames(share,
     if hashing.file_version(pattern.parent / "source.0001.tif") is not None:
         hash_reads.assert_not_called()
     assert input_cache.prepare_range(nuke, node, 1, 33, refresh=True)
-    assert len(calls) == 3 and not uploads  # Re-render, skip byte-identical SMB replacements.
+    assert calls == [(1, 33)] and not uploads  # Re-render, skip byte-identical SMB replacements.
     calls.clear()
     damaged = pattern.parent / "source.0012.tif"
     damaged.write_bytes(b"damage")
@@ -678,6 +680,139 @@ def test_native_input_batches_overlap_transfers_and_reuse_verified_frames(share,
     assert input_cache.ready(node, pattern.parent / "source.0001.tif", 1)
     second = pattern.parent / "source.0002.tif"
     assert second.read_bytes() == b"pixels 2" and not input_cache.ready(node, second, 2)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory information")
+def test_smb_inventory_multiple_pages_unicode_and_fallback(share, monkeypatch):
+    from kyven_nuke import input_range
+
+    from kyven import hashing, windows_inventory
+
+    files = [share / f"Тест 烟 {'a' * 40}.{number:04}.tif" for number in range(384)]
+    for path in files:
+        path.write_bytes(b"frame")
+    (share / "subdirectory").mkdir()
+    versions = input_range._inventory(share)
+    assert versions[share / "subdirectory"] is None
+    assert all(versions[path] == hashing.file_version(path) for path in files)
+    # An appliance can support listing but reject FileIdBothDirectoryInfo.
+    read = Mock(side_effect=[disconnected(59), disconnected(50)])
+    monkeypatch.setattr(windows_inventory, "directory_versions", read)
+    assert input_range._inventory(share) == dict.fromkeys(versions)
+    assert read.call_count == 2
+    read.side_effect = disconnected(5)
+    with pytest.raises(OSError):
+        input_range._inventory(share)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows change time and persisted identity")
+def test_old_inputs_get_verified_once_and_detect_same_size_damage_after_restart(share, monkeypatch):
+    from kyven_nuke import input_range
+
+    from kyven import hashing
+
+    path = share / "source.0012.tif"
+    path.write_bytes(b"pixels")
+    before = path.stat()
+    old = {"frame": 12, "state": {}, "sha256": file_sha256(path)}
+    input_index.write(path, old)
+    read = Mock(wraps=hashing._hash)
+    monkeypatch.setattr(hashing, "_hash", read)
+
+    def reopen():
+        hashing._file_cache.clear()
+        return input_range._verified([path], input_range._inventory(share))[path]
+
+    upgraded = reopen()
+    assert upgraded["verified_version"] and read.call_count == 1
+    assert input_index.read(path) == upgraded
+    assert reopen() == upgraded and read.call_count == 1
+    path.write_bytes(b"damage")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert reopen() is None and read.call_count == 2
+    assert input_index.read(path) == upgraded
+
+
+def test_old_receipt_upgrade_cannot_replace_a_concurrent_refresh(share):
+    path = share / "source.0012.tif"
+    old = {"frame": 12, "state": {}, "sha256": "a" * 64}
+    new = dict(old, sha256="b" * 64)
+    input_index.write(path, new)
+    input_index.write_many({path: dict(old, verified_version="old")}, previous={path: old})
+    assert input_index.read(path) == new
+
+
+def test_input_stream_can_finish_later_files_before_first_and_preserve_successes(share, tmp_path, monkeypatch):
+    from kyven_nuke.input_stream import InputStream
+
+    cache_layout.work_root(share / "source.tif").mkdir()
+    release = threading.Event()
+    last_done = threading.Event()
+    publish = cache_layout.InputPublisher.publish
+    targets = [share / f"source.{frame}.tif" for frame in range(12)]
+
+    def stalled(self, source, target):
+        if target == targets[0]:
+            assert release.wait(5)
+            raise OSError("first file failed")
+        digest = publish(self, source, target)
+        if target == targets[-1]:
+            last_done.set()
+        return digest
+
+    monkeypatch.setattr(cache_layout.InputPublisher, "publish", stalled)
+    with (cache_io.session(lambda _: None, lambda: False), pytest.raises(OSError, match="first file"),
+          InputStream(targets[0], 2, lambda: False, lambda _: None).running() as stream):
+        for frame, target in enumerate(targets):
+            source = tmp_path / target.name
+            source.write_bytes(b"pixels")
+            stream.send(source, target, frame, {}, None)
+            assert len(stream.pending) <= 4
+        assert last_done.wait(5)
+        release.set()
+    assert input_index.read(targets[0]) is None
+    assert all(input_index.read(path)["frame"] == n for n, path in enumerate(targets[1:], 1))
+    assert not list(share.rglob(".kyven-*"))
+
+
+def test_stream_cancel_during_retry_keeps_confirmed_frames_and_previous_pixels(share, tmp_path, monkeypatch):
+    from kyven_nuke.input_stream import InputStream
+
+    first, second = share / "first.tif", share / "second.tif"
+    cache_layout.work_root(first).mkdir()
+    second.write_bytes(b"previous")
+    stop = threading.Event()
+    copy = atomic_io.shutil.copyfile
+
+    def interrupt(src, dst):
+        if src.name == second.name:
+            dst.write_bytes(b"partial")
+            raise disconnected(121)
+        return copy(src, dst)
+
+    def report(message):
+        assert threading.current_thread() is threading.main_thread()
+        assert "WinError 121" in message and second.name in message
+        stop.set()
+
+    def backoff(delay):
+        assert stop.wait(5)
+        for _ in range(100):
+            atomic_io.check_cancelled()
+            threading.Event().wait(.01)
+        pytest.fail("the stream did not forward cancellation")
+
+    monkeypatch.setattr(atomic_io.shutil, "copyfile", interrupt)
+    monkeypatch.setattr(atomic_io, "_wait", backoff)
+    with (cache_io.session(report, stop.is_set), pytest.raises(cache_io.Cancelled),
+          InputStream(first, 1, stop.is_set, lambda _: None).running() as stream):
+        for frame, path in enumerate([first, second]):
+            source = tmp_path / path.name
+            source.write_bytes(b"new")
+            stream.send(source, path, frame, {}, None)
+    assert first.read_bytes() == b"new" and input_index.read(first)["frame"] == 0
+    assert second.read_bytes() == b"previous" and input_index.read(second) is None
+    assert not list(share.rglob(".kyven-*"))
 
 
 def test_smb_batch_failed_replacement_preserves_old_frame_and_indexes_successes(share, tmp_path, monkeypatch):

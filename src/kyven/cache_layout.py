@@ -6,8 +6,9 @@ import hashlib
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -275,53 +276,67 @@ def _discard(staged: list[_Change]) -> None:
             break
 
 
-def publish_inputs(sources: dict[Path, Path]) -> Iterator[tuple[Path, str]]:
-    """Prepare independent input snapshots in parallel, then share one writer lock.
+class InputPublisher:
+    """Publish distinct input files independently. Share the lock only during overlapping commits."""
 
-    Unlike a sequence result, each input has its own receipt and rollback boundary.
-    Do not hold the version lock during rendering, upload or the initial read-back.
-    """
-    groups: dict[Path, list[Path]] = {}
-    for target, source in sources.items():
-        if is_windows_share(target):
-            groups.setdefault(work_root(target), []).append(target)
-        else:
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: dict[Path, tuple[ExitStack, int]] = {}
+
+    @contextmanager
+    def _committing(self, root: Path) -> Iterator[None]:
+        with self._guard:
+            if root not in self._locks:
+                stack = ExitStack()
+                stack.enter_context(_publication_lock(root))
+                self._locks[root] = stack, 0
+            stack, count = self._locks[root]
+            self._locks[root] = stack, count + 1
+        try:
+            yield
+        finally:
+            with self._guard:
+                stack, count = self._locks[root]
+                if count == 1:
+                    del self._locks[root]
+                    stack.close()
+                else:
+                    self._locks[root] = stack, count - 1
+
+    def publish(self, source: Path, target: Path) -> str:
+        """Caller prepares the destination directories once before starting workers."""
+        if not is_windows_share(target):
             digest = file_sha256(source)
             copy_atomic(source, target, digest)
-            yield target, digest
-
-    def stage(target):
-        source = sources[target]
+            return digest
         digest = file_sha256(source)
         if file_exists(target) and cached_file_sha256(target) == digest:
-            return target, digest, None
+            return digest
         change = _Change(sibling(target), target, digest)
         try:
             copy_verified(source, change.incoming, digest)
-        except BaseException:
-            cleanup(change.incoming)
-            raise
-        return target, digest, change
-
-    def commit(change):
-        _commit([change], None, snapshot=True)
-        return change.target, change.digest
-
-    for root, targets in groups.items():
-        for directory in {root, *(target.parent for target in targets)}:
-            ensure_directory(directory)
-        staged = []
-        try:
-            for target, digest, change in parallel_files(root, stage, targets):
-                if change is None:
-                    yield target, digest
-                else:
-                    staged.append(change)
-            if staged:
-                with _publication_lock(root):
-                    yield from parallel_files(root, commit, staged)
+            with self._committing(work_root(target)):
+                _commit([change], None, snapshot=True)
+            return digest
         finally:
-            _discard(staged)
+            _discard([change])
+
+
+def publish_inputs(sources: dict[Path, Path]) -> Iterator[tuple[Path, str]]:
+    """Each input has its own receipt and rollback boundary."""
+    groups: dict[Path, list[Path]] = {}
+    publisher = InputPublisher()
+
+    def publish(target):
+        return target, publisher.publish(sources[target], target)
+
+    for target in sources:
+        groups.setdefault(work_root(target), []).append(target)
+    for root, targets in groups.items():
+        if is_windows_share(root):
+            for directory in {root, *(target.parent for target in targets)}:
+                ensure_directory(directory)
+        yield from parallel_files(root, publish, targets)
 
 
 def copy_atomic(source: Path, destination: Path, expected: str | None = None) -> None:

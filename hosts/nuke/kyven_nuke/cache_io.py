@@ -66,6 +66,12 @@ def _events() -> None:
     QCoreApplication.processEvents()
 
 
+def report_retry(message: str) -> None:
+    active = _active.get()
+    if active is not None:
+        active[1](message)
+
+
 def run(path: Path, function: Callable[..., _T], /, *args, **kwargs) -> _T:
     """Wait cooperatively for filesystem work, including Windows' own blocking calls."""
     if not is_windows_share(path) or threading.current_thread() is not threading.main_thread():

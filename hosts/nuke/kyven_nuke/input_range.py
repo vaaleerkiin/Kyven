@@ -1,37 +1,85 @@
-"""Plan sparse input updates, then render short native Nuke ranges."""
+"""Plan sparse updates and stream completed frames from native Nuke renders."""
 from __future__ import annotations
 
 import os
-from concurrent.futures import ThreadPoolExecutor
+import time
 from contextlib import ExitStack
-from itertools import groupby, islice
+from itertools import groupby
 
 from kyven import input_index
-from kyven.atomic_io import parallel_files, remove_file, temporary_directory
-from kyven.cache_layout import scratch_root
+from kyven.atomic_io import parallel_files, remove_file, retry_share_io, temporary_directory
+from kyven.cache_layout import scratch_root, work_root
+from kyven.hashing import file_sha256, verified_version
 from kyven_nuke import cache_io, input_cache
 from kyven_nuke.color_management import configure_source_exports
+from kyven_nuke.input_stream import InputStream
 from kyven_nuke.node import _set_status
 from kyven_nuke.project_color import project_io_available
 
 
-def _verified(paths):
+def _inventory(folder):
+    if os.name == "nt" and cache_io.is_windows_share(folder):
+        from kyven.windows_inventory import directory_versions
+
+        def scan():
+            try:
+                return directory_versions(folder)
+            except OSError as exc:
+                # Some appliances only support ordinary directory information.
+                if getattr(exc, "winerror", None) not in (1, 50, 87, 120, 124):
+                    raise
+            except ValueError:
+                pass
+            return None
+
+        try:
+            versions = retry_share_io(scan, path=folder, action="list input identities")
+        except FileNotFoundError:
+            return {}
+        if versions is not None:
+            return versions
+    return dict.fromkeys(cache_io.entries(folder))
+
+
+def _verified(paths, present):
     if not paths:
         return {}
     receipts = input_index.read_many(paths)
 
     def check(path):
+        old = receipts.get(path)
+        if (present[path] and isinstance(old, dict) and type(old.get("frame")) is int
+                and isinstance(old.get("sha256"), str) and len(old["sha256"]) == 64):
+            try:
+                # Upgrade old receipts only after verifying the file contents.
+                digest = old["sha256"]
+                if verified_version(path, digest) != present[path] and file_sha256(path, remember=True) != digest:
+                    return path, None
+                if verified_version(path, digest) == present[path]:
+                    return path, dict(old, verified_version=input_cache._stamp(present[path], digest))
+            except FileNotFoundError:
+                return path, None
         return path, input_cache._verified_receipt(path, receipts)
 
-    return dict(parallel_files(paths[0], check, paths))
+    verified = {p: receipts[p] for p in paths
+                if input_cache.matches_inventory(p, receipts.get(p), present[p])}
+    remaining = [path for path in paths if path not in verified]
+    upgrades = {}
+    for path, receipt in parallel_files(paths[0], check, remaining):
+        verified[path] = receipt
+        if receipt and path in receipts and receipt != receipts[path]:
+            upgrades[path] = receipt
+    if upgrades:
+        input_index.write_many(upgrades, previous=receipts)
+    return verified
 
 
-def _missing(node, pairs, present, receipts, old_folders, legacy_png):
+def _missing(node, pairs, present, receipts, old_folders, legacy_png, project):
     missing = []
     for index, (frame, path) in enumerate(pairs):
         receipt = receipts.get(path)
         if (receipt and receipt["frame"] == frame
-                and receipt.get("state") == input_cache._snapshot_state(node, frame, path)):
+                and receipt.get("state") == input_cache._snapshot_state(node, frame, path, project)):
             continue
         if legacy_png is not None and path not in present:
             legacy = path.with_suffix(".png")
@@ -46,11 +94,11 @@ def _missing(node, pairs, present, receipts, old_folders, legacy_png):
     return tuple(missing)
 
 
-def _plan(node, patterns, frames, stopped, progress, legacy_png):
+def _plan(node, patterns, frames, stopped, progress, legacy_png, project):
     parent = patterns[0][1].parent
-    present = set()
+    present = {}
     for folder in {path.parent for _, path in patterns}:
-        present.update(cache_io.entries(folder))
+        present.update(cache_io.run(folder, _inventory, folder))
     old_folders = []
     if parent.name == "tracking_pool":
         old_folders = [p for p in cache_io.entries(parent.parent)
@@ -65,11 +113,11 @@ def _plan(node, patterns, frames, stopped, progress, legacy_png):
         groups = [[(frame, path.with_name(path.name % frame)) for _, path in patterns]
                   for frame in batch]
         paths = [path for group in groups for _, path in group if path in present]
-        receipts = cache_io.run(parent, _verified, paths)
+        receipts = cache_io.run(parent, _verified, paths, present)
         for group in groups:
             if stopped():
                 return None
-            pending.append(_missing(node, group, present, receipts, old_folders, legacy_png))
+            pending.append(_missing(node, group, present, receipts, old_folders, legacy_png, project))
     return pending
 
 
@@ -100,33 +148,49 @@ def _qt_png(width, height):
     return encode
 
 
-def _batches(frames, pending):
-    for missing, run in groupby(zip(frames, pending), key=lambda row: row[1]):
+def _runs(frames, pending):
+    def key(item):
+        index, (frame, missing) = item
+        return frame - index, missing
+
+    for (_, missing), run in groupby(enumerate(zip(frames, pending)), key=key):
         if missing:
-            while batch := list(islice(run, 16)):
-                yield missing, range(batch[0][0], batch[-1][0] + 1)
+            first = next(run)[1][0]
+            yield missing, range(first, first + 1 + sum(1 for _ in run))
 
 
-def _publish(transfers, encoder, pool):
-    if encoder:
-        outputs = [output for output, *_ in transfers if output.name.startswith("source.")]
-        list(pool.map(encoder, (p.with_suffix(".tif") for p in outputs), outputs))
-    input_cache.publish_batch(transfers)
-    for output, *_ in transfers:
-        remove_file(output)
-
-
-def _render(nuke, node, patterns, missing, frames, publish):
+def _render(nuke, node, patterns, missing, frames, send, refresh):
     from kyven_nuke import dlss_node
 
     writers = {patterns[i][0]: i for i in missing}
-    records = [(frame, i) for frame in frames for i in missing]
     finished = set()
+    failure = None
 
     def frame_finished():
+        nonlocal failure
         writer = nuke.thisNode()
-        if writer in writers:
-            finished.add((int(nuke.frame()), writers[writer]))
+        if failure is not None or writer not in writers:
+            return
+        frame, index = int(nuke.frame()), writers[writer]
+        if frame not in frames or (frame, index) in finished:
+            return
+        try:
+            send(frame, index)
+            finished.add((frame, index))
+        except Exception as exc:
+            # Nuke may swallow or translate callback exceptions. Stop rendering
+            # and propagate the original transfer error after leaving the hook.
+            failure = exc
+            if hasattr(nuke, "cancel"):
+                nuke.cancel()
+            raise
+
+    def unfinished():
+        for frame in frames:
+            for index in missing:
+                if (frame, index) not in finished:
+                    pattern = patterns[index][1]
+                    yield pattern.with_name(pattern.name % frame)
 
     nuke.addAfterFrameRender(frame_finished)
     try:
@@ -135,20 +199,17 @@ def _render(nuke, node, patterns, missing, frames, publish):
                 lambda current: nuke.executeMultiple(list(writers), [(frames.start, frames.stop - 1, 1)]))(node)
         finally:
             nuke.removeAfterFrameRender(frame_finished)
-        if not finished.issuperset(records):
-            frame, index = min(set(records) - finished)
-            raise RuntimeError(f"Nuke did not finish writing {patterns[index][1].name % frame}")
+        if len(finished) != len(frames) * len(missing):
+            raise RuntimeError(f"Nuke did not finish writing {next(unfinished()).name}")
     except Exception:
-        # A cancelled native render can leave a partly written file. Accept only
-        # frames whose writer called its after-frame hook.
-        publish([record for record in records if record in finished])
-        # A Refresh means upstream pixels changed. Never reuse stale recipes
-        # for frames whose refresh was cancelled. Leave their bytes untouched.
-        for frame, i in set(records) - finished:
-            pattern = patterns[i][1]
-            input_cache.invalidate(pattern.with_name(pattern.name % frame))
+        if failure is not None and not isinstance(failure, cache_io.Cancelled):
+            raise failure
+        if refresh:
+            # Never reuse stale recipes after an interrupted upstream refresh.
+            input_cache.invalidate_many(list(unfinished()))
+        if failure is not None:
+            raise failure
         raise
-    publish(records)
 
 
 def prepare(nuke, node, first, last, refresh, cancelled, progress=None):
@@ -180,8 +241,9 @@ def render_patterns(nuke, node, patterns, frames, refresh, cancelled, progress, 
 
     if stopped():
         return cancel()
+    project = input_cache.project_state(node)
     pending = ([tuple(range(len(patterns)))] * len(frames) if refresh
-               else _plan(node, patterns, frames, stopped, progress, legacy_png))
+               else _plan(node, patterns, frames, stopped, progress, legacy_png, project))
     if pending is None or stopped():
         return cancel()
     if not any(pending):
@@ -216,13 +278,15 @@ def render_patterns(nuke, node, patterns, frames, refresh, cancelled, progress, 
                         writer["file"].setValue(previous)
             return True
         with temporary_directory(scratch_root(patterns[0][1]), ".inputs-") as stage, ExitStack() as restore:
-            pool = None
+            destination = patterns[0][1]
+            workers = 4 if cache_io.is_windows_share(destination) else 0
+            if workers:
+                for root in {work_root(path) for _, path in patterns}:
+                    cache_io.mkdir(root)
             if encoder:
-                # Bound full-size image buffers on large plates. Only Qt's file
-                # codecs run on these threads. All Nuke operations stay on the main thread.
+                # Bound full-size image buffers on large plates.
                 frame_bytes = max(1, source.width() * source.height() * 8)
                 workers = min(4, os.cpu_count() or 1, max(1, (128 << 20) // frame_bytes))
-                pool = restore.enter_context(ThreadPoolExecutor(max_workers=workers))
             for i, (writer, pattern) in enumerate(patterns):
                 file_knob = writer["file"]
                 original = file_knob.value()
@@ -239,53 +303,39 @@ def render_patterns(nuke, node, patterns, frames, refresh, cancelled, progress, 
                     writer["compression"].setValue("none")
                     target = target.with_suffix(".tif")
                 file_knob.setValue(target.as_posix())
-            # At most one transfer overlaps the next native render. Always drain it
-            # before restoring the writers, closing the encoder pool or deleting stage.
-            previous = None
 
-            def flush():
-                nonlocal previous
-                if previous is not None:
-                    join, label = previous
-                    previous = None
-                    try:
-                        if progress is not None:
-                            progress.setMessage(label)
-                    finally:
-                        join()
+            total = sum(map(len, pending))
+            last_update = 0
 
-            def publish(records):
-                nonlocal previous
-                flush()
-                if not records:
-                    return
-                transfers = []
-                for frame, i in records:
-                    pattern = patterns[i][1]
-                    path = pattern.with_name(pattern.name % frame)
-                    state = input_cache._snapshot_state(node, frame, path)
-                    transfers.append((stage / path.name, path, frame, state))
-                label = f"Saving and verifying frames {records[0][0]}–{records[-1][0]}"
-                previous = cache_io.submit(patterns[0][1], _publish, transfers, encoder, pool), label
+            def update(saved):
+                nonlocal last_update
+                if progress is not None and time.monotonic() - last_update > .1:
+                    last_update = time.monotonic()
+                    progress.setMessage(f"Saved and verified {saved}/{total} inputs")
+                    progress.setProgress(round(start + (end - start) * saved / total))
 
-            restore.callback(flush)
-            for missing, batch in _batches(frames, pending):
-                if stopped():
-                    return cancel()
-                message = f"Caching frames {batch.start}–{batch.stop - 1}"
-                if progress is not None:
-                    progress.setMessage(message)
-                status(message)
-                try:
-                    _render(nuke, node, patterns, missing, batch, publish)
-                except (RuntimeError, ValueError) as exc:
-                    if stopped() or "cancel" in str(exc).lower():
+            def send(frame, index):
+                pattern = patterns[index][1]
+                path = pattern.with_name(pattern.name % frame)
+                state = input_cache._snapshot_state(node, frame, path, project)
+                stream.send(stage / path.name, path, frame, state, encoder if index == 0 else None)
+
+            with InputStream(destination, workers, stopped, update).running() as stream:
+                for missing, run in _runs(frames, pending):
+                    if stopped():
                         return cancel()
-                    raise
-                if progress is not None:
-                    fraction = (batch.stop - frames[0]) / len(frames)
-                    progress.setProgress(round(start + .95 * (end - start) * fraction))
-            flush()
+                    message = f"Caching frames {run.start}–{run.stop - 1}"
+                    if progress is not None:
+                        progress.setMessage(message)
+                    status(message)
+                    try:
+                        _render(nuke, node, patterns, missing, run, send, refresh)
+                    except (RuntimeError, ValueError) as exc:
+                        if stopped() or "cancel" in str(exc).lower():
+                            return cancel()
+                        raise
+            if stopped():
+                return cancel()
             if progress is not None:
                 progress.setProgress(round(end))
         return True

@@ -16,7 +16,6 @@ from kyven.atomic_io import (
     ensure_directory,
     file_exists,
     is_windows_share,
-    parallel_files,
     replace_with_retry,
     retry_share_io,
 )
@@ -132,6 +131,13 @@ def _groups(paths) -> Iterator[list[Path]]:
     yield from groups.values()
 
 
+def _keys(paths: list[Path]) -> dict[Path, str]:
+    # Resolve a mapped drive / UNC alias once per directory. Input writers
+    # create regular files with the exact frame names from their patterns.
+    parents = {p: retry_share_io(p.resolve) for p in {path.parent for path in paths}}
+    return {path: str(parents[path.parent] / path.name) for path in paths}
+
+
 def read_many(paths: list[Path]) -> dict[Path, dict]:
     """Read a range in bounded queries without holding SQLite locks while hashing media."""
     def select(connection, keys, rows):
@@ -154,7 +160,11 @@ def read_many(paths: list[Path]) -> dict[Path, dict]:
                     keys = {str(path.absolute()): path for path in group[start:start + 256]}
                     select(connection, keys, rows)
                     # Most Nuke paths are already canonical. Resolve aliases on a miss only.
-                    aliases = {str(retry_share_io(p.resolve)): p for p in keys.values() if p not in rows}
+                    missing = [p for p in keys.values() if p not in rows]
+                    aliases = {key: p for p, key in _keys(missing).items() if key not in keys}
+                    if aliases:
+                        select(connection, aliases, rows)
+                    aliases = {str(retry_share_io(p.resolve)): p for p in missing if p not in rows}
                     if aliases:
                         select(connection, aliases, rows)
             return rows
@@ -162,17 +172,26 @@ def read_many(paths: list[Path]) -> dict[Path, dict]:
     return records
 
 
-def write_many(records: dict[Path, dict]) -> None:
+def write_many(records: dict[Path, dict], *, previous: dict[Path, dict] | None = None) -> None:
     """One rollback journal and commit per root for a batch of verified frames."""
-    def encode(path):
-        return str(retry_share_io(path.resolve)), json.dumps(records[path], sort_keys=True)
-
     for group in _groups(records):
-        rows = list(parallel_files(group[0], encode, group))
+        keys = _keys(group) if len(group) > 1 else {group[0]: str(retry_share_io(group[0].resolve))}
+        rows = []
+        for path, key in keys.items():
+            record = json.dumps(records[path], sort_keys=True)
+            if previous is None:
+                rows.append((key, record))
+            else:
+                # Never clobber another client's refresh while adding identity
+                # stamps to old receipts after successful byte verification.
+                rows.append((record, key, json.dumps(previous[path], sort_keys=True)))
 
         def operation(path=group[0], rows=rows):
             with _connection(path, create=True) as connection, connection:
-                connection.executemany("INSERT OR REPLACE INTO inputs VALUES (?, ?)", rows)
+                if previous is None:
+                    connection.executemany("INSERT OR REPLACE INTO inputs VALUES (?, ?)", rows)
+                else:
+                    connection.executemany("UPDATE inputs SET record=? WHERE path=? AND record=?", rows)
         _run(group[0], "write", operation)
 
 
@@ -181,9 +200,18 @@ def write(path: Path, record: dict) -> None:
 
 
 def forget(path: Path) -> None:
-    def operation():
-        with _connection(path) as connection:
-            if connection is not None:
-                with connection:
-                    connection.execute("DELETE FROM inputs WHERE path=?", (str(path.resolve()),))
-    _run(path, "forget", operation)
+    forget_many([path])
+
+
+def forget_many(paths: list[Path]) -> None:
+    """Invalidate interrupted refreshes in one transaction per root."""
+    for group in _groups(paths):
+        keys = ([(str(retry_share_io(group[0].resolve)),)] if len(group) == 1
+                else [(key,) for key in _keys(group).values()])
+
+        def operation(path=group[0], keys=keys):
+            with _connection(path) as connection:
+                if connection is not None:
+                    with connection:
+                        connection.executemany("DELETE FROM inputs WHERE path=?", keys)
+        _run(group[0], "forget", operation)

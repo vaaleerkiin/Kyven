@@ -103,3 +103,15 @@ def _remember(key: str, version: _FileVersion, digest: str) -> None:
         if key not in _file_cache and len(_file_cache) >= 4096:
             _file_cache.pop(next(iter(_file_cache)))
         _file_cache[key] = (version, digest)
+
+
+def verified_version(path: Path, digest: str) -> _FileVersion | None:
+    """Only return an identity observed while reading these exact bytes."""
+    with _cache_lock:
+        entry = _file_cache.get(str(path.absolute()))
+    return entry[0] if entry is not None and entry[1] == digest else None
+
+
+def remember_verified(path: Path, version: _FileVersion, digest: str) -> None:
+    """Restore a matching verified input receipt. Later reads still check the file handle."""
+    _remember(str(path.absolute()), version, digest)
