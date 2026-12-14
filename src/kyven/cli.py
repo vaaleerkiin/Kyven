@@ -27,6 +27,7 @@ from kyven.segment.models import (
     SegmentRequest,
 )
 from kyven.segment.service import SegmentService
+from kyven.segment_resolution import DEFAULT_RESOLUTION, RESOLUTIONS
 
 
 def _point(value: str) -> PointPrompt:
@@ -85,6 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=tuple(profile.value for profile in ExecutionProfile),
     )
     segment.add_argument("--point", action="append", default=[], type=_point)
+    segment.add_argument("--process-resolution", type=int, choices=RESOLUTIONS, default=DEFAULT_RESOLUTION,
+                         help="SAM 2 input size in pixels. The output keeps the source dimensions.")
     segment.add_argument("--box", type=_box)
     segment.add_argument("--single-mask", action="store_true")
 
@@ -295,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
                 box=args.box,
                 provider_id=args.model,
                 profile=ExecutionProfile(args.profile),
+                process_resolution=args.process_resolution,
                 multimask_output=not args.single_mask,
             )
             result = SegmentService(registry).run(request)

@@ -211,6 +211,13 @@ def run():
           inpaint.node('KyvenInpaintMaskChannel').sample('rgba.red', 5, 5) == 1)
 
     segment = node.create_segment_node()
+    check('Segment defaults to the standard SAM resolution',
+          segment['process_resolution'].value() == 'Auto' and node._segment_resolution(segment) == 1024)
+    segment.removeKnob(segment['process_resolution'])
+    node.repair_segment_nodes()
+    check('old Segment gains the resolution menu on repair',
+          segment['process_resolution'].value() == 'Auto' and '2048' in segment['process_resolution'].values())
+    segment['process_resolution'].setValue('768')
     check('segment edge guide labels', 'Edge Guide' in segment['output_mode'].values())
     segment['output_mode'].setValues(['Source + Alpha', 'Alpha', 'Cutout', 'Source + Trimap', 'Trimap', 'Bypass'])
     segment['output_mode'].setValue('Trimap')
@@ -237,10 +244,15 @@ def run():
         knob.setValueAt(last_value, 2, 0)
     nuke.frame(1)
     segment["key_frame"].setValue(1)
+    root = Path(segment["cache_root"].value())
+    single = node._payload_for_paths(segment, source, root / "frame.jpg", root / "raw.0001.png",
+                                     root / "mask.0001.png", 1)
+    check("Segment sends the selected resolution for a frame", single["process_resolution"] == 768)
     node._set_correction_frames(segment, {2})
     with patch.object(nuke, "thisNode", return_value=segment), patch.object(node.threading, "Thread") as start:
         segment["process_range"].execute()
     tracking = start.call_args.kwargs["args"][1]
+    check("Tracking uses the same resolution", tracking["process_resolution"] == 768)
     check("Segment sends key and correction points to tracking",
           tracking["direction"] == "both" and
           [(c["frame"], c["points"][0]["x"]) for c in tracking["corrections"]] == [(1, 4), (2, 8)])
@@ -294,12 +306,14 @@ def run():
     identities = {current.name(): current['kyven_uuid'].value()
                   for current in (refine, inpaint, segment, dlss)}
     inpaint_name = inpaint.name()
+    segment_name = segment.name()
     script = Path(os.environ['KYVEN_NUKE_SMOKE_REPORT']).with_suffix('.nk')
     nuke.scriptSaveAs(str(script), overwrite=1)
     nuke.scriptClear()
     nuke.scriptOpen(str(script))
     node.repair_segment_nodes()
     dlss_node.repair_dlss_nodes()
+    check('Segment resolution survives reopen', nuke.toNode(segment_name)['process_resolution'].value() == '768')
     for name, identity in identities.items():
         check(f'{name} survives reopen', nuke.toNode(name)['kyven_uuid'].value() == identity)
     check('reopened inpaint colorspace link',

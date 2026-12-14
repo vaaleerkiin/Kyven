@@ -6,6 +6,8 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
+from kyven.segment_resolution import DEFAULT_RESOLUTION
+
 MODEL_IDS = (
     "sam2.1-tiny",
     "sam2.1-small",
@@ -86,6 +88,7 @@ def segment_payload(
     confidence_width: float = 1.0,
     model_index: int,
     profile: str,
+    process_resolution: int = DEFAULT_RESOLUTION,
     image_width: int,
     image_height: int,
     positive_points: Sequence[tuple[float, float]],
@@ -109,6 +112,7 @@ def segment_payload(
         "confidence_width": float(confidence_width),
         "model_id": MODEL_IDS[model_index],
         "profile": profile,
+        "process_resolution": process_resolution,
         "points": points,
         "box": None,
         "roi": roi_payload,
@@ -125,6 +129,7 @@ def segment_video_payload(
     raw_output_pattern: str | None = None,
     model_index: int,
     profile: str,
+    process_resolution: int = DEFAULT_RESOLUTION,
     image_width: int,
     image_height: int,
     positive_points: Sequence[tuple[float, float]],
@@ -150,6 +155,7 @@ def segment_video_payload(
         raw_output=None,
         model_index=model_index,
         profile=profile,
+        process_resolution=process_resolution,
         image_width=image_width,
         image_height=image_height,
         positive_points=positive_points,
@@ -180,6 +186,7 @@ def segment_video_payload(
         "raw_output_pattern": raw_output_pattern,
         "model_id": image_payload["model_id"],
         "profile": profile,
+        "process_resolution": image_payload["process_resolution"],
         "points": image_payload["points"],
         "box": None,
         "roi": None if animated_rois else image_payload["roi"],

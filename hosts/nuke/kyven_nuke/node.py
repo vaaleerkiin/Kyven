@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from kyven.atomic_io import file_exists, remove_file, replace_with_retry, retry_share_io
+from kyven.segment_resolution import DEFAULT_RESOLUTION, RESOLUTIONS
 from kyven_nuke import cache_io, config, frame_range
 from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.client import NukeKyvenClientError
@@ -1552,6 +1553,11 @@ def _has_prompts(node: Any) -> bool:
     return bool(node["positive_enabled"].value() or node["negative_enabled"].value())
 
 
+def _segment_resolution(node: Any) -> int:
+    value = node["process_resolution"].value() if "process_resolution" in node.knobs() else "Auto"
+    return DEFAULT_RESOLUTION if value == "Auto" else int(value)
+
+
 def _payload_for_paths(
     node: Any,
     source: Any,
@@ -1577,6 +1583,7 @@ def _payload_for_paths(
         ),
         model_index=int(node["model"].getValue()),
         profile=str(node["profile"].value()),
+        process_resolution=_segment_resolution(node),
         image_width=int(source.width()),
         image_height=int(source.height()),
         positive_points=_collect_points(node, "positive", frame),
@@ -2059,6 +2066,7 @@ def propagate_video(direction: str) -> None:
         raw_output_pattern=str(cache_io.resolve(raw_output_pattern)),
         model_index=int(node["model"].getValue()),
         profile=str(node["profile"].value()),
+        process_resolution=_segment_resolution(node),
         image_width=int(source.width()),
         image_height=int(source.height()),
         positive_points=positive_points,
@@ -2364,6 +2372,11 @@ def _restyle_node_ui(node: Any) -> None:
     """Apply current labels and section styling to new or upgraded nodes."""
     nuke = _nuke()
     add_node_branding(node, nuke)
+    if "process_resolution" not in node.knobs():
+        _add_knob(nuke, node, nuke.Enumeration_Knob(
+            "process_resolution", "Process Resolution", ["Auto", *map(str, RESOLUTIONS)],
+        ))
+        _place_knob_after(node, "process_resolution", "profile")
     _place_knob_after(node, "open_model_manager", "refresh_models")
     sections = {
         "model_section": "MODEL AND PERFORMANCE",

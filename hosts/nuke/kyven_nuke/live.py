@@ -41,6 +41,7 @@ def affects_live_result(knob_name: str, kind: str) -> bool:
         in {
             "model",
             "profile",
+            "process_resolution",
             "positive_enabled",
             "negative_enabled",
             "box_enabled",

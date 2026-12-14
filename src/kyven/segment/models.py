@@ -15,6 +15,7 @@ from numpy.typing import NDArray
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
 from kyven.media import validate_image_file, validate_output_paths
+from kyven.segment_resolution import DEFAULT_RESOLUTION, validate_resolution
 
 
 class PointLabel(str, Enum):
@@ -83,8 +84,10 @@ class SegmentRequest:
     logits_output: Path | None = None
     trimap_output: Path | None = None
     confidence_width: float = 1.0
+    process_resolution: int = DEFAULT_RESOLUTION
 
     def validate(self) -> None:
+        validate_resolution(self.process_resolution)
         validate_output_paths(
             (self.source,),
             (self.output, self.raw_output, self.logits_output, self.trimap_output),
@@ -107,7 +110,7 @@ class SegmentRequest:
     def canonical(self) -> dict[str, Any]:
         """Return fields that affect inference output, excluding destination path."""
 
-        return {
+        fields = {
             "points": [point.canonical() for point in self.points],
             "box": self.box.canonical() if self.box else None,
             "roi": self.roi.canonical() if self.roi else None,
@@ -117,6 +120,10 @@ class SegmentRequest:
             "fill_holes": self.fill_holes,
             "max_hole_area": self.max_hole_area,
         }
+        # Keep existing 1024-pixel results valid for old nodes and Auto.
+        if self.process_resolution != DEFAULT_RESOLUTION:
+            fields["process_resolution"] = self.process_resolution
+        return fields
 
     def cache_key(self, provider_version: str, model_checksum: str) -> str:
         """Build a deterministic key from source bytes and inference inputs."""

@@ -39,6 +39,7 @@ from kyven.segment.output import (
 from kyven.segment.postprocess import fill_enclosed_holes
 from kyven.segment.providers.registry import ProviderRegistry
 from kyven.segment.roi import expand_mask, resolve_region, translate_box, translate_points
+from kyven.segment_resolution import DEFAULT_RESOLUTION, validate_resolution
 
 
 class VideoDirection(str, Enum):
@@ -80,8 +81,10 @@ class VideoSegmentRequest:
     logits_output_pattern: Path | None = None
     trimap_output_pattern: Path | None = None
     confidence_width: float = 1.0
+    process_resolution: int = DEFAULT_RESOLUTION
 
     def validate(self) -> None:
+        validate_resolution(self.process_resolution)
         if not retry_share_io(self.frames_dir.is_dir):
             raise KyvenError(
                 code=ErrorCode.INVALID_REQUEST,
@@ -238,6 +241,8 @@ class VideoSegmentRequest:
             "provider_version": provider_version,
             "model_checksum": model_checksum,
         }
+        if self.process_resolution != DEFAULT_RESOLUTION:
+            payload["process_resolution"] = self.process_resolution
         if len(self.output_frames()) != self.last_frame - self.first_frame + 1:
             # Older directional manifests may include stale files from unrelated passes.
             payload["output_range_version"] = 1

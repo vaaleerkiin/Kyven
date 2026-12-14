@@ -49,6 +49,7 @@ from kyven.segment.video import (
     VideoSegmentRequest,
     VideoSegmentService,
 )
+from kyven.segment_resolution import DEFAULT_RESOLUTION
 
 
 def _input_version(path: Path) -> tuple[int, ...] | str:
@@ -265,6 +266,7 @@ class JobManager:
             roi=roi,
             provider_id=str(payload.get("model_id", "sam2.1-small")),
             profile=ExecutionProfile(str(payload.get("profile", "balanced"))),
+            process_resolution=payload.get("process_resolution", DEFAULT_RESOLUTION),
             multimask_output=bool(payload.get("multimask_output", True)),
             fill_holes=bool(payload.get("fill_holes", False)),
             max_hole_area=int(payload.get("max_hole_area", 2_048)),
@@ -358,6 +360,7 @@ class JobManager:
             rois=rois,
             provider_id=str(payload.get("model_id", "sam2.1-small")),
             profile=ExecutionProfile(str(payload.get("profile", "balanced"))),
+            process_resolution=payload.get("process_resolution", DEFAULT_RESOLUTION),
             offload_video_to_cpu=bool(payload.get("offload_video_to_cpu", True)),
             offload_state_to_cpu=bool(payload.get("offload_state_to_cpu", True)),
             fill_holes=bool(payload.get("fill_holes", False)),

@@ -39,8 +39,12 @@ the object across a sequence with SAM 2.
 5. Press **Process Current Frame**.
 6. Leave **Output Mode → Source + Alpha** for normal compositing, or choose **Alpha** to inspect the mask.
 
-The first run loads the selected SAM model. Later frames and jobs reuse the resident provider until
-another model family is selected or the server is stopped.
+**Process Resolution** sets the SAM 2 or HQ-SAM 2 input size for the whole frame or the selected
+ROI. **Auto** keeps the original 1024 px setting. Try 512 or 768 to reduce GPU memory use.
+Larger sizes can help with small objects. Check edges on a frame before tracking a range.
+The output matte and Edge Guide stay at Source resolution. Points and ROI coordinates stay in
+Source pixels. Changing this setting reuses the cached input images and loads the model at the
+new size on the next uncached job.
 
 Reopening a saved script updates the Segment tracking controls. To update a node in an open script, use **Kyven > Upgrade Selected Segment Node**. See [input preparation](NUKE.md#input-preparation-and-processing) for caching and upstream edits.
 
@@ -246,7 +250,8 @@ kyven segment \
   --models-dir models \
   --point 640,360,positive \
   --point 100,100,negative \
-  --profile balanced
+  --profile balanced \
+  --process-resolution 1024
 ```
 
 Box prompts use `--box X0,Y0,X1,Y1`. Device selection is `auto`, `cuda`, or `cpu`. On success the

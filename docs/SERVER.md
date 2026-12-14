@@ -94,6 +94,7 @@ optional private runtime; inference remains outside Nuke and does not use ComfyU
 | `source`, `output` | Absolute local paths |
 | `raw_output` | Optional unmodified SAM matte used for live post-process previews |
 | `model_id` | Stable model catalog identifier |
+| `process_resolution` | Optional SAM 2 input size for both Segment and Segment Video. Supported sizes are 256, 512, 768, 1024 (default), 1280, 1536 and 2048. Output dimensions follow Source. |
 | `profile` | `low_memory`, `balanced`, or `quality` |
 | `points` | Top-left-origin positive and negative point prompts |
 | `box` | Optional model prompt box |
@@ -181,7 +182,7 @@ It contains the deterministic cache key and result metadata. A repeated request 
 manifest and every required image/NPZ before returning a cache hit; missing or corrupt media forces
 a safe recalculation.
 
-The Nuke adapter and server use API version 65. `GET /v1/jobs/{id}` returns `progress`
+The Nuke adapter and server use API version 66. `GET /v1/jobs/{id}` returns `progress`
 (0.0-1.0) and `progress_message`. Segment video requests may include `rois`, with exactly one
 `{frame, x0, y0, x1, y1}` entry per range frame. The server crops inference inputs and restores
 returned masks to the original dimensions. Restart Nuke after updating Kyven so the adapter does not

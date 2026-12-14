@@ -44,6 +44,7 @@ COMMON = {
 }
 
 SEGMENT = {
+    "process_resolution": "SAM 2 input size for the frame or ROI, including video tracking. Auto uses 1024 px. Smaller sizes use less VRAM. Larger sizes can preserve finer edges. Masks stay at Source resolution.",
     "model": "Selects the SAM 2 segmentation model that turns your object points into a mask. Larger models generally need more memory and processing time. Start with the default and improve the prompts before switching models.",
     "positive_enabled": "Uses positive points to tell SAM which object to keep. Put points inside the subject; add another on a missed part rather than on its boundary.",
     "negative_enabled": "Uses negative points to tell SAM which areas to exclude. Enable and place points on unwanted background or another object that leaks into the mask.",

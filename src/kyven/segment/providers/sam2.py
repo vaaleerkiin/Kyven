@@ -23,6 +23,7 @@ from kyven.segment.models import (
     SegmentRequest,
 )
 from kyven.segment.providers.base import SegmentationProvider
+from kyven.segment_resolution import DEFAULT_RESOLUTION
 
 if TYPE_CHECKING:
     from kyven.segment.video import VideoSegmentRequest, VideoSegmentResult
@@ -84,6 +85,7 @@ class Sam2Provider(SegmentationProvider):
         self._minimum_vram_mb = minimum_vram_mb
         self._license_url = license_url
         self._resolved_device = "unresolved"
+        self._process_resolution = DEFAULT_RESOLUTION
         self._predictor: Any | None = None
         self._video_predictor: Any | None = None
         self._checkpoint_checksum: str | None = None
@@ -123,6 +125,14 @@ class Sam2Provider(SegmentationProvider):
         self._checkpoint_checksum = cached_file_sha256(self._checkpoint)
         return self._checkpoint_checksum
 
+    def _select_resolution(self, size: int) -> None:
+        if size == self._process_resolution:
+            return
+        # The encoder, prompt grid and video memory share one image size.
+        if self._predictor is not None or self._video_predictor is not None:
+            self._release_models()
+        self._process_resolution = size
+
     def _build_model(self, builder: Any) -> Any:
         """Build against Kyven's pinned configs; upstream HQ wheels omit their YAML files."""
         from hydra import initialize_config_dir
@@ -138,11 +148,18 @@ class Sam2Provider(SegmentationProvider):
                     config_dir=str(config_root),
                     job_name="kyven-sam2",
                 ):
-                    return builder(
+                    overrides = []
+                    if self._process_resolution != DEFAULT_RESOLUTION:
+                        overrides.append(f"model.image_size={self._process_resolution}")
+                    model = builder(
                         config_name,
                         str(self._checkpoint),
                         device=self._resolved_device,
+                        hydra_overrides_extra=overrides,
                     )
+                    if model.image_size != self._process_resolution:
+                        raise ValueError(f"SAM 2 did not apply Process Resolution {self._process_resolution}")
+                    return model
             finally:
                 GlobalHydra.instance().clear()
 
@@ -191,6 +208,12 @@ class Sam2Provider(SegmentationProvider):
             if not self._hq:
                 _make_standard_decoder_hq_predictor_compatible(model)
             self._predictor = SAM2ImagePredictor(model)
+            if self._process_resolution != DEFAULT_RESOLUTION:
+                # The pinned image predictor hardcodes grids for a 1024px input.
+                # Its transforms already use model.image_size, as does video.
+                self._predictor._bb_feat_sizes = [
+                    (model.image_size // stride,) * 2 for stride in (4, 8, 16)
+                ]
             self._calculate_checksum_if_present()
             return self._predictor
         except Exception as exc:
@@ -254,7 +277,8 @@ class Sam2Provider(SegmentationProvider):
     ) -> SegmentPrediction:
         request.validate()
         cancellation.raise_if_cancelled()
-        cancellation.report_progress(0.15, "Loading SAM 2 model")
+        self._select_resolution(request.process_resolution)
+        cancellation.report_progress(0.15, f"Loading SAM 2 at {request.process_resolution} px")
         predictor = self._load()
 
         image = np.array(Image.open(request.source).convert("RGB"), copy=True)
@@ -311,6 +335,7 @@ class Sam2Provider(SegmentationProvider):
                 "model_config": self._model_config,
                 "device": self._resolved_device,
                 "profile": request.profile.value,
+                "process_resolution": request.process_resolution,
             },
         )
 
@@ -324,7 +349,8 @@ class Sam2Provider(SegmentationProvider):
 
         request.validate()
         cancellation.raise_if_cancelled()
-        cancellation.report_progress(0.10, "Loading SAM 2 video model")
+        self._select_resolution(request.process_resolution)
+        cancellation.report_progress(0.10, f"Loading SAM 2 video at {request.process_resolution} px")
         predictor = self._load_video()
         try:
             import torch
@@ -474,6 +500,7 @@ class Sam2Provider(SegmentationProvider):
                 "model_config": self._model_config,
                 "device": self._resolved_device,
                 "offload_video_to_cpu": request.offload_video_to_cpu,
+                "process_resolution": request.process_resolution,
                 "offload_state_to_cpu": request.offload_state_to_cpu,
                 "correction_frames": [
                     correction.frame for correction in request.effective_corrections
