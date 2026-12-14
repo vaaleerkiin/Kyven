@@ -14,14 +14,15 @@ PROBE = (
     "reset_inherited_dll_directory(); "
     "import torch, cv2, scipy; from comfy_kitchen.tensor import QuantizedTensor, TensorWiseINT8Layout, AsymW4A8Int8Layout; "
     "from diffusers import AutoencoderKLFlux2; "
-    "from transformers import AutoModel, AutoTokenizer, Qwen3_5Model; "
-    "from LanPaint.lanpaint import LanPaint; "
-    "from lanpaint_pipeline.pipeline import LanPaintInpaintPipeline; "
+    "from transformers import AutoConfig, AutoTokenizer, Qwen3_5ForCausalLM; "
+    "from accelerate import init_empty_weights; from safetensors.torch import load_file; "
+    "from kyven.resources.generative_fill.anypaint_model import AnyPaintDiT; "
+    "from kyven.resources.generative_fill.anypaint_worker import Runtime; "
     "from importlib.metadata import version; "
     "assert version('diffusers') == '0.38.0'; "
     "assert version('transformers') == '5.12.1'; "
     "assert version('comfy-kitchen') == '0.2.41'; "
-    "print('MOSS Fill runtime ready:', torch.__version__)"
+    "print('MOSS AnyPaint runtime ready:', torch.__version__)"
 )
 
 
@@ -64,17 +65,13 @@ def main() -> None:
     subprocess.run([str(executable), "-m", "pip", "install", "--upgrade",
                     "--constraint", str(constraints),
                     "-r", str(root / "requirements/moss-fill.txt")], check=True)
-    # Only these archives bypass resolution: their upstream metadata contains a
-    # Git URL. All of their runtime dependencies are resolved by the first step.
-    subprocess.run([str(executable), "-m", "pip", "install", "--no-deps",
-                    "-r", str(root / "requirements/generative-fill-lanpaint.txt")], check=True)
     subprocess.run([str(executable), "-I", "-c", PROBE], check=True)
     if args.download_models:
         sys.path.insert(0, str(root / "src"))
         from kyven.models.catalog import ModelCatalog
-        ModelCatalog.builtin().download("moss-sft-int8-edit-lanpaint", Path(os.environ.get("KYVEN_MODELS_DIR", root / "models")).resolve(),
+        ModelCatalog.builtin().download("moss-anypaint-int8", Path(os.environ.get("KYVEN_MODELS_DIR", root / "models")).resolve(),
                                        progress=lambda n, total: print(f"{n}/{total}", flush=True))
-    print("MOSS Fill runtime is ready.")
+    print("MOSS AnyPaint runtime is ready.")
 
 
 if __name__ == "__main__":

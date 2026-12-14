@@ -98,7 +98,7 @@ def apply(node: Any) -> bool:
         take("kyven_title")
     if any(key in main for key in ("model", "ltx_model_manager", "tracking_model")):
         section("model_section", "MODEL")
-        take("model", "method", "tracking_model", "profile", "working_resolution", "processing_scale",
+        take("model", "fill_edit_area", "fill_operation", "method", "tracking_model", "profile", "working_resolution", "processing_scale",
              "process_resolution", "resolution_help", "planar_motion", "in_colorspace", "refresh_models",
              "open_model_manager", "ltx_model_manager", "tracking_manager", "install_fill_runtime",
              "processing_size", "model_help", "quality_mode", "refinement_steps", "refinement_strength",

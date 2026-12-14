@@ -111,7 +111,7 @@ function Select-Models {
         [pscustomobject]@{ Number = "10"; Id = "mematte-vitb-composition-1k"; Label = "MEMatte ViT-B"; Guidance = "quality high-resolution refinement, 8 GB+" },
         [pscustomobject]@{ Number = "12"; Id = "flux2-klein-4b-q4-lanpaint"; Label = "Generative Fill - Klein 4B Q4"; Guidance = "8 GB GPU / 32 GB RAM, optional runtime + 10.83 GB models" },
         [pscustomobject]@{ Number = "14"; Id = "mage-flow-edit-turbo-q6"; Label = "Generative Fill - Mage Edit Turbo Q6"; Guidance = "8 GB GPU / 32 GB RAM, 7.69 GB verified models and runtime" },
-        [pscustomobject]@{ Number = "13"; Id = "moss-sft-int8-edit-lanpaint"; Label = "Generative Fill - MOSS INT8 + Edit (Experimental)"; Guidance = "8 GB GPU / 32 GB RAM, 13.32 GB models; Edit weights license unresolved" },
+        [pscustomobject]@{ Number = "13"; Id = "moss-anypaint-int8"; Label = "Generative Fill - MOSS AnyPaint INT8"; Guidance = "Mask input, Apache-2.0 weights, 8 GB GPU / 32 GB RAM, 14.36 GB models" },
         [pscustomobject]@{ Number = "0"; Id = "none"; Label = "No model"; Guidance = "install runtime only" }
     )
 
@@ -164,7 +164,7 @@ function Resolve-RequestedModels([string[]]$RequestedModels) {
         "mematte-vitb-composition-1k",
         "flux2-klein-4b-q4-lanpaint",
         "mage-flow-edit-turbo-q6",
-        "moss-sft-int8-edit-lanpaint"
+        "moss-anypaint-int8"
     )
     if (-not $RequestedModels -or $RequestedModels.Count -eq 0) {
         return @(Select-Models)
@@ -289,11 +289,11 @@ try {
             Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "scripts\setup_generative_fill.py"))
         }
         if ($SelectedModel -eq "mage-flow-edit-turbo-q6") {
-            Write-Step "Installing the private Mage runtime"
+            Write-Step "Installing the native Generative Fill runtime"
             Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "scripts\setup_mage_fill.py"))
         }
-        if ($SelectedModel -eq "moss-sft-int8-edit-lanpaint") {
-            Write-Step "Installing the experimental private MOSS runtime (Edit weights license unresolved)"
+        if ($SelectedModel -eq "moss-anypaint-int8") {
+            Write-Step "Installing the private MOSS AnyPaint runtime"
             Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "scripts\setup_moss_fill.py"))
         }
         Write-Step "Downloading and verifying $SelectedModel"
@@ -342,7 +342,10 @@ Write-Host ""
 Write-Host "import nuke" -ForegroundColor White
 Write-Host "nuke.pluginAddPath(`"$PluginPath`")" -ForegroundColor White
 Write-Host ""
-if ($SelectedModels -contains "mage-flow-edit-turbo-q6") {
+if ($SelectedModels -contains "moss-anypaint-int8") {
+    Write-Host "Restart Nuke and choose Kyven > Generative Fill. Select MOSS AnyPaint INT8 and connect Roto to Mask."
+}
+elseif ($SelectedModels -contains "mage-flow-edit-turbo-q6") {
     Write-Host "Then restart Nuke and choose Kyven > Generative Fill. Select Mage-Flow Edit Turbo Q6."
 }
 else { Write-Host "Then restart Nuke and choose the required node under Kyven." }

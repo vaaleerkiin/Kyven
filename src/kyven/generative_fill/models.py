@@ -20,7 +20,9 @@ PROVIDER_ID = "flux2-klein-4b-q4-lanpaint"
 MOSS_PROVIDER_ID = "moss-sft-int8-edit-lanpaint"
 BASE_PROVIDER_ID = "flux2-klein-base-4b-q4-lanpaint"
 MAGE_PROVIDER_ID = "mage-flow-edit-turbo-q6"
-FILL_PROVIDERS = (PROVIDER_ID, MOSS_PROVIDER_ID, BASE_PROVIDER_ID, MAGE_PROVIDER_ID)
+ANYPAINT_PROVIDER_ID = "moss-anypaint-int8"
+NATIVE_FILL_PROVIDERS = (MAGE_PROVIDER_ID, ANYPAINT_PROVIDER_ID)
+FILL_PROVIDERS = (PROVIDER_ID, MOSS_PROVIDER_ID, BASE_PROVIDER_ID, *NATIVE_FILL_PROVIDERS)
 
 
 def _invalid(message: str) -> None:
@@ -58,9 +60,14 @@ class FillSettings:
     flux_detail_strength: float = .35
     flux_background_guide: bool = False
     mage_focus_small_additions: bool = False
+    mask_mode: str = "binary"
+    operation: str = "auto"
 
     def validate(self) -> None:
-        if not isinstance(self.prompt, str) or not self.prompt.strip() or len(self.prompt) > 16000:
+        if self.operation not in ("auto", "remove", "replace", "add", "modify"):
+            _invalid("Choose Auto, Remove, Replace, Add or Modify for the edit.")
+        if (not isinstance(self.prompt, str) or len(self.prompt) > 16000
+                or (not self.prompt.strip() and self.operation != "remove")):
             _invalid("Enter a prompt of 1 to 16000 characters.")
         for name, low, high in (
             ("mask_overlap", 0, 128),
@@ -95,6 +102,8 @@ class FillSettings:
             _invalid("Mage detail pass must be a boolean.")
         if type(self.mage_focus_small_additions) is not bool:
             _invalid("Mage small addition crop must be a boolean.")
+        if self.mask_mode not in ("binary", "alpha", "full_frame"):
+            _invalid("Sampling mask must be binary, alpha or full_frame.")
         if type(self.flux_detail_pass) is not bool:
             _invalid("FLUX detail pass must be a boolean.")
         if type(self.flux_background_guide) is not bool:
@@ -107,7 +116,12 @@ class FillSettings:
             _invalid("Boundary repair must be auto, neural, blend or off.")
 
     @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> FillSettings:
+    def from_payload(cls, payload: dict[str, Any], *, provider_id: str = "") -> FillSettings:
+        if provider_id == ANYPAINT_PROVIDER_ID:
+            payload = {"steps": 8, "mask_mode": "alpha", "mask_overlap": 0,
+                       "working_size": 512, "seamless_blend": "off", **payload}
+        elif provider_id in (MOSS_PROVIDER_ID, BASE_PROVIDER_ID):
+            payload = {"steps": 20, **payload}
         allowed = cls.__dataclass_fields__
         unknown = set(payload) - set(allowed)
         if unknown:
@@ -127,6 +141,15 @@ class GenerativeFillRequest(InpaintRequest):
     def validate(self) -> None:
         InpaintRequest.validate(self)
         self.fill.validate()
+        if self.provider_id == ANYPAINT_PROVIDER_ID:
+            if self.fill.mask_mode != "alpha":
+                _invalid("MOSS AnyPaint requires a connected Mask and alpha mode.")
+            if self.model_mask is not None or self.fill.blend_margin:
+                _invalid("MOSS AnyPaint uses one artist mask. Omit model_mask and blend_margin.")
+        elif self.fill.operation != "auto":
+            _invalid("Explicit edit operations require MOSS AnyPaint.")
+        if self.fill.mask_mode == "alpha" and self.provider_id not in NATIVE_FILL_PROVIDERS:
+            _invalid("Mask alpha requires MOSS AnyPaint or Mage-Flow Edit Turbo.")
         if self.provider_id != MAGE_PROVIDER_ID and self.fill.working_size > 1024:
             _invalid("Processing resolutions above 1024 are currently supported only for Mage.")
         if self.provider_id not in FILL_PROVIDERS or not self.preserve_input_mask:
@@ -159,11 +182,22 @@ class GenerativeFillRequest(InpaintRequest):
     def canonical(self) -> dict[str, Any]:
         common = InpaintRequest.canonical(self)
         settings = asdict(self.fill)
+        if self.provider_id != ANYPAINT_PROVIDER_ID:
+            settings.pop("operation")
+        else:
+            for name in ("thinking_steps", "early_stop", "step_size", "friction", "strength",
+                         "beta", "vae_tile_size", "moss_guidance"):
+                settings.pop(name)
+        if self.fill.mask_mode == "binary":
+            settings.pop("mask_mode")
+        elif self.fill.mask_mode == "alpha":
+            common.update(mask_grow=0, mask_threshold=0)
+            settings["mask_overlap"] = 0
         if not self.can_focus_addition:
             settings.pop("mage_focus_small_additions")
         if removal_with_addition(self.fill.prompt):
             common["fill_compound_edit_version"] = 1
-        if self.provider_id == MAGE_PROVIDER_ID or not self.fill.flux_background_guide:
+        if self.provider_id in NATIVE_FILL_PROVIDERS or not self.fill.flux_background_guide:
             settings.pop("flux_background_guide")
         if not self.fill.native_postprocess:
             settings.pop("native_postprocess")
@@ -171,7 +205,7 @@ class GenerativeFillRequest(InpaintRequest):
             common.update(edge_softness=0, edge_color_match=0)
             settings.update(blend_margin=0, color_match=1.0, color_match_mode="off",
                             color_match_radius=64, seamless_blend="off", seam_repair="off", seam_width=24)
-            if self.provider_id == MAGE_PROVIDER_ID:
+            if self.provider_id in NATIVE_FILL_PROVIDERS:
                 common.update(mask_grow=0, mask_threshold=0)
                 settings["mask_overlap"] = 0
             else:
@@ -179,7 +213,7 @@ class GenerativeFillRequest(InpaintRequest):
         if self.provider_id != MAGE_PROVIDER_ID:
             settings.pop("mage_detail_pass")
             settings.pop("mage_detail_strength")
-        if self.provider_id == MAGE_PROVIDER_ID or not self.fill.flux_detail_pass:
+        if self.provider_id in NATIVE_FILL_PROVIDERS or not self.fill.flux_detail_pass:
             settings.pop("flux_detail_pass")
             settings.pop("flux_detail_strength")
         if self.provider_id == PROVIDER_ID:

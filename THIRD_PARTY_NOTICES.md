@@ -94,6 +94,24 @@ ComfyUI application, graph execution or server. Preserve all dependency notices
 when distributing a prepared runtime. Experimental model metadata must not be
 interpreted as a commercial license grant for the Edit adapter.
 
+### MOSS AnyPaint
+
+[The pinned bundle](src/kyven/resources/generative_fill/anypaint_models.json)
+uses [MOSS Image Base](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base),
+[Comfy-Org INT8 and W4A8 conversions](https://huggingface.co/Comfy-Org/MOSS-Image),
+[DeepMachine's AnyPaint](https://huggingface.co/yijunwang2/moss-anypaint) and
+[lodestones DMD2](https://huggingface.co/lodestones/MOSS-Image-Base-8-steps-dmd).
+These weights are licensed under Apache-2.0. DMD2 declares its license in its
+model card. The verified bundle includes the card, license texts and notices.
+
+The adapted inference model derives from OpenMOSS, DiffSynth-Studio and
+DeepMachine contributors. Preserve [ANYPAINT_LICENSE](src/kyven/resources/generative_fill/ANYPAINT_LICENSE)
+and [ANYPAINT_NOTICE](src/kyven/resources/generative_fill/ANYPAINT_NOTICE).
+The separate Kyven worker and tensor loader have their own
+[GPL-3.0 license](src/kyven/resources/generative_fill/LICENSE). Include the
+corresponding source and notices when redistributing that worker. The Apache-2.0
+Nuke adapter communicates with it through local JSON messages.
+
 ### Mage Generative Fill
 
 The optional Mage-Flow-Edit-Turbo Q6 bundle is pinned in

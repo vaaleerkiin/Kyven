@@ -47,21 +47,21 @@ Detailed behavior lives in `docs/SEGMENT.md`, `docs/REFINE.md`, `docs/INPAINT.md
 `docs/DLSS.md`, `docs/NUKE.md`, and `docs/SERVER.md`.
 
 Owner-requested optional Generative Fill is authorized by
-[ADR 0009](docs/adr/0009-generative-fill.md). Its native Nuke node uses a separate
-local FLUX.2 Klein 4B Q4/LanPaint worker with shared Qwen3-4B prompt improvement.
-It retains the existing lower-memory tools and has no ComfyUI dependency. See
-[Generative Fill](docs/GENERATIVE_FILL.md).
+[ADR 0009](docs/adr/0009-generative-fill.md). New nodes default to
+[MOSS AnyPaint INT8](docs/MOSS_FILL.md). A separate Roto mask defines the generated
+region during sampling. The live Nuke graph applies the original fractional alpha.
+The verified Base, AnyPaint and DMD2 weights run in an isolated worker. Text
+weights stay in RAM and individual projections can run on CUDA. Mage and FLUX.2 Klein remain available.
+No ComfyUI installation is required. See [Generative Fill](docs/GENERATIVE_FILL.md).
 
 Kyven Server schedules the optional video-only [Alpha Gen](docs/LTX_ALPHA.md) and
 [Clean Plate](docs/LTX_CLEAN_PLATE.md) nodes. The two workers share local INT8 weights.
 Alpha Gen follows the 57-frame temporal fusion reference. Clean Plate defaults to
 49-frame windows and writes full-frame RGB, with temporal source color matching enabled by default.
 
-The owner also authorized an experimental MOSS SFT INT8 + Edit backend on
-2026-11-25. It has a separate pinned runtime and quantized model bundle, keeps
-Klein available, and constrains known latents throughout LanPaint sampling.
-Its Edit adapter's commercial licensing remains unconfirmed. See [MOSS](docs/MOSS_FILL.md).
+The retired MOSS SFT + Edit experiment has unconfirmed adapter licensing.
+Keep its files and cache identity separate from AnyPaint.
 
 The owner requested optional FLUX.2 Klein 4B Base Q4 + LanPaint as a
 commercial-use alternative. It shares the managed Generative Fill runtime and
-uses native classifier-free guidance. The distilled Klein remains the default.
+uses native classifier-free guidance. Existing Base nodes retain their legacy selection.

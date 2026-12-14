@@ -88,8 +88,10 @@ Big-LaMa Native removes the person using a grown Segment matte. Inspect the reco
 ### Generative Fill — direct an edit with text
 
 **Use it for** adding a prop, replacing an object, changing clothing or materials,
-or removing content with an explicit description of the intended replacement.
-The prompt describes the edit; the alpha mask controls where RGB may change.
+or removing content. The default [MOSS AnyPaint](docs/MOSS_FILL.md) uses the
+separate **Mask** input. Connect Roto and select **Remove** to fill the area
+without a prompt. For other operations describe the desired result. Mage and
+FLUX also support **Full Frame** edits using Source alone.
 
 ![Generative-Fill before and after on a single frame](docs/images/demos/generative-fill.gif)
 

@@ -27,9 +27,13 @@ from kyven_nuke.runtime import ensure_server
 PROVIDER_ID = "flux2-klein-4b-q4-lanpaint"
 MAGE_PROVIDER_ID = "mage-flow-edit-turbo-q6"
 BASE_PROVIDER_ID = "flux2-klein-base-4b-q4-lanpaint"
+ANYPAINT_PROVIDER_ID = "moss-anypaint-int8"
 BASE_LABEL = "FLUX.2 Klein 4B Base Q4 + LanPaint (Legacy)"
-MODEL_IDS = (PROVIDER_ID, MAGE_PROVIDER_ID)
-MODEL_LABELS = ("FLUX.2 Klein 4B Q4 + LanPaint", "Mage-Flow Edit Turbo Q6")
+MODEL_IDS = (PROVIDER_ID, MAGE_PROVIDER_ID, ANYPAINT_PROVIDER_ID)
+MODEL_LABELS = ("FLUX.2 Klein 4B Q4 + LanPaint", "Mage-Flow Edit Turbo Q6", "MOSS AnyPaint INT8")
+DEFAULT_STEPS = {BASE_PROVIDER_ID: 20, ANYPAINT_PROVIDER_ID: 8}
+REMOVED_EDITORS = ("Qwen-Image-Edit-2511", "Z-Image Turbo Q4 + Fun Inpaint")
+
 
 class PromptEditor:
     """Edit the saved native prompt using a field with a stable minimum height."""
@@ -94,6 +98,8 @@ def ensure_prompt_layout(node: Any) -> None:
 
 def _model_id(node: Any, frame: int | None = None) -> str:
     selected = str(node["model"].value() if frame is None else _knob_setting_at(node["model"], frame))
+    if selected.startswith(REMOVED_EDITORS):
+        return ANYPAINT_PROVIDER_ID
     if selected.startswith("Mage-Flow Edit Turbo"):
         return MAGE_PROVIDER_ID
     if selected.startswith("FLUX.2 Klein 4B Base"):
@@ -152,14 +158,45 @@ def _ensure_model_control(node: Any) -> None:
     for name in ("zimage_guidance", "zimage_control_scale", "zimage_negative_prompt"):
         if name in node.knobs():
             node[name].setVisible(False)
-    mage = _model_id(node) == MAGE_PROVIDER_ID
+    selected_id = _model_id(node)
+    mage = selected_id == MAGE_PROVIDER_ID
+    anypaint = selected_id == ANYPAINT_PROVIDER_ID
+    native = mage or anypaint
+    if "fill_edit_area" not in node.knobs():
+        area = _nuke().Enumeration_Knob("fill_edit_area", "Edit Area", ["Mask Alpha", "Full Frame"])
+        area.setFlag(_nuke().NO_ANIMATION)
+        area.setTooltip("Mask Alpha uses the connected matte. Full Frame edits the entire Source with the prompt.")
+        node.addKnob(area)
+        _place_knob_after(node, "fill_edit_area", "model")
+    if "fill_operation" not in node.knobs():
+        operation = _nuke().Enumeration_Knob("fill_operation", "Operation",
+                                             ["Auto", "Remove", "Replace", "Add", "Modify"])
+        operation.setFlag(_nuke().NO_ANIMATION | _nuke().STARTLINE)
+        operation.setTooltip(
+            "Connect a Roto matte to Mask. Remove can use an empty prompt or a description "
+            "of the background. For Add and Replace, describe the new object. "
+            "For Modify, describe the finished appearance inside the matte.")
+        node.addKnob(operation)
+        _place_knob_after(node, "fill_operation", "fill_edit_area")
+    node["fill_operation"].setVisible(anypaint)
+    if anypaint and inpaint_node.full_frame_selected(node):
+        node["fill_edit_area"].setValue("Mask Alpha")
+    node["fill_edit_area"].setVisible(not anypaint)
+    if "fill_uses_alpha" not in node.knobs():
+        flag = _nuke().Boolean_Knob("fill_uses_alpha", "Use input alpha")
+        flag.setVisible(False)
+        node.addKnob(flag)
+    node["fill_uses_alpha"].setValue(native)
+    masked = not inpaint_node.full_frame_selected(node)
+    node["crop_mode"].setEnabled(masked)
+    node["invert_mask"].setEnabled(masked)
     if "mage_focus_small_additions" in node.knobs():
-        node["mage_focus_small_additions"].setVisible(mage and node["crop_mode"].value() == "auto")
+        node["mage_focus_small_additions"].setVisible(mage and masked and node["crop_mode"].value() == "auto")
     if "flux_background_guide" not in node.knobs():
         background = _nuke().Boolean_Knob("flux_background_guide", "Reconstruct Background First")
         node.addKnob(background)
         background.setFlag(_nuke().STARTLINE)
-    node["flux_background_guide"].setVisible(not mage)
+    node["flux_background_guide"].setVisible(not native and masked)
     node["flux_background_guide"].setTooltip(
         "For object removal, Big-LaMa reconstructs the background on CPU. FLUX uses that image "
         "as a reference and fills the interior. Additions and replacements use ordinary generation, "
@@ -175,14 +212,14 @@ def _ensure_model_control(node: Any) -> None:
                           "or above 768 px for FLUX. "
                           "Other edits use the selected size directly. If refinement runs out of "
                           "memory, Retry Smaller keeps the draft.")
-        detail.setVisible(True)
+        detail.setVisible(not anypaint)
         detail.setFlag(_nuke().STARTLINE)
         _place_knob_after(node, "fill_mage_detail_pass", "show_fill_context")
         strength = _ensure_double_slider(node, "fill_mage_detail_strength", "Detail Strength", .10, .65, .35)
         _place_knob_after(node, "fill_mage_detail_strength", "fill_mage_detail_pass")
         strength.setTooltip("Controls how strongly Mage can change the draft in the second pass. "
                             "Lower values hold the draft more closely.")
-        strength.setVisible(True)
+        strength.setVisible(not anypaint)
         strength.setEnabled(bool(detail.value()))
     if "fill_is_mage" not in node.knobs():
         flag = _nuke().Boolean_Knob("fill_is_mage", "Mage Backend")
@@ -194,15 +231,15 @@ def _ensure_model_control(node: Any) -> None:
         node.addKnob(knob)
         knob.setFlag(_nuke().STARTLINE)
         _place_knob_after(node, "fill_expand_sampling", "mask_threshold")
-    node["fill_expand_sampling"].setVisible(not mage)
+    node["fill_expand_sampling"].setVisible(not native and masked)
     node["fill_expand_sampling"].setTooltip(
         "Allow Model Mask Grow and Generation Overlap to regenerate pixels around the matte. "
         "Leave off to anchor the generated edge to the original context.")
     help_text = {
         "model": (
-            "Selects Mage or FLUX for local masked image editing. Mage is the factory "
-            "default; FLUX uses LanPaint, and Base is a slower preview option. "
-            "Install / Repair Model prepares the selected backend."
+            "MOSS AnyPaint regenerates nonzero Mask alpha during sampling. "
+            "Nuke blends the patch with the original soft matte. "
+            "Mage uses a four-step editor. FLUX uses LanPaint."
         ),
         "invert_mask": "Invert the input alpha before interpreting the edit permission mask.",
         "mask_threshold": (
@@ -239,12 +276,16 @@ def _ensure_model_control(node: Any) -> None:
     _configure_mask_controls(node)
     for name in ("mask_grow", "mask_threshold", "fill_mask_overlap"):
         if name in node.knobs():
-            node[name].setVisible(not mage)
+            node[name].setVisible(not native and masked)
     _update_sampling_controls(node)
-    if mage:
+    if anypaint:
         node["preview_model_mask"].setTooltip(
-            "Exact binary alpha exported to Mage, before any result mask adjustments. "
-            "Only crop and working-resolution resampling are applied in the worker.")
+            "Show the exported matte. AnyPaint selects all nonzero pixels. "
+            "Nuke uses fractional alpha for the result blend.")
+    elif mage:
+        node["preview_model_mask"].setTooltip(
+            "Show the continuous alpha used during denoising. White permits the full edit, "
+            "gray anchors the edit toward Source, and black protects Source.")
     if "working_size" in node.knobs():
         node["working_size"].setRange(256, 2048 if mage else 1024)
         if not mage and node["working_size"].value() > 1024:
@@ -273,10 +314,10 @@ def _ensure_model_control(node: Any) -> None:
         node["fill_seamless_blend"].setVisible(False)
     for name in ("thinking_steps", "lanpaint_early_stop", "lanpaint_step_size", "lanpaint_friction", "lanpaint_strength", "lanpaint_beta"):
         if name in node.knobs():
-            node[name].setEnabled(not mage)
-            node[name].setVisible(not mage)
+            node[name].setEnabled(not native)
+            node[name].setVisible(not native)
     if "vae_tile_size" in node.knobs():
-        node["vae_tile_size"].setVisible(not mage)
+        node["vae_tile_size"].setVisible(not native)
     if "install_fill_runtime" in node.knobs():
         node["install_fill_runtime"].setLabel("Install / Repair Model")
         node["install_fill_runtime"].setTooltip("Install or verify the selected model and all its required components. Existing verified weights are reused.")
@@ -300,11 +341,17 @@ def _ensure_model_control(node: Any) -> None:
             node[name].setLabel(label)
     if "model_help" in node.knobs():
         node["model_help"].setValue(
+            "Connect Roto to Mask. Any nonzero alpha selects the edit. Nuke keeps soft edges. "
+            "Remove also works without a prompt."
+            if anypaint else
             "Mage: 4 steps. Start at 512; up to 2048 is available. Result mask controls run after generation. Install / Repair Model prepares everything."
             if mage else "Base preview: 20 steps and guidance. Validate each shot. Install / Repair Model prepares everything."
             if _model_id(node) == BASE_PROVIDER_ID else "FLUX: 4 steps with LanPaint. Up to 1024. Install / Repair Model prepares everything.")
-    if mage:
-        node["mask_help"].setValue("White input alpha selects model edits. Result Grow / Erode and Mask Blur run after generation and do not change the model mask.")
+    if native:
+        node["mask_help"].setValue(
+            "AnyPaint uses nonzero Mask alpha during sampling. Nuke applies the soft matte to the result."
+            if anypaint else
+            "Input alpha guides each sampling step. Result Grow / Erode and Mask Blur adjust the cached result.")
         node["output_help"].setValue("Result keeps Source alpha and channels. RGB outside the final result blend mask remains Source. Result mask adjustments update immediately.")
     selected = str(node["model"].value())
     desired_labels = MODEL_LABELS + ((BASE_LABEL,) if _model_id(node) == BASE_PROVIDER_ID else ())
@@ -323,10 +370,10 @@ def _ensure_model_control(node: Any) -> None:
         if callback is not None:
             callback.setValue("")
         node["model"].setValues(list(desired_labels))
-        previous_id = (MAGE_PROVIDER_ID if selected.startswith("Mage-Flow Edit Turbo") else
-                       BASE_PROVIDER_ID if selected.startswith("FLUX.2 Klein 4B Base") else PROVIDER_ID)
-        node["model"].setValue(2 if previous_id == BASE_PROVIDER_ID else MODEL_IDS.index(previous_id))
-        if selected not in MODEL_LABELS and previous_id not in (MAGE_PROVIDER_ID, BASE_PROVIDER_ID):
+        node["model"].setValue(BASE_LABEL if selected_id == BASE_PROVIDER_ID else MODEL_LABELS[MODEL_IDS.index(selected_id)])
+        if selected.startswith(REMOVED_EDITORS):
+            node["steps"].setValue(DEFAULT_STEPS[ANYPAINT_PROVIDER_ID])
+        if selected not in MODEL_LABELS and selected_id == PROVIDER_ID:
             node["steps"].setValue(4)
             node["fill_mask_overlap"].setValue(32)
         node["model"].setEnabled(True)
@@ -336,7 +383,8 @@ def _ensure_model_control(node: Any) -> None:
 
 
 def _update_sampling_controls(node: Any) -> None:
-    enabled = not node["fill_is_mage"].value() and node["fill_expand_sampling"].value()
+    alpha = node.knob("fill_uses_alpha")
+    enabled = not (alpha and alpha.value()) and node["fill_expand_sampling"].value()
     for name in ("mask_grow", "fill_mask_overlap"):
         if name in node.knobs():
             node[name].setEnabled(enabled)
@@ -379,31 +427,53 @@ def _payload(node: Any, *args: Any, frame: int | None = None) -> dict[str, Any]:
     }
     # Color and result-mask controls operate only on the cached Nuke graph.
     payload["edge_softness"] = 0
-    detail_prefix = "mage" if payload["model_id"] == MAGE_PROVIDER_ID else "flux"
-    if detail_prefix == "flux" and value("flux_background_guide", False):
-        payload["fill"]["flux_background_guide"] = True
-    payload["fill"][f"{detail_prefix}_detail_pass"] = bool(value("fill_mage_detail_pass", True))
-    if "fill_mage_detail_strength" in knobs:
-        payload["fill"][f"{detail_prefix}_detail_strength"] = float(value("fill_mage_detail_strength"))
+    if model_id != ANYPAINT_PROVIDER_ID:
+        detail_prefix = "mage" if model_id == MAGE_PROVIDER_ID else "flux"
+        if detail_prefix == "flux" and value("flux_background_guide", False):
+            payload["fill"]["flux_background_guide"] = True
+        payload["fill"][f"{detail_prefix}_detail_pass"] = bool(value("fill_mage_detail_pass", True))
+        if "fill_mage_detail_strength" in knobs:
+            payload["fill"][f"{detail_prefix}_detail_strength"] = float(value("fill_mage_detail_strength"))
     if not value("fill_expand_sampling", False):
         payload["mask_grow"] = 0
         payload["fill"]["mask_overlap"] = 0
-    if payload["model_id"] == MAGE_PROVIDER_ID:
+    if model_id in (MAGE_PROVIDER_ID, ANYPAINT_PROVIDER_ID):
         from kyven.generative_fill.prompts import is_standalone_addition
 
-        if (payload["crop_mode"] == "auto" and value("mage_focus_small_additions", False)
+        if (model_id == MAGE_PROVIDER_ID and payload["crop_mode"] == "auto" and value("mage_focus_small_additions", False)
                 and is_standalone_addition(payload["fill"]["prompt"])):
             payload["fill"]["mage_focus_small_additions"] = True
         payload["mask_grow"] = 0
         payload["mask_threshold"] = 0
         payload["preprocess_mask"] = True
         payload["fill"]["mask_overlap"] = 0
+        payload["fill"]["mask_mode"] = "alpha"
+        for key in ("thinking_steps", "early_stop", "step_size", "friction", "strength", "beta",
+                    "vae_tile_size", "moss_guidance"):
+            payload["fill"].pop(key, None)
+    if model_id == ANYPAINT_PROVIDER_ID:
+        # Use the one raw Roto export, including its soft values. A separate
+        # cached sampling mask may belong to a previous binary provider.
+        payload.pop("model_mask", None)
+        payload["fill"]["operation"] = str(value("fill_operation", "Auto")).lower()
+    elif value("fill_edit_area") == "Full Frame":
+        payload["fill"]["mask_mode"] = "full_frame"
+        payload["fill"].pop("mage_focus_small_additions", None)
+        payload.update(crop_mode="full", roi=None, context_padding=0, invert_mask=False)
+        payload.pop("mask")
+        payload.pop("model_mask")
     return payload
+
+
+def _needs_prompt(node: Any) -> bool:
+    if "fill_operation" not in node.knobs() or str(node["model"].value()).startswith(REMOVED_EDITORS):
+        _ensure_model_control(node)
+    return not (_model_id(node) == ANYPAINT_PROVIDER_ID and node["fill_operation"].value() == "Remove")
 
 
 def process_current_frame(node: Any | None = None, live: bool = False) -> None:
     node = node or _nuke().thisNode()
-    if not str(node["prompt"].value()).strip():
+    if _needs_prompt(node) and not str(node["prompt"].value()).strip():
         _set_status(str(node.fullName()), "Enter a prompt before generating.")
         return
     context.hide_preview(node)
@@ -415,7 +485,7 @@ def process_current_frame(node: Any | None = None, live: bool = False) -> None:
 
 def process_frame_range() -> None:
     node = _nuke().thisNode()
-    if not node["prompt"].getText().strip():
+    if _needs_prompt(node) and not node["prompt"].getText().strip():
         _set_status(str(node.fullName()), "Enter a prompt before generating.")
         return
     context.hide_preview(node)
@@ -479,8 +549,7 @@ def _improve_prompt(name: str) -> None:
         inpaint_node._export_cancellations.discard(name)
     _set_status(name, "Improving prompt locally…")
     frame_context = None
-    if (node.input(inpaint_node.SOURCE_INPUT) is not None
-            and node.input(inpaint_node.MASK_INPUT) is not None):
+    if inpaint_node.inputs_connected(node):
         try:
             frame = int(nuke.frame())
             settings["context"] = context.frame_payload(nuke, node, frame)
@@ -568,7 +637,7 @@ def knob_changed() -> None:
     if knob == "show_fill_context":
         context.toggle_preview()
         return
-    if knob in {"context_padding", "mage_focus_small_additions", "fill_mage_detail_pass", "prompt"}:
+    if knob in {"context_padding", "mage_focus_small_additions", "fill_mage_detail_pass", "fill_edit_area", "prompt"}:
         context.request_refresh(node)
     elif knob in context.SETTINGS:
         context.hide_preview(node)
@@ -589,19 +658,23 @@ def knob_changed() -> None:
         node["working_size"].setValue(int(node["working_resolution"].value()))
         _set_status(str(node.fullName()), "Processing resolution changed. Generate again to apply.")
         return
+    if knob == "fill_edit_area":
+        _ensure_model_control(node)
+        _set_status(str(node.fullName()), "Edit area changed. Process the frame to generate this edit.")
     if knob == "model":
         model = _model_id(node)
         base = model == BASE_PROVIDER_ID
-        node["steps"].setValue(20 if base else 4)
+        node["steps"].setValue(DEFAULT_STEPS.get(model, 4))
         node["moss_guidance"].setEnabled(base)
         _ensure_model_control(node)
     if knob in {"inputChange", "crop_mode", "processing_roi"}:
         from kyven_nuke.node import _clamp_bbox_knob
         _clamp_bbox_knob(node, "processing_roi", inpaint_node.SOURCE_INPUT)
-    node["processing_roi"].setVisible(node["crop_mode"].value() == "manual")
-    node["context_padding"].setVisible(node["crop_mode"].value() == "auto")
+    masked = not inpaint_node.full_frame_selected(node)
+    node["processing_roi"].setVisible(masked and node["crop_mode"].value() == "manual")
+    node["context_padding"].setVisible(masked and node["crop_mode"].value() == "auto")
     if knob == "crop_mode" and "mage_focus_small_additions" in node.knobs():
-        node["mage_focus_small_additions"].setVisible(_model_id(node) == MAGE_PROVIDER_ID
+        node["mage_focus_small_additions"].setVisible(masked and _model_id(node) == MAGE_PROVIDER_ID
                                                      and node["crop_mode"].value() == "auto")
     if knob == "fill_color_mode":
         node["fill_color_match"].setEnabled(node["fill_color_mode"].value() != "Off")
@@ -609,7 +682,7 @@ def knob_changed() -> None:
             node["fill_color_radius"].setEnabled(node["fill_color_mode"].value() in {"Auto", "Background"})
     if knob in {"fill_blend_margin", "fill_mask_overlap", "fill_expand_sampling", "edge_softness", "fill_color_mode",
                 "fill_color_match", "fill_color_radius", "context_padding", "working_size",
-                "prompt", "seed", "steps", "mask_threshold", "invert_mask", "mask_grow",
+                "prompt", "fill_operation", "seed", "steps", "mask_threshold", "invert_mask", "mask_grow",
                 "mage_focus_small_additions", "fill_mage_detail_pass", "fill_mage_detail_strength", "flux_background_guide",
                 "crop_mode", "processing_roi", "in_colorspace", "profile"}:
         _set_status(str(node.fullName()), "Fill settings changed. Process Current Frame to update the cached result.")
@@ -644,18 +717,26 @@ def _ensure_fill_graph(node: Any) -> None:
         for i, channel in enumerate(("red", "green", "blue", "alpha")):
             aligned[f"from{i}"].setValue(f"rgba.{channel}")
             aligned[f"to{i}"].setValue(f"rgba.{channel}")
+        full = nuke.toNode("KyvenFillFullMask") or nuke.nodes.Shuffle(name="KyvenFillFullMask")
+        full.setInput(0, source)
+        for channel in ("red", "green", "blue", "alpha"):
+            full[channel].setValue("white")
+        export_mask = nuke.toNode("KyvenFillInputArea") or nuke.nodes.Switch(name="KyvenFillInputArea")
+        export_mask.setInput(0, aligned)
+        export_mask.setInput(1, full)
+        export_mask["which"].setExpression("parent.fill_edit_area")
         combined = nuke.toNode("KyvenInpaintCombined")
         if combined is not None:
-            combined.setInput(1, aligned)
+            combined.setInput(1, export_mask)
         else:
-            nuke.toNode("KyvenInpaintMaskWrite").setInput(0, aligned)
+            nuke.toNode("KyvenInpaintMaskWrite").setInput(0, export_mask)
         nuke.toNode("KyvenModelMaskThreshold").setInput(0, aligned)
         permission = nuke.toNode("KyvenFillPermission") or nuke.nodes.Expression(name="KyvenFillPermission")
         permission.setInput(0, aligned)
         for i, channel in enumerate(("r", "g", "b", "a")):
             value = f"(parent.invert_mask ? 1-{channel} : {channel})"
             permission[f"expr{i}"].setValue(
-                f"({value} > 0 && (parent.fill_is_mage || {value} >= parent.mask_threshold)) ? clamp({value},0,1) : 0")
+                f"({value} > 0 && (parent.fill_uses_alpha || {value} >= parent.mask_threshold)) ? clamp({value},0,1) : 0")
         effective = nuke.toNode("KyvenEffectiveMask")
         effective.setInput(0, permission)
         effective["which"].clearAnimated()
@@ -690,7 +771,9 @@ def _ensure_fill_graph(node: Any) -> None:
         model_mask = nuke.toNode("KyvenFillModelMask") or nuke.nodes.Switch(name="KyvenFillModelMask")
         model_mask.setInput(0, nuke.toNode("KyvenModelMaskGrow"))
         model_mask.setInput(1, support)
-        model_mask["which"].setExpression("parent.fill_is_mage || !parent.fill_expand_sampling")
+        model_mask.setInput(2, permission)
+        model_mask.setInput(3, full)
+        model_mask["which"].setExpression("parent.fill_edit_area ? 3 : (parent.fill_uses_alpha ? 2 : !parent.fill_expand_sampling)")
         nuke.toNode("KyvenInpaintModelMaskWrite").setInput(0, model_mask)
         composite = nuke.toNode("KyvenResultComposite")
         source_alpha = nuke.toNode("KyvenFillSafeSourceAlpha") or nuke.nodes.Expression(
@@ -783,7 +866,7 @@ def create_generative_fill_node() -> Any:
     for name, label, default, low, high, tip in (
         ("working_size", "Processing Resolution", 512, 256, 1024, "Maximum side of the cropped region in pixels; the output retains Source resolution. Lower values are faster and use less VRAM."),
         ("fill_mask_overlap", "Generation Overlap", 32, 0, 128, "Source pixels generated beyond the artist mask to keep model transitions away from the compositing boundary. Output remains limited to the original mask."),
-        ("steps", "Diffusion Steps", 4, 2, 50, "Mage and distilled Klein use 4 steps. Base starts at 20. More steps cost time."),
+        ("steps", "Diffusion Steps", 4, 2, 50, "MOSS AnyPaint uses 8 steps. Mage and distilled Klein use 4 steps."),
         ("thinking_steps", "LanPaint Thinking Steps", 2, 1, 8, "Extra conditional sampling iterations. More improves some edits but increases generation time."),
         ("lanpaint_early_stop", "Early Stop", 1, 0, 29, "Skip thinking iterations during this many final diffusion steps. Must be smaller than Diffusion Steps."),
         ("vae_tile_size", "VAE Tile Size", 256, 128, 512, "Smaller decode tiles reduce temporary GPU memory."),
@@ -832,7 +915,7 @@ def create_generative_fill_node() -> Any:
     stitch = nuke.Enumeration_Knob("fill_seamless_blend", "Seamless Blend", ["Auto", "On", "Off"])
     stitch.setTooltip("Auto matches boundaries for removals and all Base edits. On also applies it to other additions/replacements and may change their colors. Off keeps standard masked compositing.")
     _add_knob(nuke, node, stitch)
-    _add_section(nuke, node, "qwen_section", "QWEN PROMPT IMPROVEMENT")
+    _add_section(nuke, node, "qwen_section", "PROMPT IMPROVEMENT")
     system = nuke.Multiline_Eval_String_Knob("qwen_system_prompt", "System Prompt")
     system.setValue(DEFAULT_SYSTEM_PROMPT)
     system.setTooltip("Instruction used only by Improve Prompt. Qwen is text-only and cannot inspect the source image.")
@@ -872,8 +955,7 @@ def create_generative_fill_node() -> Any:
     }.items():
         node[name].setTooltip(tip)
     _ensure_fill_graph(node)
-    if _model_id(node) == BASE_PROVIDER_ID:
-        node["steps"].setValue(20)
+    node["steps"].setValue(DEFAULT_STEPS.get(_model_id(node), 4))
     post.ensure_controls(node, _model_id(node) == MAGE_PROVIDER_ID)
     node["output_mode"].setValue(0)
     node["knobChanged"].setValue("kyven_nuke.generative_fill_node.knob_changed()")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,7 @@ def ensure_controls(node: Any, mage: bool) -> None:
         node["working_resolution"].setValue(str(old_size))
         node["working_resolution"].setTooltip(
             "Maximum crop side used by the model, not final output size. Mage supports "
-            "up to 2048; FLUX up to 1024. Larger sizes need more memory. Generate again to apply.")
+            "up to 2048. MOSS AnyPaint and FLUX support 1024. Larger sizes need more memory. Generate again to apply.")
         node["working_size"].setVisible(False)
     if "fill_color_mode" not in node.knobs():
         return
@@ -110,6 +111,12 @@ def ensure_controls(node: Any, mage: bool) -> None:
         node.addKnob(ready)
     node["fill_crop_ready"].setExpression(
         '[python {kyven_nuke.generative_fill_post.crop_ready(nuke.thisNode())}] + 0*frame')
+    if "fill_full_result" not in node.knobs():
+        full = nuke.Boolean_Knob("fill_full_result", "Cached Full Frame")
+        full.setVisible(False)
+        node.addKnob(full)
+    node["fill_full_result"].setExpression(
+        '[python {kyven_nuke.generative_fill_post.full_frame_result(nuke.thisNode())}] + 0*frame')
     node["edge_softness"].setTooltip(
         "Ordinary Gaussian Blur after Grow / Erode, in Source pixels. "
         "0 disables blur. Updates cached pixels immediately; never changes the model mask.")
@@ -117,6 +124,24 @@ def ensure_controls(node: Any, mage: bool) -> None:
     node["create_result_read"].setTooltip(
         "Read the cached base result. Use a normal Write on this Group to save the live "
         "Color Match and edge adjustments, Source alpha and auxiliary channels.")
+
+
+def full_frame_result(node: Any) -> int:
+    """Keep the rendered edit area when changing settings or reopening a cached frame."""
+    from kyven.cache_layout import manifest_path
+
+    read = node.node("KyvenResultRead")
+    if read is None or not read["file"].value():
+        return 0
+    nuke = _nuke()
+    path = nuke.filename(read, nuke.REPLACE)
+    if not path:
+        return 0
+    try:
+        manifest = json.loads(manifest_path(Path(path)).read_text(encoding="utf-8"))
+        return int(manifest["metadata"].get("permission") == "full_frame")
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
 
 
 def crop_ready(node: Any) -> int:
@@ -196,7 +221,7 @@ def ensure_graph(node: Any) -> None:
     color.setInput(0, raw)
     color.setInput(1, restore)
     color["which"].setExpression(
-        "parent.fill_native_ready && parent.fill_color_mode==0 && parent.fill_color_match>0")
+        "parent.fill_native_ready && !parent.fill_full_result && parent.fill_color_mode==0 && parent.fill_color_match>0")
     nuke.toNode("KyvenPatchFromSRGB").setInput(0, color)
 
     # The artist alpha is processed only here, after the cached image exists.
@@ -214,7 +239,8 @@ def ensure_graph(node: Any) -> None:
     feather.setInput(1, raw)
     for i, channel in enumerate(("r", "g", "b", "a")):
         feather[f"expr{i}"].setValue(
-            f"clamp(B{channel},0,1)*(parent.fill_crop_ready ? clamp(Aa,0,1) : 1)")
+            f"(parent.fill_full_result ? 1 : clamp(B{channel},0,1))"
+            "*(parent.fill_crop_ready ? clamp(Aa,0,1) : 1)")
     alpha = get("Switch", "KyvenFillLiveAlpha")
     alpha.setInput(0, nuke.toNode("KyvenFillClippedMask"))
     alpha.setInput(1, feather)

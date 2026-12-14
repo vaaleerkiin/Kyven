@@ -127,10 +127,13 @@ Big-LaMa **Refined** is slower feature optimization, not temporal stabilization.
 
 **Connect:** Source to **input 1, Source**, edit alpha to **input 0, Mask**. Enter
 an instruction such as “Add a blue ceramic vase” or “Remove the vase and continue
-the wall and floor.” Russian prompts are translated locally.
+the wall and floor.” Russian prompts are translated locally. **MOSS AnyPaint**
+selects all nonzero input alpha during generation and Nuke keeps the original soft
+matte for compositing. **Remove** can run with an empty prompt. To edit an entire
+frame, choose Mage or FLUX and select **Edit Area → Full Frame**.
 
-**First frame:** Mage-Flow Edit Turbo Q6 is the factory default. **Install / Repair
-Model** prepares the selected backend. Start at **Processing Resolution 512**,
+**First frame** uses MOSS AnyPaint INT8 by default. **Install / Repair Model**
+prepares the selected backend. Start at **Processing Resolution 512** and eight steps,
 set Cache Folder / Cache Name / Version, then **Process Current Frame**.
 Live generation is hidden and off.
 
@@ -145,7 +148,7 @@ geometry and edges. Color Match corrects color/exposure, not wrong structure.
 Edited RGB uses an 8-bit sRGB cache; protected live Source retains Nuke precision.
 
 [Full guide](GENERATIVE_FILL.md) ·
-[Controls](NODE_CONTROLS.md#generative-fill--mage)
+[Controls](NODE_CONTROLS.md#generative-fill--moss-anypaint)
 
 ## WAFT SmartVector
 

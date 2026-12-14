@@ -74,6 +74,7 @@ def refresh_project_color(nuke: Any) -> None:
                 if "qwen_system_prompt" in group.knobs() and (
                     group.node("KyvenFillOutputBounds") is None or group.knob("fill_expand_sampling") is None
                     or group.knob("mage_focus_small_additions") is None
+                    or group.knob("fill_edit_area") is None
                     or group["mask_section"].visible()
                 ):
                     from kyven_nuke.generative_fill_node import _ensure_fill_graph

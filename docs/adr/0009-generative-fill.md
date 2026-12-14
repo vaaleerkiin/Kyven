@@ -58,3 +58,18 @@ Base additions and replacements use automatic boundary blending. The condensed
 Klein path omits its mathematically redundant unconditional pass at guidance 1;
 Base retains both CFG passes. Shared files are hard-linked only after SHA-256
 verification and fall back to verified download if linking is unavailable.
+
+## MOSS AnyPaint as the Nuke default, 2026-12-13
+
+The owner selected AnyPaint with a dedicated Mask input and retained Mage and
+FLUX. The active catalog excludes Qwen Image Edit, the unfinished Z-Image Fun
+Inpaint option and the earlier MOSS SFT experiment. Its Edit adapter is absent
+from the new bundle. Model Manager verifies MOSS Image Base INT8, a W4A8 Qwen3.5
+text encoder, AnyPaint rank 32 and unmerged FP32 DMD2.
+
+AnyPaint uses nonzero alpha for its sampling mask and restores known source
+latents at every denoising step. Remove uses a background estimate from an
+installed Big-LaMa or OpenCV to reduce silhouette bias. Nuke applies the original
+soft permission matte to the cached patch. RAM-backed text weights, streamed image
+layers and a smaller retry keep this optional workload separate from the core
+4 GB inpainting profile. See [MOSS AnyPaint](../MOSS_FILL.md).

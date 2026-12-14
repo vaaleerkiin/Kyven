@@ -12,6 +12,7 @@ import gc
 import json
 import re
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -168,7 +169,9 @@ class Runtime:
         inputs = self.tokenizer(text, return_tensors="pt")
         if inputs.input_ids.shape[1] > 2048:
             raise ValueError("Prompt and system instruction exceed 2048 tokens. Shorten them and retry.")
-        emit("progress", progress=0.3, message=f"{getattr(self, 'language_label', 'Qwen3-4B')} is processing the editing brief on CPU")
+        label = getattr(self, "language_label", "Qwen3-4B")
+        progress = getattr(self, "text_progress", 0.3)
+        emit("progress", progress=progress, message=f"{label} is processing the editing brief")
         torch.manual_seed(settings["seed"])
         temperature = settings["temperature"]
         kwargs = {"max_new_tokens": settings["max_new_tokens"], "do_sample": temperature > 0,
@@ -178,9 +181,13 @@ class Runtime:
             self.english_mask = torch.zeros(self.lm.config.vocab_size, dtype=torch.bool)
             self.english_mask[english_suppression_ids(self.tokenizer, self.lm.config.vocab_size)] = True
         blocked = self.english_mask
+        prefix_length = inputs.input_ids.shape[1]
 
         class EnglishOnly(LogitsProcessor):
             def __call__(self, input_ids, scores):
+                count = input_ids.shape[1] - prefix_length + 1
+                if count == 1 or count % 4 == 0:
+                    emit("progress", progress=progress, message=f"{label} is writing the prompt (token {count})")
                 return scores.masked_fill(blocked.to(scores.device), -float("inf"))
 
         kwargs["logits_processor"] = LogitsProcessorList([EnglishOnly()])
@@ -254,6 +261,7 @@ class Runtime:
         return operation
 
     def fill(self, payload: dict) -> dict:
+        started = time.monotonic()
         import numpy as np
         from lanpaint_pipeline import LanPaintConfig, LanPaintInpaintPipeline
         from lanpaint_pipeline.adapters.flux_klein import FluxKleinAdapter
@@ -458,7 +466,8 @@ class Runtime:
                     continue
             result.resize(original.size, Image.Resampling.LANCZOS).save(payload["output"])
             peak = torch.cuda.max_memory_allocated() if self.device == "cuda" else 0
-            return {"metadata": {"working_size": list(canvas), "oom_retried": bool(attempt) or detail_fallback,
+            return {"metadata": {"seconds": time.monotonic() - started, "working_size": list(canvas),
+                "oom_retried": bool(attempt) or detail_fallback,
                 "draft_size": list(draft_size) if draft is not None else None,
                 "detail_roi": list(detail) if detail is not None else None,
                 "detail_fallback": detail_fallback,

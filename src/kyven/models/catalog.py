@@ -214,6 +214,14 @@ class ModelCatalog:
         from kyven.generative_fill.models import PROVIDER_ID
         from kyven.generative_fill.provider import KleinLanPaintProvider
         registry.register(PROVIDER_ID, lambda: KleinLanPaintProvider(models_dir, device=device))
+        from kyven.generative_fill.anypaint_provider import MossAnyPaintProvider
+        from kyven.generative_fill.models import ANYPAINT_PROVIDER_ID
+
+        def anypaint_provider() -> MossAnyPaintProvider:
+            return MossAnyPaintProvider(models_dir, device=device)
+
+        registry.register(ANYPAINT_PROVIDER_ID, anypaint_provider,
+                          available=lambda: anypaint_provider().is_installed())
         from kyven.generative_fill.models import MOSS_PROVIDER_ID
         from kyven.generative_fill.moss_provider import MossLanPaintProvider
         registry.register(MOSS_PROVIDER_ID, lambda: MossLanPaintProvider(models_dir, device=device))

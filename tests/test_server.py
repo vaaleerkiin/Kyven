@@ -11,6 +11,7 @@ from PIL import Image
 
 from kyven.cancellation import CancellationToken
 from kyven.client import KyvenClient, KyvenClientError
+from kyven.dlss.runtime import MODEL_ID as DLSS_MODEL_ID
 from kyven.models.catalog import ModelCatalog
 from kyven.refine.models import RefinementCapabilities, RefinePrediction, RefineRequest
 from kyven.refine.providers.base import RefinementProvider
@@ -155,6 +156,7 @@ class ServerTests(unittest.TestCase):
             registry.register("sam2.1-small", ServerSyntheticProvider)
             registry.register("vitmatte-small-composition-1k", ServerRefineProvider)
             token = "x" * 32
+            catalog = ModelCatalog.builtin()
             server = KyvenServer(
                 ServerConfig(token=token, models_dir=root, port=0, available_vram_mb=8192),
                 JobManager(
@@ -163,18 +165,23 @@ class ServerTests(unittest.TestCase):
                     RefineService(registry),
                 ),
                 registry,
-                ModelCatalog.builtin(),
+                catalog,
             )
             server.start()
             try:
                 client = KyvenClient(f"http://127.0.0.1:{server.port}", token)
                 health = client.health()
                 self.assertEqual(health["status"], "ok")
-                self.assertEqual(health["api_version"], 63)
+                self.assertEqual(health["api_version"], 65)
                 self.assertEqual(health["loaded_providers"], [])
                 self.assertIn("counts", health["jobs"])
                 models = client.models()
-                self.assertEqual(len(models), 19)
+                self.assertCountEqual(
+                    [model["model_id"] for model in models],
+                    [spec.model_id for spec in catalog.list()] + [DLSS_MODEL_ID],
+                )
+                self.assertNotIn("qwen-image-edit-2511-q4", {m["model_id"] for m in models})
+                self.assertIn("moss-anypaint-int8", {m["model_id"] for m in models})
                 self.assertEqual({m["model_id"] for m in models if m.get("download_type") == "ltx_library"},
                                  {"ltx-2.5-alpha-gen", "ltx-2.5-clean-plate"})
                 self.assertEqual({m["model_id"] for m in models if m["task"] == "tracking"},

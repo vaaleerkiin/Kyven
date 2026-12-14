@@ -279,13 +279,19 @@ def test_refresh_repairs_fill_without_replacing_its_model_with_lama(monkeypatch)
     assert repaired == [node] and not overwritten
 
 
-def test_mage_node_install_uses_trusted_catalog_without_starting_server(monkeypatch):
+@pytest.mark.parametrize(("model_id", "runtime_id"), [
+    ("moss-anypaint-int8", "moss-fill"),
+    ("mage-flow-edit-turbo-q6", "mage-fill"),
+    ("flux2-klein-4b-q4-lanpaint", "generative-fill"),
+])
+def test_fill_node_install_uses_trusted_catalog_without_starting_server(monkeypatch, model_id, runtime_id):
     calls = []
     monkeypatch.setattr(manager, "ensure_server", lambda: pytest.fail("Node install must start asynchronously"))
     monkeypatch.setattr(manager, "_start_operation", lambda action, model: calls.append((action, model)))
-    manager.install_model("mage-flow-edit-turbo-q6")
+    manager.install_model(model_id)
     assert calls[0][0] == "download"
-    assert calls[0][1]["runtime"] == "mage-fill"
+    assert calls[0][1]["runtime"] == runtime_id
+    assert calls[0][1]["model_id"] == model_id
 
 
 def test_mage_runtime_bootstraps_lightweight_base_instead_of_sam(monkeypatch, tmp_path):

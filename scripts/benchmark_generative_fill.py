@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kyven.cancellation import CancellationToken
 from kyven.errors import KyvenError
 from kyven.generative_fill.models import (
+    ANYPAINT_PROVIDER_ID,
     FILL_PROVIDERS,
     MAGE_PROVIDER_ID,
     PROVIDER_ID,
@@ -24,6 +25,11 @@ from kyven.generative_fill.models import (
 )
 from kyven.inpaint.service import InpaintService, preview_fill_context
 from kyven.models.catalog import ModelCatalog
+
+
+def selection(mask, request):
+    channel = mask.getchannel("A") if request.mask_channel == "alpha" and "A" in mask.getbands() else mask.convert("L")
+    return np.asarray(channel) > 0
 
 
 class Progress(CancellationToken):
@@ -51,10 +57,11 @@ def run_suite(suite: Path, output_dir: Path, service: InpaintService) -> bool:
         report = {"name": name, "case": case}
         try:
             path = suite.resolve().parent
-            settings = FillSettings.from_payload(case["fill"])
+            model = case.get("model", MAGE_PROVIDER_ID)
+            settings = FillSettings.from_payload(case["fill"], provider_id=model)
             request = GenerativeFillRequest(
                 path / case["source"], path / case["mask"], folder / "result.png",
-                provider_id=case.get("model", MAGE_PROVIDER_ID),
+                provider_id=model, mask_channel="alpha" if model == ANYPAINT_PROVIDER_ID else "luminance",
                 context_padding=case.get("context_padding", 256), crop_mode=case.get("crop_mode", "auto"),
                 mask_output=folder / "permission.png", patch_output=folder / "patch.png", fill=settings,
             )
@@ -82,7 +89,7 @@ def run_suite(suite: Path, output_dir: Path, service: InpaintService) -> bool:
             with (Image.open(request.source) as source, Image.open(request.mask) as mask,
                   Image.open(result.output) as output):
                 source_pixels = np.asarray(source.convert("RGB"))
-                selected = np.asarray(mask.convert("L")) > 0
+                selected = selection(mask, request)
                 candidate = np.asarray(output.convert("RGB"))
             report["outside_mask_exact"] = bool(np.array_equal(source_pixels[~selected], candidate[~selected]))
             report["changed_pixels"] = int(np.count_nonzero(np.any(source_pixels != candidate, axis=-1) & selected))
@@ -115,10 +122,12 @@ def main() -> None:
     parser.add_argument("--models-dir", default=Path("models"), type=Path)
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--enhance", action="store_true")
-    parser.add_argument("--working-size", default=768, type=int)
+    parser.add_argument("--working-size", type=int)
+    parser.add_argument("--operation", choices=("auto", "remove", "add", "replace", "modify"), default="auto")
     parser.add_argument("--context-padding", default=256, type=int)
     args = parser.parse_args()
-    if args.suite is None and (args.source is None or args.mask is None or not args.prompt):
+    can_omit_prompt = args.model == ANYPAINT_PROVIDER_ID and args.operation == "remove" and not args.enhance
+    if args.suite is None and (args.source is None or args.mask is None or (not args.prompt and not can_omit_prompt)):
         parser.error("Provide --suite or all of --source, --mask and --prompt.")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     registry = ModelCatalog.builtin().registry(args.models_dir, args.device)
@@ -129,7 +138,7 @@ def main() -> None:
             if not run_suite(args.suite, args.output_dir.resolve(), service):
                 raise SystemExit(1)
             return
-        prompt = args.prompt
+        prompt = args.prompt or ""
         if args.enhance:
             started = time.monotonic()
             enhanced = service.enhance_prompt(EnhancePromptRequest(prompt=prompt, provider_id=args.model,
@@ -140,13 +149,17 @@ def main() -> None:
             (args.output_dir / "prompt-enhancement.json").write_text(
                 json.dumps(enhanced, indent=2, ensure_ascii=False), encoding="utf-8")
             print("Improved prompt:", json.dumps(prompt, ensure_ascii=True), flush=True)
+        settings = {"prompt": prompt, "operation": args.operation}
+        if args.working_size is not None:
+            settings["working_size"] = args.working_size
         request = GenerativeFillRequest(
             args.source.resolve(), args.mask.resolve(), (args.output_dir / "result.png").resolve(),
             mask_output=(args.output_dir / "merge-mask.png").resolve(),
             patch_output=(args.output_dir / "patch.png").resolve(),
             context_padding=args.context_padding, mask_grow=8, edge_softness=4,
             provider_id=args.model,
-            fill=FillSettings(prompt=prompt, working_size=args.working_size),
+            mask_channel="alpha" if args.model == ANYPAINT_PROVIDER_ID else "luminance",
+            fill=FillSettings.from_payload(settings, provider_id=args.model),
         )
         started = time.monotonic()
         result = service.run(request, Progress())
@@ -154,7 +167,8 @@ def main() -> None:
         report["metadata"] = result.metadata
         report["settings"] = asdict(request.fill)
         source = np.asarray(Image.open(request.source).convert("RGB"))
-        mask = np.asarray(Image.open(request.mask).convert("L"))
+        with Image.open(request.mask) as matte:
+            mask = selection(matte, request)
         output = np.asarray(Image.open(result.output).convert("RGB"))
         report["outside_mask_exact"] = bool(np.array_equal(source[mask == 0], output[mask == 0]))
         report["selected_pixels_changed"] = int(np.count_nonzero(np.any(source != output, axis=-1) & (mask > 0)))

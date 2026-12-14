@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""JSON-lines worker. Mage inference and boundary repair stay outside Nuke."""
+"""JSON-lines worker for the native Mage image editor."""
 
 import argparse
 import json
@@ -31,6 +31,13 @@ def is_memory_error(error):
 
 
 class Runtime:
+    label = "Mage"
+    family = "mage_flow"
+    diffusion_weights = "mage-flow-edit-turbo-Q6_K.gguf"
+    text_weights = "Qwen3VL-4B-Instruct-Q4_K_M.gguf"
+    vision_weights = "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"
+    vae_weights = "mage_flow_vae_bf16.safetensors"
+
     def __init__(self, models, device):
         self.models = Path(models)
         self.device = "cuda" if device == "auto" else device
@@ -59,7 +66,8 @@ class Runtime:
             bundle.extractall(destination)
         marker.write_text(str(archive.stat().st_size))
 
-    def command(self, source, mask, output, prompt, seed, steps, strength=1.0, *, reference=None):
+    def command(self, source, mask, output, prompt, seed, steps, strength=1.0, *, reference=None,
+                soft_mask=False):
         from PIL import Image
 
         from kyven.generative_fill.canvas import MAGE_REFERENCE_MAX_SIDE
@@ -74,17 +82,36 @@ class Runtime:
                 image = image.convert("RGB")
                 image.thumbnail((MAGE_REFERENCE_MAX_SIDE,) * 2, Image.Resampling.LANCZOS)
                 image.save(reference)
+        if soft_mask:
+            paths = {
+                "model_path": self.models / self.diffusion_weights,
+                "text_path": self.models / self.text_weights,
+                "vision_path": self.models / self.vision_weights,
+                "vae_path": self.models / self.vae_weights,
+                "source_path": source, "mask_path": mask, "reference_path": reference,
+                "output_path": output,
+            }
+            values = {key: Path(path).resolve().as_posix() for key, path in paths.items()}
+            values.update(prompt=prompt, seed=seed, steps=steps, strength=strength,
+                          family=self.family, model_args="", flow_shift=0.0,
+                          width=width, height=height, compute_device="cpu" if self.device == "cpu" else "cuda0")
+            variables = "\n".join(f"    {key} = {json.dumps(value, ensure_ascii=False)}"
+                                  for key, value in values.items())
+            graph = Path(__file__).with_name("native_alpha.dgl").read_text(encoding="utf-8")
+            script = Path(output).with_suffix(".dgl")
+            script.write_text("# version: 0.0.0\nvar {\n" + variables + "\n}\n" + graph, encoding="utf-8")
+            return [str(self.cli), "-M", "dgl", "--script", str(script), "--disable-prefetch", "-t", "8"]
         memory_options = ["--mmap"] if self.device == "cpu" else ["--offload-to-cpu"]
         return [
             str(self.cli),
             "--diffusion-model",
-            str(self.models / "mage-flow-edit-turbo-Q6_K.gguf"),
+            str(self.models / self.diffusion_weights),
             "--llm",
-            str(self.models / "Qwen3VL-4B-Instruct-Q4_K_M.gguf"),
+            str(self.models / self.text_weights),
             "--llm_vision",
-            str(self.models / "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"),
+            str(self.models / self.vision_weights),
             "--vae",
-            str(self.models / "mage_flow_vae_bf16.safetensors"),
+            str(self.models / self.vae_weights),
             "--backend",
             "cpu" if self.device == "cpu" else "te=cpu,vae=cuda0,diffusion=cuda0",
             *memory_options,
@@ -141,7 +168,7 @@ class Runtime:
             print(diagnostic, file=sys.stderr, flush=True)
         print(text, file=sys.stderr, flush=True)
         if process.returncode:
-            stage = "Mage text encoder" if text_only else "Mage image runtime"
+            stage = f"{self.label} text encoder" if text_only else f"{self.label} image runtime"
             detail = (text + "\n" + diagnostic).strip()[-3000:]
             raise RuntimeError(f"{stage} failed ({process.returncode}): {detail}")
         return text
@@ -155,7 +182,7 @@ class Runtime:
             self.llama = next((self.bin / "llama").rglob("llama-completion.exe"), None)
         if self.llama is None:
             raise RuntimeError(
-                "Mage prompt helper was not found. Use Install / Repair Model to restore llama-completion."
+                "The prompt helper was not found. Use Install / Repair Model to restore llama-completion."
             )
         system = settings.get(
             "system_prompt", "Translate the editing instruction to English. Preserve its meaning."
@@ -168,7 +195,7 @@ class Runtime:
                 text = self.enhance_from_image(settings, system, context_image,
                                                min(75, (deadline - time.monotonic()) * 0.65))
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
-                print(f"Mage visual prompt helper unavailable: {exc}", file=sys.stderr)
+                print(f"{self.label} visual prompt helper unavailable: {exc}", file=sys.stderr)
             else:
                 if text:
                     return {"prompt": text, "metadata": {"text_encoder_device": "cpu",
@@ -182,7 +209,7 @@ class Runtime:
             path = Path(directory) / "prompt.txt"
             path.write_text(prompt, encoding="utf-8")
             command = [
-                str(self.llama), "-m", str(self.models / "Qwen3VL-4B-Instruct-Q4_K_M.gguf"),
+                str(self.llama), "-m", str(self.models / self.text_weights),
                 "-f", str(path), "-n", str(settings.get("max_new_tokens", 192)),
                 "-ngl", "0", "-t", "8", "--no-display-prompt", "--simple-io",
                 "--no-conversation", "--seed", str(settings.get("seed", 42)),
@@ -199,7 +226,7 @@ class Runtime:
                     return {"prompt": text, "metadata": {"text_encoder_device": "cpu",
                                                           "image_context_fallback": context_image is not None}}
         raise RuntimeError(
-            "Mage prompt helper returned no editing instruction. Try a shorter prompt or reset its system prompt."
+            "The prompt helper returned no editing instruction. Try a shorter prompt or reset its system prompt."
         )
 
     @staticmethod
@@ -237,8 +264,8 @@ class Runtime:
         else:
             system += " Return a single editing instruction."
         text = self.edit_instruction(self.run([
-            str(executable), "-m", str(self.models / "Qwen3VL-4B-Instruct-Q4_K_M.gguf"),
-            "--mmproj", str(self.models / "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"),
+            str(executable), "-m", str(self.models / self.text_weights),
+            "--mmproj", str(self.models / self.vision_weights),
             "--image", str(context_image), "-sys", system, "-p", settings["prompt"],
             "-n", str(min(settings.get("max_new_tokens", 192), 88)), "-ngl", "0",
             "--no-mmproj-offload", "-t", "8", "-c", "8192",
@@ -263,12 +290,14 @@ class Runtime:
         import numpy as np
         from PIL import Image
 
-        from kyven.generative_fill.canvas import resize_mask_coverage
+        from kyven.generative_fill.canvas import resize_mask_alpha
 
         if remaining <= 0:
-            raise RuntimeError("The Mage generation time limit expired before rendering the crop.")
+            raise RuntimeError(f"The {self.label} generation time limit expired before rendering the crop.")
         source = source.resize(content, Image.Resampling.LANCZOS)
-        selected = Image.fromarray(resize_mask_coverage(mask, content).astype(np.uint8) * 255)
+        soft_mask = settings.get("mask_mode") == "alpha"
+        samples = resize_mask_alpha(mask, content)
+        selected = Image.fromarray(samples if soft_mask else (samples > 0).astype(np.uint8) * 255)
         reference = None
         if draft is not None:
             reference = root / "detail-source-reference.png"
@@ -280,18 +309,19 @@ class Runtime:
             mode="edge",
         )
         Image.fromarray(padded).save(root / "source.png")
-        model_mask = Image.new("L", canvas)
+        model_mask = Image.new("L", canvas, 255 if settings.get("mask_mode") == "full_frame" else 0)
         model_mask.paste(selected)
         model_mask.save(root / "mask.png")
         output = root / "raw.png"
         output.unlink(missing_ok=True)
         strength = settings.get("mage_detail_strength", .35) if draft is not None else 1.0
         self.run(self.command(root / "source.png", root / "mask.png", output, prompt,
-                              settings["seed"], settings["steps"], strength, reference=reference),
+                              settings["seed"], settings["steps"], strength, reference=reference,
+                              soft_mask=soft_mask),
                  remaining)
         with Image.open(output) as raw:
             if raw.size != canvas:
-                raise RuntimeError(f"Mage returned size {raw.size}; expected {canvas}.")
+                raise RuntimeError(f"{self.label} returned size {raw.size}; expected {canvas}.")
             return raw.convert("RGB").crop((0, 0, *content))
 
     def fill(self, payload):
@@ -313,7 +343,7 @@ class Runtime:
         prompt = settings["prompt"]
         translation_failed = False
         if re.search(r"[\u0400-\u04ff]", prompt):
-            emit("progress", progress=0.15, message="Preparing Mage prompt on CPU")
+            emit("progress", progress=0.15, message=f"Preparing {self.label} prompt on CPU")
             try:
                 prompt = self.enhance({
                     "prompt": prompt, "temperature": 0, "seed": settings["seed"],
@@ -321,7 +351,7 @@ class Runtime:
                 }, work_dir=Path(payload["output"]).parent)["prompt"]
             except (RuntimeError, OSError, ValueError, zipfile.BadZipFile, subprocess.TimeoutExpired) as exc:
                 translation_failed = True
-                print(f"Mage translation unavailable; using original instruction: {exc}", file=sys.stderr)
+                print(f"{self.label} translation unavailable; using original instruction: {exc}", file=sys.stderr)
         with Image.open(payload["source"]) as image:
             original = image.convert("RGB")
         with Image.open(payload["mask"]) as image:
@@ -357,7 +387,7 @@ class Runtime:
                                                     Image.Resampling.BICUBIC)
                     emit("progress", progress=0.55 if draft is not None else 0.25,
                          message=("Mage is refining texture at processing resolution" if draft is not None
-                                  else "Mage is generating inside the selected mask"))
+                                  else f"{self.label} is sampling the edit"))
                     patch = self.render_crop(root, render_source, render_mask, content, canvas, settings,
                                              prompt, deadline - time.monotonic(), guide)
                     if guide is not None:
@@ -376,7 +406,7 @@ class Runtime:
                         emit("progress", progress=0.9, message="Memory limit reached; keeping the completed draft")
                     elif attempt + 1 == len(attempts):
                         raise MemoryError(
-                            f"Mage ran out of RAM or VRAM at {canvas[0]} x {canvas[1]} px. "
+                            f"{self.label} ran out of RAM or VRAM at {canvas[0]} x {canvas[1]} px. "
                             "Use a smaller Processing Resolution or enable automatic retry. "
                             "See worker.log in this render's cache."
                         ) from exc
@@ -410,6 +440,8 @@ class Runtime:
                     "source_pattern_score": pattern_score,
                     "seed": settings["seed"], "steps": settings["steps"], "device": self.device,
                     "quantization": "Q6_K", "mask_during_sampling": True, "effective_prompt": prompt,
+                    "sampling_mask": settings.get("mask_mode", "binary"),
+                    "model": self.label,
                     "original_prompt": settings["prompt"], "auto_translated": prompt != settings["prompt"],
                     "translation_failed": translation_failed, "oom_retried": bool(attempt) or detail_fallback,
                     "seconds": time.monotonic() - started, "edit_operation": operation,
@@ -434,7 +466,7 @@ class Runtime:
             return {"metadata": {"applied": False}}
         neural = mode == "neural" and selected.any() and not selected.all()
         if neural:
-            emit("progress", progress=0.94, message="Repairing the mask boundary with Mage")
+            emit("progress", progress=0.94, message=f"Repairing the mask boundary with {self.label}")
             composite = np.where(selected[..., None], generated, source).astype(np.uint8)
             distance = cv2.distanceTransform(selected.astype(np.uint8), cv2.DIST_L2, 5)
             ring = selected & (distance <= width)

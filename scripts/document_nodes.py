@@ -157,7 +157,7 @@ def main() -> None:
         ("Segment", "SEGMENT.md", node.create_segment_node),
         ("Refine", "REFINE.md", refine_node.create_refine_node),
         ("Inpaint", "INPAINT.md", inpaint_node.create_inpaint_node),
-        ("Generative Fill / Mage", "GENERATIVE_FILL.md",
+        ("Generative Fill / MOSS AnyPaint", "GENERATIVE_FILL.md",
          generative_fill_node.create_generative_fill_node),
         ("DLSS", "DLSS.md", dlss_node.create_dlss_node),
         ("LTX Alpha Gen", "LTX_ALPHA.md", ltx_alpha_node.create_ltx_alpha_node),
@@ -169,11 +169,12 @@ def main() -> None:
             selected.setSelected(False)
         current = create()
         records.append((title, guide, capture(current, standard)))
-        if title == "Generative Fill / Mage":
-            current["model"].setValue(generative_fill_node.MODEL_LABELS[0])
-            generative_fill_node._ensure_model_control(current)
-            records.append((f"Generative Fill / {current['model'].value()}", guide,
-                            capture(current, standard)))
+        if title == "Generative Fill / MOSS AnyPaint":
+            for model_id in (generative_fill_node.MAGE_PROVIDER_ID, generative_fill_node.PROVIDER_ID):
+                current["model"].setValue(generative_fill_node.MODEL_LABELS[generative_fill_node.MODEL_IDS.index(model_id)])
+                generative_fill_node._ensure_model_control(current)
+                records.append((f"Generative Fill / {current['model'].value()}", guide,
+                                capture(current, standard)))
 
     for title, factory in (("Point Tracker", tracking_node.create_point_tracker),
                            ("Planar Tracker", tracking_node.create_planar_tracker)):

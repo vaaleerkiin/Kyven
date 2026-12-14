@@ -14,7 +14,7 @@ _FALLBACKS = {
     "segment": "sam2.1-small",
     "refine": "vitmatte-small-composition-1k",
     "inpaint": "big-lama-native",
-    "generative_fill": "mage-flow-edit-turbo-q6",
+    "generative_fill": "moss-anypaint-int8",
 }
 
 
@@ -33,6 +33,8 @@ def load_defaults() -> dict[str, str]:
         for task in defaults:
             value = stored.get(task)
             if isinstance(value, str) and value:
+                if task == "generative_fill" and value in {"qwen-image-edit-2511-q4", "z-image-turbo-q4-fun-inpaint"}:
+                    continue
                 defaults[task] = value
     return defaults
 

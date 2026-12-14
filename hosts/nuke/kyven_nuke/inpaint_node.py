@@ -620,6 +620,14 @@ def _apply(
     _refresh_node_output(node)
 
 
+def full_frame_selected(node: Any) -> bool:
+    return "fill_edit_area" in node.knobs() and node["fill_edit_area"].value() == "Full Frame"
+
+
+def inputs_connected(node: Any) -> bool:
+    return node.input(SOURCE_INPUT) is not None and (full_frame_selected(node) or node.input(MASK_INPUT) is not None)
+
+
 def _prepare_input_export_graph(node: Any) -> None:
     if _inside(node, "KyvenInpaintModelMaskWrite") is None:
         _ensure_inpaint_preview_graph(node)
@@ -629,6 +637,7 @@ def _prepare_input_export_graph(node: Any) -> None:
         or node.knob("fill_expand_sampling") is None
         or node.knob("flux_background_guide") is None
         or node.knob("mage_focus_small_additions") is None
+        or node.node("KyvenFillInputArea") is None
         or node["mask_section"].visible()
     ):
         from kyven_nuke.generative_fill_node import _ensure_fill_graph
@@ -646,11 +655,12 @@ def process_current_frame_for_node(
     nuke = _nuke()
     node_name = str(node.fullName())
     _ensure_input_order(node)
-    source, mask = node.input(SOURCE_INPUT), node.input(MASK_INPUT)
-    if source is None or mask is None:
-        _set_status(node_name, "Connect Source and Mask before generating." if submit_method == "submit_generative_fill" else "Connect Source and Mask before processing.")
+    source = node.input(SOURCE_INPUT)
+    if not inputs_connected(node):
+        needed = "Source" if full_frame_selected(node) else "Source and Mask"
+        _set_status(node_name, f"Connect {needed} before processing.")
         if not live:
-            nuke.message(f"Kyven {display_name} needs Source and Mask inputs.")
+            nuke.message(f"Kyven {display_name} needs {needed}.")
         return
     _prepare_input_export_graph(node)
     frame = int(nuke.frame())
@@ -686,14 +696,15 @@ def process_current_frame_for_node(
                 _finish_progress(node_name)
             _set_busy(node_name, False)
             return
-        current_input(nuke, node, model_mask_writer, frame)
+        if not full_frame_selected(node):
+            current_input(nuke, node, model_mask_writer, frame)
         if _export_cancelled(node_name):
             _set_status(node_name, f"{display_name} export cancelled after Model Mask.")
             if show_progress:
                 _finish_progress(node_name)
             _set_busy(node_name, False)
             return
-        if mask_writer is not None:
+        if mask_writer is not None and not full_frame_selected(node):
             current_input(nuke, node, mask_writer, frame)
     except Exception as exc:  # noqa: BLE001
         if show_progress:
@@ -768,9 +779,11 @@ def process_frame_range_for_node(
     submit_method: str = "submit_inpaint",
     display_name: str = "Inpaint",
 ) -> None:
-    nuke = _nuke(); _ensure_input_order(node); source, mask = node.input(SOURCE_INPUT), node.input(MASK_INPUT)
+    nuke = _nuke(); _ensure_input_order(node); source = node.input(SOURCE_INPUT)
     node_name = str(node.fullName())
-    if source is None or mask is None: nuke.message("Connect Source and Mask first."); return
+    if not inputs_connected(node):
+        nuke.message("Connect Source first." if full_frame_selected(node) else "Connect Source and Mask first.")
+        return
     first, last = frame_range.resolve(nuke, node)
     if last < first: nuke.message("Range Last must be equal to or greater than Range First."); return
     _prepare_input_export_graph(node)
@@ -818,13 +831,16 @@ def process_frame_range_for_node(
             use_input(nuke, node, source_writer, frame)
             if _export_cancelled(node_name):
                 _finish_progress(node_name); _set_busy(node_name, False); _set_status(node_name, f"Inpaint range cancelled after Source {frame}."); return
-            use_input(nuke, node, model_mask_writer, frame)
-            if mask_writer is not None:
+            if not full_frame_selected(node):
+                use_input(nuke, node, model_mask_writer, frame)
+            if mask_writer is not None and not full_frame_selected(node):
                 use_input(nuke, node, mask_writer, frame)
     except Exception as exc:  # noqa: BLE001
         _finish_progress(node_name); _set_busy(node_name, False); nuke.message(f"Inpaint export failed: {exc}"); return
-    required_patterns = [("Source", source_pattern), ("Model Mask", model_mask_pattern)]
-    if mask_writer is not None:
+    required_patterns = [("Source", source_pattern)]
+    if not full_frame_selected(node):
+        required_patterns.append(("Model Mask", model_mask_pattern))
+    if mask_writer is not None and not full_frame_selected(node):
         required_patterns.append(("Mask", mask_pattern))
     for kind, pattern in required_patterns:
         missing = _missing_sequence_frames(pattern, first, last)

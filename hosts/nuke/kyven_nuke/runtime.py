@@ -17,7 +17,7 @@ from kyven_nuke import config
 from kyven_nuke.client import NukeKyvenClient, NukeKyvenClientError
 
 PORT = 18788
-REQUIRED_API_VERSION = 63
+REQUIRED_API_VERSION = 65
 LEGACY_PORTS = (8765, 8766, 8767, 8768, 8769, 18768, 18769, 18770, 18771, 18772, 18773, 18774, 18775, 18776, 18777, 18778, 18779, 18780, 18781, 18782, 18783, 18784, 18785, 18786, 18787)
 _server_start_lock = threading.Lock()
 _runtime_install_lock = threading.RLock()
@@ -68,11 +68,10 @@ def _runtime_probe(runtime_id: str) -> str:
                 "from transformers import VitMatteForImageMatting; "
                 f"runpy.run_path({setup!r})['check_runtime']()")
     if runtime_id == "generative-fill":
-        executable = config.runtime_dir() / "generative-fill/venv" / (
+        executable = config.runtime_dir() / runtime_id / "venv" / (
             "Scripts/python.exe" if os.name == "nt" else "bin/python")
-        return ("import subprocess; subprocess.run([" + repr(str(executable)) +
-                ", '-I', " + repr(str(config.root() / "scripts/setup_generative_fill.py")) +
-                ", '--check'], check=True)")
+        command = _runtime_install_command(runtime_id, executable) + ["--check"]
+        return f"import subprocess; subprocess.run({command!r}, check=True)"
     if runtime_id == "dlss":
         return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
                 "reset_inherited_dll_directory(); import OpenEXR; assert hasattr(OpenEXR, 'File')")

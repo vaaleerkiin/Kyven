@@ -146,6 +146,12 @@ def test_real_nuke_fill_identity_has_no_pixel_shift_or_bbox_offset(tmp_path):
         spectrum = np.fft.fft2(a) * np.conj(np.fft.fft2(b))
         correlation = np.fft.ifft2(spectrum / np.maximum(abs(spectrum), 1e-10)).real
         assert np.unravel_index(np.argmax(correlation), correlation.shape) == (0, 0)
+    # The packed Source export carries the Roto input, even when the plate's
+    # own alpha is 0.37 and the smaller Roto format has black RGB everywhere.
+    with (Image.open(tmp_path / "641x389-bbox-709-input.tif") as packed,
+          Image.open(tmp_path / "small-mask.tif") as exported):
+        assert packed.getchannel("A").getbbox() == (74, 239, 200, 341)
+        np.testing.assert_array_equal(packed.getchannel("A"), exported.getchannel("R"))
 
 
 def test_real_nuke_refine_optional_integration_does_not_run_model_or_change_cache(tmp_path):

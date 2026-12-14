@@ -77,7 +77,7 @@ The installer prints the Nuke plugin path at the end.
 | [Segment](SEGMENT.md) | SAM 2 segmentation and video tracking | Install a SAM 2 variant in Model Manager. |
 | [Refine](REFINE.md) | Trimap preparation and matting providers | Install a matting model such as ViTMatte Small. |
 | [Inpaint](INPAINT.md) | LaMa object-removal providers | Install Big-LaMa Native for the factory model, or select LaMa ONNX Fast for CPU previews. |
-| [Generative Fill](GENERATIVE_FILL.md#first-use) | Prompted masked edits | Choose a backend in the node and click **Install / Repair Model**. |
+| [Generative Fill](GENERATIVE_FILL.md#first-use) | Prompted masked or full-frame edits | Choose MOSS AnyPaint, Mage or Klein and click **Install / Repair Model**. |
 | [Point Tracker](TRACKING.md) | Point tracking, per-point refinement and native Nuke exports | Choose **Classical** for CPU tracking. For **AI Hybrid**, install BootsTAPIR or TAPNext++ through Model Manager. |
 | [Planar Tracker](TRACKING.md) | Surface tracking, corner corrections and warp exports | Choose **Classical** for a CPU solve. **AI Hybrid** uses the same optional tracking models as Point Tracker. |
 | [WAFT SmartVector](WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |

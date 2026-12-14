@@ -16,10 +16,11 @@ from kyven.inpaint.models import InpaintCapabilities
 
 class MageProvider(KleinLanPaintProvider):
     auto_stitch_all_edits = True
+    model_id = MAGE_PROVIDER_ID
 
     def __init__(self, models_dir, device="auto"):
         super().__init__(models_dir, device)
-        self.models = models_dir.resolve() / MAGE_PROVIDER_ID
+        self.models = models_dir.resolve() / self.model_id
         self.runtime = self.runtime.with_name("mage-fill")
         self.python = self.runtime / (
             "venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python"
@@ -41,7 +42,7 @@ class MageProvider(KleinLanPaintProvider):
         )
 
     def _bundle_ready(self):
-        return bundle_ready(self.models, verify=True, model_id=MAGE_PROVIDER_ID)
+        return bundle_ready(self.models, verify=True, model_id=self.model_id)
 
     def is_installed(self) -> bool:
         return self.python.is_file() and self._bundle_ready()

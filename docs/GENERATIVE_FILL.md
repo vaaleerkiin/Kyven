@@ -3,7 +3,7 @@
 [Documentation home](README.md) · [Visual guide](NODES.md#generative-fill) ·
 [Nuke workflow](NUKE.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
-**Kyven Generative Fill edits a masked region using a text instruction.** Remove,
+**Kyven Generative Fill edits a masked region or the whole Source using a text instruction.** Remove,
 add, replace or modify content with **Nodes > Kyven > Generative Fill**. The native
 Nuke Group sends Source and Mask to a separate local worker. No ComfyUI or hosted
 inference service is required.
@@ -22,15 +22,14 @@ For masked edits that use neighboring frames, see [MiniMax H3 Inpaint](MINIMAX_I
 
 | Model | New-node settings | Processing Resolution limit | Runtime / edges |
 | --- | --- | --- | --- |
-| **Mage-Flow Edit Turbo Q6** | Factory default; 512 px, 4 steps | 2048 px | Private native worker; live Lab Color Match and edge feather in Nuke |
+| **[MOSS AnyPaint INT8](MOSS_FILL.md)** | Factory default, 512 px, 8 steps | 1024 px | Separate Roto mask, clean reference, DMD2, live soft edges |
+| **Mage-Flow Edit Turbo Q6** | 512 px, 4 steps | 2048 px | Private native worker with continuous latent alpha |
 | **FLUX.2 Klein 4B Q4 + LanPaint** | Alternative; 512 px, 4 steps | 1024 px | Private Torch/Diffusers/LanPaint worker; live Lab Color Match and edge feather in Nuke |
 
 **Set as Default** in Model Manager affects new nodes. Existing nodes retain their
-selection. FLUX Base is retired from fresh nodes and normal model selection;
-existing Base nodes retain a Legacy entry and their caches. Mage hides LanPaint,
-VAE tile and Base-only controls. MOSS is retired
-from normal selection; its catalog entry remains for managing existing installs.
-[MOSS notes](MOSS_FILL.md) cover that experimental backend.
+Mage and FLUX selections. Existing FLUX Base nodes retain a Legacy entry
+and their caches. Upgrading a Qwen Edit or unfinished Z-Image Fun Inpaint
+node selects AnyPaint and requires a Mask before the next generation.
 
 ## First use
 
@@ -38,12 +37,15 @@ from normal selection; its catalog entry remains for managing existing installs.
    Model Manager installs/verifies weights, required components and the private
    runtime. A private Python 3.12 is prepared if needed. **Install Required
    Components** installs dependencies only, without weights.
-2. Connect Source to **input 1, Source** (left), edit Mask to **input 0, Mask**
-   (right). Mask reads **alpha**, not RGB: white selects edits, black protects
-   Source, fractional alpha controls the final blend.
-3. Enter Prompt, for example `Remove the vase and continue the wall and floor`.
-   English and Russian work; non-Latin image prompts are translated locally.
-   **Improve Prompt** and **Restore Original** are optional text actions.
+2. Connect the plate to **input 1, Source** and Roto to **input 0, Mask**.
+   AnyPaint uses the alpha of the separate matte. Black protects the image.
+   Any nonzero alpha selects the edit. The original soft edge controls the Nuke composite.
+3. Choose **Operation**. **Remove** can run without text. It uses a verified local
+   Big-LaMa model when available to estimate the background before MOSS samples
+   the selection. Otherwise it uses an OpenCV estimate. For **Add**, **Replace**
+   or **Modify**, describe the finished image, for example `a blue ceramic vase
+   on a wooden table, natural daylight`. **Auto** interprets an instruction.
+   The worker converts Russian prompts locally. **Improve Prompt** is optional.
 4. Set **Cache Folder**, **Cache Name** and **Version**. Start with **Processing
    Resolution 512**, then **Process Current Frame**.
 5. Inspect **Result**, **Difference** and the mask edge. Change seed, instruction,
@@ -58,7 +60,20 @@ alone does not install PyTorch, SAM or FLUX. The distilled FLUX bundle is about
 10.83 GB and uses a separate environment. Artifacts are revision-pinned and
 size/SHA-256 verified.
 
-For terminal setup, choose **14** for Mage or **12** for FLUX in `install.cmd`.
+The MOSS AnyPaint bundle totals **14.36 GB** before Python dependencies.
+It contains MOSS Image Base INT8, Qwen3.5 text weights, the VAE and both adapters.
+[Setup and mask behavior](MOSS_FILL.md)
+
+### Edit the entire image after a local fill
+
+Connect the first node's **Result** to **Source** on a second Generative Fill.
+Choose **Mage** or **FLUX**, select **Edit Area → Full Frame**, enter the next instruction and click **Process
+Current Frame**. The second model sees the edited RGB as its image reference and
+samples the complete frame. It needs only Source. The first node's version
+remains available for local edge and color adjustments. Refresh the second
+node's input frames after changing that upstream result.
+
+For terminal setup in `install.cmd`, choose **13** for MOSS, **14** for Mage or **12** for FLUX.
 You can also run `install.cmd -Model mage-flow-edit-turbo-q6` or
 `install.cmd -Model flux2-klein-4b-q4-lanpaint`.
 
@@ -102,8 +117,9 @@ replacements, additions and recolors use one pass. Disable the pass in
 the encoded prompt across both passes and keeps the draft if refinement runs
 out of VRAM with retry enabled.
 Mage's dropdown offers 256 (preview), 512, 768, 1024, 1280, 1536, 1792 and 2048;
-FLUX stops at 1024. Saved custom sizes remain available. Changing resolution needs
-new generation. CLI/API defaults to 768; new Nuke nodes start at 512.
+MOSS AnyPaint and FLUX stop at 1024. Saved custom sizes remain available.
+Changing resolution requires a new generation. New Nuke nodes start at 512.
+The API starts at 512 for MOSS and 768 for Mage and FLUX.
 
 ## Artist permission, sampling mask and edges
 
@@ -130,11 +146,12 @@ Source. Extend that alpha to cover the surviving pixels, then use **Refresh Fram
 and generate again. **Mask Blur** and **Grow / Erode** in the result section only
 adjust how Nuke composites the available patch.
 
-Both models keep generation and compositing separate:
+The generation mask and result mask have different roles.
 
-- **Model mask:** input alpha, optionally inverted in **Advanced**,
-  exported as a binary mask. Crop and working-resolution
-  resampling happen in the worker; result controls do not change this mask.
+- **Model mask** controls sampling. AnyPaint hides selected pixels from its reference
+  and restores the known background latents after every step. Maximum pooling
+  keeps thin strokes selected. Mage uses continuous alpha in latent space.
+  FLUX uses binary support with LanPaint.
 - **Result mask:** input alpha, **Grow / Erode (px)**, **Mask Blur (px)**, then
   generated crop coverage. Both controls default to 0 and operate after generation.
   Positive grow expands, negative grow shrinks, and blur is ordinary Gaussian Blur.
@@ -144,7 +161,8 @@ It cannot change the generation request or trigger inference. An empty input mas
 returns Source without loading a model. Result preserves Source alpha and auxiliary
 channels; RGB outside the final blend mask comes from live float Nuke Source.
 
-Mage samples any nonzero alpha. FLUX protects the original context by default.
+Fractional alpha guides Mage sampling and also feathers the final
+composite. Its effect on generated RGB is nonlinear. FLUX protects the original context by default.
 Enable **Expand Sampling Mask** in Advanced to use **Model Mask Grow** and
 **Generation Overlap** for inference. Generate existing FLUX nodes once to create the
 paired native patches for live controls. Legacy caches remain readable.
@@ -210,9 +228,9 @@ The selected backend's local Qwen helper improves text and translates prompts.
 **Improve Prompt** changes text, not image pixels; generate afterward.
 **Restore Original** restores text kept before the last successful improvement.
 Late replies preserve newer artist edits. With Source and Mask connected, the
-helper can use the current crop and mask. FLUX uses Mage's Qwen vision helper
+helper can use the current crop and mask. MOSS and FLUX use Mage's Qwen vision helper
 when the private Mage runtime and its verified model bundle are installed.
-If either is missing, FLUX stays loaded and improves the prompt with its local text helper.
+Otherwise each backend uses its own local text encoder.
 Automatic translation during generation records its text in **Last Improved
 Prompt**. The editable prompt stays stable so repeating generation can reuse
 the same cache. If Mage's translation helper fails, generation uses the original
@@ -224,24 +242,47 @@ generation timeout, OOM retry and memory profile affect image generation. The ti
 the worker and excludes time spent waiting in the server queue. FLUX
 also exposes LanPaint solver settings and VAE Tile Size; Base exposes Base Guidance.
 Distilled Klein guidance stays fixed at 1. See the
-[control reference](NODE_CONTROLS.md#generative-fill--mage).
+[control reference](NODE_CONTROLS.md#generative-fill--moss-anypaint).
 
 ## Memory and recovery
 
 This optional heavier workflow leaves the CPU/4 GB LaMa path available. Recorded
-GPU qualification used RTX 4070 Laptop 8 GB / 32 GB RAM. CPU inference is selectable,
-but a lightweight CPU smoke test is not a full-size quality/performance benchmark.
+GPU qualification used RTX 4070 Laptop 8 GB / 32 GB RAM. Low Memory limits
+the working side to 512 px. MOSS AnyPaint has no 4 GB GPU guarantee.
 
-Qwen text encoding runs on CPU and image stages use staged GPU execution. When
+Text weights stay in system RAM. AnyPaint can transfer individual projections
+to CUDA for text processing and streams image layers as needed. When
 the runtime reports a memory limit and a smaller working canvas is available,
 the default retries once and reports the reduced size. Mage retries at half the
 requested side, bounded to 256–512 px. If the high-resolution detail pass runs out
 of memory after the draft completes, it can return the draft. A second failure
-returns a recoverable error. Cancel, timeout or unload terminates
-the private worker; successful workers stay resident. Logs are under
-`.runtime/mage-fill/` or `.runtime/generative-fill/` for the selected backend.
+returns a recoverable error. Cancel, timeout or unload terminates the private
+worker. The render's `_kyven_work/worker.log` contains the native diagnostics.
 
 ## Measured qualification
+
+The December 12 comparison predates AnyPaint. It used NukeX 16.0v4, an RTX 4070 Laptop with 8 GB
+VRAM, 32 GB RAM, and the same 1024 × 540 street plate. Local edits used seed
+42, 92 px of context, a 768 px processing limit and identical source mattes.
+The jacket and lettering used the plate as photographed. For the color test,
+a magenta cast was applied to the white car while retaining the clean plate
+as ground truth. Median ΔE76 measures the D65 Lab distance from that plate
+across the 4,756 most opaque pixels (alpha at least 250/255). Lower is closer.
+The damaged input measured 38.73. The models saw only the damaged input.
+
+On the jacket, changing the retired Qwen editor's maximum alpha from 255 to 64 kept the same
+nonzero support, prompt, seed and 416 × 416 canvas. In the fully selected
+interior of the original matte, the mean absolute difference between the
+**raw generated patch** and the source fell from 47.64 to 1.39 sRGB levels
+on a 0–255 scale. 99.74% of those predicted pixels differed between the two
+runs. Final compositing and Lab matching were excluded from that measurement.
+
+To check protected colors, Source and Result were rendered through Nuke to
+32-bit float EXRs in working space. Every protected RGB sample matched for
+the jacket, sign and car edits with neutral edge controls. The service's PNG
+result also matched the exported input outside the artist matte. Independently
+writing the two Nuke branches as 8-bit PNGs produced differences of up to one
+code value on this plate.
 
 Six tasks on one street frame with two seeds
 each, at a maximum 512-pixel crop side, gave median image-generation times of
@@ -305,7 +346,22 @@ does not read Nuke's saved model default. HTTP routes are
 job polling/cancellation. `kyven prompt-enhance --prompt "a blue vase" --models-dir models`
 improves text; `--system-prompt instructions.txt` supplies a custom instruction.
 
+Use `"model_id": "moss-anypaint-int8"` and supply Source, Mask and Output as
+absolute paths. The API defaults to eight steps, alpha mode and a 512 px limit.
+Use `"mask_channel": "alpha"` for an RGBA matte or `"luminance"` for a grayscale
+mask. For promptless removal use `"fill": {"operation": "remove"}`.
+Mage and FLUX allow `"mask_mode": "full_frame"` without a mask path.
+
 ## Licensing and updates
+
+[MOSS AnyPaint](MOSS_FILL.md) uses Apache-2.0 weights and a separate GPL-3.0
+worker. Keep all notices and observe the worker's source distribution terms
+when shipping a prepared installation. FLUX uses [LanPaint](https://github.com/scraed/LanPaint).
+
+The published FLUX.2 Klein **4B** weights allow commercial use under Apache-2.0.
+The Klein **9B** weights and Qwen-Image **2.1** have non-commercial public
+licenses. Commercial deployment with those weights requires separate permission.
+[Klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) · [Klein 9B license](https://huggingface.co/black-forest-labs/FLUX.2-klein-9B) · [Qwen-Image 2.1 license](https://github.com/QwenLM/Qwen-Image-2.1/blob/main/LICENSE)
 
 Mage/Q6 conversion, stable-diffusion.cpp and llama.cpp are MIT; Qwen3-VL is
 Apache-2.0. CUDA redistributables retain NVIDIA's terms. Mage does not import
@@ -319,7 +375,7 @@ The Nuke adapter and IPC client remain Apache-2.0. See
 Restart Nuke and the server after updating. Select a saved Fill Group
 and use **Upgrade Selected Generative Fill Node**, then generate once to prepare
 the live Lab/edge patches. Existing FLUX/Base selections and rendered caches remain;
-Base appears only on existing legacy nodes. Early Z-Image IDs
+Base appears only on existing legacy nodes. Early Z-Image LanPaint IDs
 migrate to distilled Klein, invalidating old inference identity without deleting
 renders. Follow WAFT's separate update procedure for that standalone plugin.
 

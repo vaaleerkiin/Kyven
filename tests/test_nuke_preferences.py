@@ -19,9 +19,21 @@ class NukePreferencesTests(unittest.TestCase):
             mock.patch("kyven_nuke.preferences.config.runtime_dir", return_value=Path(directory)),
         ):
             self.assertEqual(load_defaults()["refine"], "vitmatte-small-composition-1k")
-            self.assertEqual(load_defaults()["generative_fill"], "mage-flow-edit-turbo-q6")
+            self.assertEqual(load_defaults()["generative_fill"], "moss-anypaint-int8")
             (Path(directory) / "preferences.json").write_text("broken", encoding="utf-8")
             self.assertEqual(load_defaults()["segment"], "sam2.1-small")
+
+    def test_removed_editors_fall_back_to_anypaint_but_keep_explicit_mage_and_flux(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch("kyven_nuke.preferences.config.runtime_dir", return_value=Path(directory)),
+        ):
+            for model in ("qwen-image-edit-2511-q4", "z-image-turbo-q4-fun-inpaint"):
+                set_default_model("generative_fill", model)
+                self.assertEqual(load_defaults()["generative_fill"], "moss-anypaint-int8")
+            for model in ("mage-flow-edit-turbo-q6", "flux2-klein-4b-q4-lanpaint"):
+                set_default_model("generative_fill", model)
+                self.assertEqual(load_defaults()["generative_fill"], model)
 
     def test_selected_default_is_persistent_and_resolves_to_index(self) -> None:
         with (

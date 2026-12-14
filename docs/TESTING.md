@@ -107,6 +107,12 @@ and the DLSS runtime; WAFT also requires a licensed Nuke 16 process.
 
 ## GPU and release qualification
 
+The AnyPaint contract suite runs without model downloads. It checks mask
+inversion, operation validation, promptless removal, the eight-step noise schedule,
+reference attention, both adapter precisions and restoration of known latents.
+Run `python -m pytest tests/test_anypaint.py tests/test_generative_fill.py -q`.
+The Nuke tests below also check retired model migration and input alignment.
+
 Native Mage postprocessing checks use synthetic raw/matched cached patches and
 verify independent Lab luminance/chroma control, exact outside-mask float Source,
 Source alpha, signed grow/erode, ordinary Gaussian Blur and mask preview, unchanged

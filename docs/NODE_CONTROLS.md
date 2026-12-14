@@ -151,7 +151,7 @@ Inputs: `0` Mask, `1` Source.
 | **Last** | Range = Custom | Last included frame. |
 | **Process Frame Range** | Frame Scope = Frame Range | Process every frame in the selected range. |
 
-## Generative Fill / Mage
+## Generative Fill / MOSS AnyPaint
 
 [Task guide](GENERATIVE_FILL.md)
 
@@ -159,8 +159,73 @@ Inputs: `0` Mask, `1` Source.
 
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
-| **Model** (`model`) | Mage-Flow Edit Turbo Q6 | Selects Mage or FLUX for local masked image editing. Mage is the factory default; FLUX uses LanPaint, and Base is a slower preview option. Install / Repair Model prepares the selected backend. Choices: FLUX.2 Klein 4B Q4 + LanPaint; Mage-Flow Edit Turbo Q6. |
-| **Processing Resolution** (`working_resolution`) | 512 | Maximum crop side used by the model, not final output size. Mage supports up to 2048; FLUX up to 1024. Larger sizes need more memory. Generate again to apply. Choices: 256; 512; 768; 1024; 1280; 1536; 1792; 2048. |
+| **Model** (`model`) | MOSS AnyPaint INT8 | MOSS AnyPaint regenerates nonzero Mask alpha during sampling. Nuke blends the patch with the original soft matte. Mage uses a four-step editor. FLUX uses LanPaint. Choices: FLUX.2 Klein 4B Q4 + LanPaint; Mage-Flow Edit Turbo Q6; MOSS AnyPaint INT8. |
+| **Operation** (`fill_operation`) | Auto | Connect a Roto matte to Mask. Remove can use an empty prompt or a description of the background. For Add and Replace, describe the new object. For Modify, describe the finished appearance inside the matte. Choices: Auto; Remove; Replace; Add; Modify. |
+| **Processing Resolution** (`working_resolution`) | 512 | Maximum crop side used by the model, not final output size. Mage supports up to 2048. MOSS AnyPaint and FLUX support 1024. Larger sizes need more memory. Generate again to apply. Choices: 256; 512; 768; 1024. |
+| **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
+| **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
+| **Install / Repair Model** (`install_fill_runtime`) | Action | Install or verify the selected model and all its required components. Existing verified weights are reused. |
+| **fill_prompt_editor** (`fill_prompt_editor`) | kyven_nuke.generative_fill_node.PromptEditor() | Describe the edit: remove, add, replace or modify. Russian is translated automatically. The mask limits where pixels may change. |
+| **Improve Prompt** (`improve_prompt`) | Action | Improve a short instruction locally. The Qwen vision helper uses the current crop and mask when installed, with text as the fallback. |
+| **Restore Original** (`restore_prompt`) | Action | Restore the text that was present before the last successful Improve Prompt action. |
+| **Seed** (`seed`) | 42.0 | A fixed integer seed makes repeated generation reproducible with the same settings and runtime. |
+| **Color Matching** (`fill_color_mode`) | Lab | Lab fits the patch to shared context outside the model mask. Match Luminance controls brightness and contrast. Lower Match Chroma to retain more of a new object's generated color. Adjust either after generation. Off disables the Lab fit. Choices: Lab; Off. |
+| **Color Match Strength** (`fill_color_match`) | 1.0 | Master amount of the cached Lab match. 0 keeps raw generated colors; 1 applies the selected luminance/chroma amounts. Updates without inference. |
+| **Match Luminance** (`fill_match_luminance`) | 1.0 | 0 preserves the generated value; 1 applies the fitted Lab match. Updates cached pixels in Nuke without generation. |
+| **Match Chroma** (`fill_match_chroma`) | 1.0 | 0 preserves the generated value; 1 applies the fitted Lab match. Updates cached pixels in Nuke without generation. |
+| **Crop Mode** (`crop_mode`) | auto | Auto finds the useful mask area and adds Context Padding. Manual uses your Manual ROI rectangle. Full processes the entire source. A tighter crop can save work, but keep enough surrounding image for the model. Choices: auto; manual; full. |
+| **Context Padding (px)** (`context_padding`) | 256.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
+| **Show Model Context** (`show_fill_context`) | False | Show the model crop in the Viewer. Green outlines context and orange outlines local detail. |
+| **Reset ROI to Source** (`reset_roi`) | Action | Resets the manual processing rectangle to the full Source image. Use if the crop is misplaced or too small. |
+| **Frame Scope** (`input_cache_scope`) | Current Frame | Current Frame is the default: only the current-frame action is shown. Select Frame Range explicitly to reveal range processing and range bounds. Cache Frames and Refresh Frames use the same scope. Choices: Current Frame; Frame Range. |
+| **Process Current Frame** (`process_frame`) | Action | Processes only the current timeline frame with these settings. Use this to judge the result before processing a whole range. |
+| **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
+| **Output Mode** (`output_mode`) | Result | Result keeps Source alpha and auxiliary channels. Result + Mask Alpha uses the result permission alpha; Result Premult also premultiplies RGB. Generated Patch exposes replacement RGB with permission alpha. Difference shows the RGB change; Source bypasses generation. Choices: Result; Result + Mask Alpha; Result Premult; Generated Patch; Difference; Source. |
+| **Grow / Erode (px)** (`fill_blend_margin`) | 0.0 | After generation only: positive grows the blend mask, negative shrinks it. Source pixels; never changes the mask sent to the model. Limited to the generated crop. |
+| **Mask Blur (px)** (`edge_softness`) | 0.0 | Ordinary Gaussian Blur after Grow / Erode, in Source pixels. 0 disables blur. Updates cached pixels immediately; never changes the model mask. |
+| **Preview Blend Mask** (`fill_preview_blend_mask`) | False | Show the final blend alpha after Grow / Erode and Gaussian Blur. |
+| **Create Result Read** (`create_result_read`) | Action | Read the cached base result. Use a normal Write on this Group to save the live Color Match and edge adjustments, Source alpha and auxiliary channels. |
+| **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
+| **Cache Name** (`inpaint_name`) | KyvenGenerativeFill | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
+| **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
+| **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
+| **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
+| **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
+| **Delete Node Cache** (`delete_node_cache`) | Action | Deletes cached files for this node's cache. Results must be regenerated afterward, and nodes or Reads sharing that cache may lose their files. |
+| **Status** (`kyven_status`) | Ready | Reports readiness, processing progress or the latest error. If a result does not update, read this field for the next action. |
+| **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
+| **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
+| **Invert Input Mask** (`invert_mask`) | False | Invert the input alpha before interpreting the edit permission mask. |
+| **Diffusion Steps** (`steps`) | 8 | MOSS AnyPaint uses 8 steps. Mage and distilled Klein use 4 steps. |
+| **Generation Timeout (s)** (`generation_timeout`) | 1800 | Cancel and unload the worker if a generation exceeds this limit. |
+| **Retry Smaller After Memory Error** (`oom_retry`) | True | Retry once with a smaller working crop. The original output mask stays unchanged. |
+| **Memory Profile** (`profile`) | balanced | Controls the inference memory/performance configuration. Start with balanced; try low_memory if GPU memory runs out. Quality may require more memory. This is not a guarantee of better results for every model. Choices: low_memory; balanced; quality. |
+| **System Prompt** (`qwen_system_prompt`) | See editable text in node | Instruction used only by Improve Prompt. Qwen is text-only and cannot inspect the source image. |
+| **Maximum New Tokens** (`qwen_max_tokens`) | 192 | Limit how much text Qwen can generate. Lower values are faster on CPU. |
+| **Prompt Timeout (s)** (`qwen_timeout`) | 600 | Stop prompt improvement and unload its worker when this time limit is reached. |
+| **Temperature** (`qwen_temperature`) | 0.6 | Text sampling randomness. Zero selects deterministic greedy decoding. |
+| **Top P** (`qwen_top_p`) | 0.9 | Restrict text sampling to the smallest token set reaching this cumulative probability. |
+| **Reset System Prompt** (`reset_qwen_system`) | Action | Restore the default prompt-refinement instruction without changing the image prompt. |
+| **Last Improved Prompt** (`improved_prompt`) | Empty | Last Qwen result, including results saved when a newer artist edit prevented automatic replacement. |
+
+| Additional range control | Shown when | What it does |
+| --- | --- | --- |
+| **Range** | Frame Scope = Frame Range | Choose Global, Input or Custom. |
+| **First** | Range = Custom | First included frame. |
+| **Last** | Range = Custom | Last included frame. |
+| **Process Frame Range** | Frame Scope = Frame Range | Process every frame in the selected range. |
+
+## Generative Fill / Mage-Flow Edit Turbo Q6
+
+[Task guide](GENERATIVE_FILL.md)
+
+Inputs: `0` Mask, `1` Source.
+
+| Control | Initial value / action | What it does |
+| --- | --- | --- |
+| **Model** (`model`) | Mage-Flow Edit Turbo Q6 | MOSS AnyPaint regenerates nonzero Mask alpha during sampling. Nuke blends the patch with the original soft matte. Mage uses a four-step editor. FLUX uses LanPaint. Choices: FLUX.2 Klein 4B Q4 + LanPaint; Mage-Flow Edit Turbo Q6; MOSS AnyPaint INT8. |
+| **Edit Area** (`fill_edit_area`) | Mask Alpha | Mask Alpha uses the connected matte. Full Frame edits the entire Source with the prompt. Choices: Mask Alpha; Full Frame. |
+| **Processing Resolution** (`working_resolution`) | 512 | Maximum crop side used by the model, not final output size. Mage supports up to 2048. MOSS AnyPaint and FLUX support 1024. Larger sizes need more memory. Generate again to apply. Choices: 256; 512; 768; 1024; 1280; 1536; 1792; 2048. |
 | **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
 | **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
 | **Install / Repair Model** (`install_fill_runtime`) | Action | Install or verify the selected model and all its required components. Existing verified weights are reused. |
@@ -198,7 +263,7 @@ Inputs: `0` Mask, `1` Source.
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
 | **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
 | **Invert Input Mask** (`invert_mask`) | False | Invert the input alpha before interpreting the edit permission mask. |
-| **Diffusion Steps** (`steps`) | 4 | Mage and distilled Klein use 4 steps. Base starts at 20. More steps cost time. |
+| **Diffusion Steps** (`steps`) | 4 | MOSS AnyPaint uses 8 steps. Mage and distilled Klein use 4 steps. |
 | **Generation Timeout (s)** (`generation_timeout`) | 1800 | Cancel and unload the worker if a generation exceeds this limit. |
 | **Retry Smaller After Memory Error** (`oom_retry`) | True | Retry once with a smaller working crop. The original output mask stays unchanged. |
 | **Memory Profile** (`profile`) | balanced | Controls the inference memory/performance configuration. Start with balanced; try low_memory if GPU memory runs out. Quality may require more memory. This is not a guarantee of better results for every model. Choices: low_memory; balanced; quality. |
@@ -225,8 +290,9 @@ Inputs: `0` Mask, `1` Source.
 
 | Control | Initial value / action | What it does |
 | --- | --- | --- |
-| **Model** (`model`) | FLUX.2 Klein 4B Q4 + LanPaint | Selects Mage or FLUX for local masked image editing. Mage is the factory default; FLUX uses LanPaint, and Base is a slower preview option. Install / Repair Model prepares the selected backend. Choices: FLUX.2 Klein 4B Q4 + LanPaint; Mage-Flow Edit Turbo Q6. |
-| **Processing Resolution** (`working_resolution`) | 512 | Maximum crop side used by the model, not final output size. Mage supports up to 2048; FLUX up to 1024. Larger sizes need more memory. Generate again to apply. Choices: 256; 512; 768; 1024. |
+| **Model** (`model`) | FLUX.2 Klein 4B Q4 + LanPaint | MOSS AnyPaint regenerates nonzero Mask alpha during sampling. Nuke blends the patch with the original soft matte. Mage uses a four-step editor. FLUX uses LanPaint. Choices: FLUX.2 Klein 4B Q4 + LanPaint; Mage-Flow Edit Turbo Q6; MOSS AnyPaint INT8. |
+| **Edit Area** (`fill_edit_area`) | Mask Alpha | Mask Alpha uses the connected matte. Full Frame edits the entire Source with the prompt. Choices: Mask Alpha; Full Frame. |
+| **Processing Resolution** (`working_resolution`) | 512 | Maximum crop side used by the model, not final output size. Mage supports up to 2048. MOSS AnyPaint and FLUX support 1024. Larger sizes need more memory. Generate again to apply. Choices: 256; 512; 768; 1024. |
 | **Reconstruct Background First** (`flux_background_guide`) | False | For object removal, Big-LaMa reconstructs the background on CPU. FLUX uses that image as a reference and fills the interior. Additions and replacements use ordinary generation, including requests to remove one object and add another. Requires Big-LaMa Native for removals. |
 | **Input Colorspace** (`in_colorspace`) | Linear (stored: RGB) | Linear follows the Nuke project working space, including ACES. Choose Rec.709, sRGB or another built-in encoding only for explicitly encoded inputs. Choices: gamma 1.80; gamma 2.20; gamma 2.40; gamma 2.60; rec709 (~1.95); sRGB (~2.20); Cineon; Linear; HSV; HSL; YPbPr; YCbCr; CIE-XYZ; CIE-Yxy; L*a*b*; CIE-LCH; Panalog; REDLog; ViperLog; AlexaV3LogC; PLogLin; SLog; SLog1; SLog2; SLog3; CLog; Log3G10; Log3G12; HybridLogGamma; Protune; BT1886; st2084; Blackmagic Film Generation 5; ARRILogC4. |
 | **Model Manager…** (`open_model_manager`) | Action | Opens the model and runtime manager. Use it to install the components required by the selected model and check their availability. |
@@ -267,7 +333,7 @@ Inputs: `0` Mask, `1` Source.
 | **Threshold** (`mask_threshold`) | 0.0 | Ignore alpha below this cutoff. Retained fractional alpha controls the final blend; the model's sampling mask is binary. |
 | **Model Mask Grow** (`mask_grow`) | 0.0 | Grow the FLUX inference region only. Does not expand the result blend alpha. Mage uses input alpha directly and hides this control. |
 | **Generation Overlap** (`fill_mask_overlap`) | 32 | Generate extra source pixels beyond the sampling region to move model transitions away from the composite edge. This does not expand result permission. |
-| **Diffusion Steps** (`steps`) | 4 | Mage and distilled Klein use 4 steps. Base starts at 20. More steps cost time. |
+| **Diffusion Steps** (`steps`) | 4 | MOSS AnyPaint uses 8 steps. Mage and distilled Klein use 4 steps. |
 | **LanPaint Thinking Steps** (`thinking_steps`) | 2 | Extra conditional sampling iterations. More improves some edits but increases generation time. |
 | **Early Stop** (`lanpaint_early_stop`) | 1 | Skip thinking iterations during this many final diffusion steps. Must be smaller than Diffusion Steps. |
 | **VAE Tile Size** (`vae_tile_size`) | 256 | Smaller decode tiles reduce temporary GPU memory. |

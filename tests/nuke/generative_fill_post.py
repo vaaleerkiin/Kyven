@@ -34,6 +34,7 @@ try:
     mask = nuke.nodes.Expression(inputs=[base], expr0="0", expr1="0", expr2="0",
                                  expr3="x>=24 && x<72 && y>=16 && y<48")
     node = fill.create_generative_fill_node()
+    node["model"].setValue(fill.MODEL_LABELS[1])
     node.setInput(1, source)
     node.setInput(0, mask)
     node["edge_softness"].setValue(0)
@@ -195,7 +196,7 @@ try:
     check("model export has no implicit growth", model_before ==
           [int(24 <= x < 72) for x in range(96)])
     check("preview uses the exact exported mask", node.node("KyvenOutputSwitch").input(6) == model_input)
-    check("two active model choices", list(node["model"].values()) == list(fill.MODEL_LABELS))
+    check("active model choices", list(node["model"].values()) == list(fill.MODEL_LABELS))
     check("resolution is a visible dropdown", node["working_resolution"].visible()
           and not node["working_size"].visible())
     check("Mage menu reaches native 2048 maximum", "2048" in node["working_resolution"].values())
@@ -372,6 +373,39 @@ try:
     refresh_project_color(nuke)
     check("loading an older Fill exposes small additions and keeps its paired cache",
           reopened["mage_focus_small_additions"].value() and post.native_ready(reopened))
+    # A full-frame cache must render without a connected matte, even after
+    # changing the next edit area or reopening the script.
+    from kyven_nuke.input_cache import _specs
+
+    from kyven.cache_layout import manifest_path
+    master = fill.create_generative_fill_node()
+    master.setInput(inpaint_node.SOURCE_INPUT, reopened)
+    master.setInput(inpaint_node.MASK_INPUT, None)
+    master["model"].setValue(fill.MODEL_LABELS[1])
+    master["fill_edit_area"].setValue("Full Frame")
+    master["cache_root"].setValue(destination.parent.as_posix())
+    check("full-frame cache prepares only Source", len(_specs(master, 1, 1, 1)) == 1)
+    frame = patch.with_name("full-output.0001.png")
+    frame.write_bytes(second.read_bytes())
+    manifest = manifest_path(frame)
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps({"metadata": {"permission": "full_frame"}}))
+    inpaint_node._set_result(master, frame)
+    inpaint_node._set_patch(master, frame)
+    def full_rgb(group):
+        return group.sample("rgba.red", 1.5, 1.5)
+    expected = master.node("KyvenPatchSwitch").sample("rgba.red", 1.5, 1.5)
+    check("entire cached RGB reaches the edge with no Mask input",
+          post.full_frame_result(master) and abs(full_rgb(master) - expected) < 1e-6
+          and master.sample("rgba.alpha", 1.5, 1.5) == reopened.sample("rgba.alpha", 1.5, 1.5))
+    master["fill_edit_area"].setValue("Mask Alpha")
+    check("changing the next generation mode preserves the cached full edit",
+          abs(full_rgb(master) - expected) < 1e-6)
+    master_name = master.name()
+    nuke.scriptSaveAs(str(script), overwrite=1)
+    nuke.scriptClear()
+    nuke.scriptOpen(script.as_posix())
+    check("full-frame cache survives reopening", abs(full_rgb(nuke.toNode(master_name)) - expected) < 1e-6)
     report["ok"] = True
 except Exception:  # noqa: BLE001 - persist failures from the separate Nuke process
     report.update(ok=False, traceback=traceback.format_exc())

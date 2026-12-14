@@ -209,6 +209,26 @@
       "runtime": "core"
     },
     {
+      "model_id": "moss-anypaint-int8",
+      "task": "generative_fill",
+      "display_name": "MOSS AnyPaint INT8",
+      "provider": "moss-anypaint-worker",
+      "config": "generative_fill/anypaint_models.json",
+      "filename": "moss-anypaint-int8",
+      "source": "https://huggingface.co/yijunwang2/moss-anypaint",
+      "sha256": "6cc84996283aa42d0c4d7fe1ba25c2de8df3024ac5b6dd4a6f16064d73fedb42",
+      "size_bytes": 14364755191,
+      "parameters_millions": 14000,
+      "recommended_vram_mb": 8192,
+      "supports_cpu": true,
+      "license": "Apache-2.0 weights, GPL-3.0 standalone worker",
+      "license_url": "https://huggingface.co/yijunwang2/moss-anypaint/blob/main/THIRD_PARTY_NOTICES.md",
+      "commercial_use": true,
+      "redistribution": true,
+      "download_type": "verified_bundle",
+      "runtime": "moss-fill"
+    },
+    {
       "model_id": "flux2-klein-4b-q4-lanpaint",
       "task": "generative_fill",
       "display_name": "FLUX.2 Klein 4B Q4 + Qwen3-4B + VAE",
@@ -230,6 +250,7 @@
     },
     {
       "model_id": "moss-sft-int8-edit-lanpaint",
+      "retired": true,
       "task": "generative_fill",
       "display_name": "MOSS Edit (Retired Experiment / Legacy)",
       "provider": "moss-edit-lanpaint-worker",

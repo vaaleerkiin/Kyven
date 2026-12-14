@@ -21,6 +21,7 @@ from kyven.errors import ErrorCode, KyvenError
 from kyven.generative_fill.assets import manifest, manifest_checksum
 from kyven.generative_fill.canvas import fill_canvases, resize_mask_coverage
 from kyven.generative_fill.models import (
+    ANYPAINT_PROVIDER_ID,
     MAGE_PROVIDER_ID,
     PROVIDER_ID,
     EnhancePromptRequest,
@@ -87,6 +88,67 @@ def test_autocrop_grow_and_feather_never_change_outside_original_mask(case):
     assert result.metadata["processing_roi"]["width"] < source.shape[1]
     assert provider.calls[0][1].sum() > mask.sum()
     assert np.asarray(Image.open(result.output))[37, 48, 0] > source[37, 48, 0]
+
+
+@pytest.mark.parametrize("model_id", [MAGE_PROVIDER_ID, ANYPAINT_PROVIDER_ID])
+def test_continuous_alpha_reaches_provider_before_compositing(case, model_id):
+    source, mask, request, provider, registry = case
+    registry.register(model_id, lambda: provider)
+    request = replace(request, provider_id=model_id, mask_channel="alpha", crop_mode="full",
+                      fill=replace(request.fill, mask_mode="alpha", native_postprocess=True))
+    # Black RGB in the matte must not erase the artist's soft alpha.
+    matte = Image.new("RGBA", (mask.shape[1], mask.shape[0]))
+    matte.putalpha(Image.fromarray(mask))
+    matte.save(request.mask)
+    service = InpaintService(registry)
+    first = service.run(request)
+    np.testing.assert_array_equal(provider.calls[-1][1], mask)
+    with Image.open(request.output) as result:
+        np.testing.assert_array_equal(np.asarray(result)[mask == 0], source[mask == 0])
+    assert service.run(request).metadata["cache_hit"] and len(provider.calls) == 1
+    assert request.cache_key("test", "sum") != replace(
+        request, fill=replace(request.fill, mask_mode="binary")).cache_key("test", "sum")
+    assert first.metadata["permission"] == "artist_alpha"
+    # Nuke exports a pre-inverted model matte and raw permission separately.
+    exported = request.mask.with_name("sampling.png")
+    Image.fromarray(255 - mask).save(exported)
+    if model_id == ANYPAINT_PROVIDER_ID:
+        service.run(replace(request, invert_mask=True))
+        with pytest.raises(KyvenError, match="one artist mask"):
+            replace(request, model_mask=exported).validate()
+    else:
+        service.run(replace(request, model_mask=exported, invert_mask=True))
+    np.testing.assert_array_equal(provider.calls[-1][1], 255 - mask)
+
+
+def test_full_frame_job_uses_source_without_a_matte_or_roi(case):
+    source, _, request, provider, registry = case
+    registry.register(MAGE_PROVIDER_ID, lambda: provider)
+    payload = {"source": str(request.source), "output": str(request.output), "model_id": MAGE_PROVIDER_ID,
+               "crop_mode": "manual", "invert_mask": True, "fill": {"prompt": "Make it winter", "mask_mode": "full_frame"}}
+    full = JobManager.generative_fill_request_from_payload(payload)
+    full = replace(full, patch_output=request.patch_output, fill=replace(full.fill, native_postprocess=True))
+    assert full.fill.steps == 4
+    assert preview_fill_context(full)["processing_roi"]["width"] == source.shape[1]
+    result = InpaintService(registry).run(full)
+    assert provider.calls[-1][1].shape == source.shape[:2] and np.all(provider.calls[-1][1] == 255)
+    assert result.metadata["permission"] == "full_frame" and np.all(np.asarray(Image.open(full.output)) == 240)
+    with pytest.raises(KyvenError):
+        JobManager.generative_fill_request_from_payload({**payload, "fill": {"prompt": "Edit"}})
+
+
+def test_anypaint_installs_a_verified_native_bundle_without_loading_inference(tmp_path):
+    catalog = ModelCatalog.builtin()
+    spec = catalog.get(ANYPAINT_PROVIDER_ID)
+    factory = catalog.registry(tmp_path, "cpu")
+    assert not factory.is_available(ANYPAINT_PROVIDER_ID)
+    capabilities = factory.capabilities(ANYPAINT_PROVIDER_ID)
+    files = manifest(ANYPAINT_PROVIDER_ID)["files"]
+    assert not factory.loaded_ids and capabilities.supports_cpu and spec.commercial_use
+    assert spec.size_bytes == sum(item["size_bytes"] for item in files)
+    assert spec.sha256 == manifest_checksum(ANYPAINT_PROVIDER_ID) == capabilities.model_checksum
+    assert all(len(item["sha256"]) == 64 for item in files)
+    assert "Apache-2.0" in capabilities.license_name
 
 
 def test_flux_background_conditioning_keeps_the_exterior_and_reduces_the_sampling_mask(case, tmp_path, monkeypatch):
@@ -572,13 +634,14 @@ def test_mask_reduction_preserves_single_pixel_and_retry_reduces_actual_canvas()
     (False, [(352, 128), (256, 96)]),
     (True, [(512, 192), (256, 96)]),
 ])
-def test_mage_retries_reported_device_budget_failure(monkeypatch, tmp_path, focused, expected):
+def test_native_editor_retries_reported_device_budget_failure(monkeypatch, tmp_path, focused, expected):
     from kyven.resources.generative_fill import mage_worker
 
     source, mask, output = (tmp_path / name for name in ("source.png", "mask.png", "out.png"))
     Image.new("RGB", (350, 127)).save(source)
     Image.new("L", (350, 127), 255).save(mask)
-    runtime = mage_worker.Runtime.__new__(mage_worker.Runtime)
+    runtime_type = mage_worker.Runtime
+    runtime = runtime_type.__new__(runtime_type)
     runtime.device = "cuda"
     attempts = []
 
@@ -594,8 +657,8 @@ def test_mage_retries_reported_device_budget_failure(monkeypatch, tmp_path, focu
     monkeypatch.setattr(runtime, "run", run)
     response = runtime.fill({
         "source": source, "mask": mask, "output": output,
-        "settings": asdict(FillSettings(prompt="Add a key" if focused else "Remove", working_size=2048,
-                                        mage_focus_small_additions=focused)),
+        "settings": asdict(FillSettings(prompt="Add a key" if focused else "Remove",
+                                        working_size=1024, mask_mode="alpha", mage_focus_small_additions=focused)),
     })
     assert attempts == expected
     assert response["metadata"]["oom_retried"]

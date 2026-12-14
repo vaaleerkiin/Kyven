@@ -28,6 +28,8 @@ def manifest(model_id: str = "") -> dict:
         path = path.with_name("klein_base_models.json")
     elif model_id == "mage-flow-edit-turbo-q6":
         path = path.with_name("mage_models.json")
+    elif model_id == "moss-anypaint-int8":
+        path = path.with_name("anypaint_models.json")
     elif model_id and model_id != "flux2-klein-4b-q4-lanpaint":
         raise ValueError(f"Unknown Generative Fill bundle: {model_id}")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -101,7 +103,8 @@ def download_bundle(root: Path, progress: Callable | None = None,
             offset = 0
         # Fetch a fresh signed redirect for each attempt; cached expired hub
         # redirects can otherwise return 403 even though the pinned file exists.
-        for attempt in range(3):
+        attempts = 6
+        for attempt in range(attempts):
             check_cancelled()
             offset = partial.stat().st_size if partial.is_file() else 0
             headers = {"Range": f"bytes={offset}-"} if offset else {}
@@ -122,15 +125,20 @@ def download_bundle(root: Path, progress: Callable | None = None,
                             stream.write(chunk)
                             downloaded += len(chunk)
                             report(item, downloaded)
+                # Some CDNs close an interrupted transfer without raising on read().
+                # Keep the received prefix for the next Range request.
+                if partial.stat().st_size < item["size_bytes"]:
+                    raise OSError(f"Generative Fill download interrupted: {item['path']}")
                 if partial.stat().st_size != item["size_bytes"] or cached_file_sha256(partial) != item["sha256"]:
                     partial.unlink(missing_ok=True)
                     raise OSError(f"Generative Fill checksum verification failed: {item['path']}")
                 break
             except (urllib.error.URLError, OSError):
-                if attempt == 2:
+                if attempt == attempts - 1:
                     raise
-                check_cancelled()
-                time.sleep(0.25)
+                for _ in range(2**attempt):
+                    check_cancelled()
+                    time.sleep(0.25)
         os.replace(partial, path)
         report(item, item["size_bytes"])
 

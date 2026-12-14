@@ -8,6 +8,7 @@ from PIL import Image
 MAGE_DETAIL_THRESHOLD = 1024
 MAGE_DRAFT_SIZE = 768
 MAGE_REFERENCE_MAX_SIDE = 768
+ANYPAINT_REFERENCE_MAX_SIDE = 384
 FLUX_DRAFT_SIZE = 768
 
 
@@ -77,8 +78,8 @@ def mage_detail_region(mask: Image.Image) -> tuple[int, int, int, int] | None:
     return left, top, right, bottom
 
 
-def resize_mask_coverage(mask: Image.Image, size: tuple[int, int]) -> np.ndarray:
-    """Pool mask coverage so even a single selected pixel survives reduction."""
+def resize_mask_alpha(mask: Image.Image, size: tuple[int, int]) -> np.ndarray:
+    """Keep the peak alpha of each footprint, including subpixel-width strokes."""
     expanded = max(mask.width, size[0]), max(mask.height, size[1])
     if expanded != mask.size:
         mask = mask.resize(expanded, Image.Resampling.NEAREST)
@@ -88,4 +89,8 @@ def resize_mask_coverage(mask: Image.Image, size: tuple[int, int]) -> np.ndarray
         if target < source:
             boundaries = (np.arange(target) * source + target // 2) // target
             pixels = np.maximum.reduceat(pixels, boundaries, axis=axis)
-    return pixels > 0
+    return pixels
+
+
+def resize_mask_coverage(mask: Image.Image, size: tuple[int, int]) -> np.ndarray:
+    return resize_mask_alpha(mask, size) > 0

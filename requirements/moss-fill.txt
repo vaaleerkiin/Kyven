@@ -1,4 +1,4 @@
-# Isolated experimental MOSS runtime; retain Klein's existing dependency pins.
+# MOSS AnyPaint uses the private MOSS environment and shared core Torch.
 diffusers==0.38.0
 transformers==5.12.1
 comfy-kitchen==0.2.41

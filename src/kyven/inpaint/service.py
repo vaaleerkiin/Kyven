@@ -95,21 +95,22 @@ def _fill_auto_region(
 ) -> tuple[ResolvedRegion | None, bool]:
     """Find the exact mask union bounds before allocating morphology buffers."""
     from kyven.generative_fill.canvas import small_addition_crop
-    from kyven.generative_fill.models import MAGE_PROVIDER_ID
+    from kyven.generative_fill.models import NATIVE_FILL_PROVIDERS
 
     width, height = mask.size
     native = request.fill.native_postprocess
-    mage_native = native and request.provider_id == MAGE_PROVIDER_ID
-    cutoff = max(1, 0 if mage_native else round(request.mask_threshold * 255))
+    direct_mask = request.provider_id in NATIVE_FILL_PROVIDERS and (native or request.fill.mask_mode == "alpha")
+    cutoff = 1 if direct_mask else max(1, round(request.mask_threshold * 255))
     table = [255 if (255 - v if request.invert_mask else v) >= cutoff else 0
              for v in range(256)]
-    overlap = 0 if mage_native else request.fill.mask_overlap
-    grow = 0 if mage_native or model_mask is not None else request.mask_grow
+    overlap = 0 if direct_mask else request.fill.mask_overlap
+    grow = 0 if direct_mask or model_mask is not None else request.mask_grow
     blend = 0 if native else request.fill.blend_margin
     crops = []
     for image, lookup, padding in (
         (mask, table, overlap + max(blend, grow)),
-        (model_mask, [0] * 128 + [255] * 128, overlap),
+        (model_mask, ([0] + [255] * 255 if request.fill.mask_mode == "alpha"
+                      else [0] * 128 + [255] * 128), overlap),
     ):
         if image is None:
             continue
@@ -207,13 +208,16 @@ def _prepare_inputs(
     request: InpaintRequest, token: CancellationToken, *, load_source: bool = True,
 ) -> tuple[Image.Image | None, ResolvedRegion | None, np.ndarray | None, np.ndarray | None, bool]:
     """Use one crop contract for generation and the context preview."""
-    from kyven.generative_fill.models import MAGE_PROVIDER_ID
+    from kyven.generative_fill.models import NATIVE_FILL_PROVIDERS
 
     token.report_progress(0.03, "Reading Source and mask")
     with Image.open(request.source) as source_file:
         width, height = source_file.size
-        mask = _read_mask(source_file, request.mask_channel) if request.mask == request.source else None
         source = source_file.convert("RGB") if load_source else None
+        if getattr(request, "preserve_input_mask", False) and request.fill.mask_mode == "full_frame":
+            alpha = np.full((height, width), 255, dtype=np.uint8)
+            return source, ResolvedRegion(0, 0, width, height, width, height), alpha, alpha, False
+        mask = _read_mask(source_file, request.mask_channel) if request.mask == request.source else None
     if mask is None:
         with Image.open(request.mask) as mask_file:
             mask = _read_mask(mask_file, request.mask_channel)
@@ -221,7 +225,8 @@ def _prepare_inputs(
         raise KyvenError(ErrorCode.INVALID_REQUEST, "Source and inpaint mask dimensions must match.")
     strict_mask = bool(getattr(request, "preserve_input_mask", False))
     native_post = strict_mask and request.fill.native_postprocess
-    mage_native = native_post and request.provider_id == MAGE_PROVIDER_ID
+    soft_sampling = strict_mask and request.fill.mask_mode == "alpha"
+    direct_mask = soft_sampling or (native_post and request.provider_id in NATIVE_FILL_PROVIDERS)
     model_mask = None
     if request.model_mask is not None:
         with Image.open(request.model_mask) as model_mask_file:
@@ -260,10 +265,10 @@ def _prepare_inputs(
             mask_pixels,
             preprocess=True if native_post else request.preprocess_mask,
             invert=request.invert_mask,
-            threshold=0 if mage_native else request.mask_threshold,
+            threshold=0 if direct_mask else request.mask_threshold,
             model_grow=0 if strict_mask else request.mask_grow,
         )
-        if strict_mask and not mage_native and request.mask_grow:
+        if strict_mask and not direct_mask and request.mask_grow:
             inference_full = expand_binary_mask(inference_full, request.mask_grow)
         if request.preprocess_mask:
             merge_full = inference_full.copy()
@@ -271,16 +276,20 @@ def _prepare_inputs(
         # Generative Fill may grow the inference mask to improve context,
         # but the artist's mask remains the only permission to change RGB.
         interpreted = 255 - mask_pixels if request.invert_mask else mask_pixels.copy()
-        cutoff = 0 if mage_native else round(request.mask_threshold * 255.0)
+        cutoff = 0 if direct_mask else round(request.mask_threshold * 255.0)
         merge_full = np.where(interpreted >= max(1, cutoff), interpreted, 0).astype(np.uint8)
+        if soft_sampling:
+            # The exported model mask already includes inversion. CLI alpha is raw.
+            inference_full = (np.asarray(model_mask, dtype=np.uint8) if model_mask is not None
+                              else merge_full)
         if request.fill.blend_margin and not request.fill.native_postprocess:
             # Explicit opt-in: give a tight subject matte a clean transition
             # zone outside its silhouette. Zero keeps exact artist alpha.
             merge_full = expand_binary_mask(merge_full, request.fill.blend_margin)
-        if not mage_native:
+        if not direct_mask:
             inference_full = np.maximum(
                 inference_full, np.where(merge_full > 0, 255, 0).astype(np.uint8))
-        if request.fill.mask_overlap and not mage_native:
+        if request.fill.mask_overlap and not direct_mask:
             # Generate beyond the permission edge so the model's transition
             # and VAE fringe do not land on the final compositing boundary.
             inference_full = expand_binary_mask(inference_full, request.fill.mask_overlap)
@@ -315,8 +324,8 @@ def _prepare_inputs(
             raw_crop,
             preprocess=True if native_post else request.preprocess_mask,
             invert=request.invert_mask,
-            threshold=0 if mage_native else request.mask_threshold,
-            model_grow=0 if mage_native else request.mask_grow,
+            threshold=0 if direct_mask else request.mask_threshold,
+            model_grow=0 if direct_mask else request.mask_grow,
         )
         if request.preprocess_mask:
             merge_crop_pixels = inference_mask.copy()
@@ -334,6 +343,7 @@ def _prepare_inputs(
 def preview_fill_context(request: GenerativeFillRequest) -> dict[str, Any]:
     """Describe the exact model crop and first-attempt resolution without inference."""
     from kyven.generative_fill.canvas import (
+        ANYPAINT_REFERENCE_MAX_SIDE,
         FLUX_DRAFT_SIZE,
         MAGE_DRAFT_SIZE,
         MAGE_REFERENCE_MAX_SIDE,
@@ -341,7 +351,10 @@ def preview_fill_context(request: GenerativeFillRequest) -> dict[str, Any]:
         mage_detail_region,
         mage_uses_draft,
     )
-    from kyven.generative_fill.models import MAGE_PROVIDER_ID
+    from kyven.generative_fill.models import (
+        ANYPAINT_PROVIDER_ID,
+        MAGE_PROVIDER_ID,
+    )
     from kyven.generative_fill.prompts import mage_edit_operation
 
     request.validate()
@@ -357,6 +370,9 @@ def preview_fill_context(request: GenerativeFillRequest) -> dict[str, Any]:
               "content_size": list(content)}
     if focused:
         result["focused_addition"] = True
+    if request.provider_id == ANYPAINT_PROVIDER_ID:
+        result["reference_max_side"] = min(ANYPAINT_REFERENCE_MAX_SIDE, max(canvas))
+        return result
     mage = request.provider_id == MAGE_PROVIDER_ID
     edit = mage_edit_operation(request.fill.prompt)
     mask = Image.fromarray(inference_mask)
@@ -408,7 +424,8 @@ class InpaintService:
             return self._registry.activate(request.provider_id).enhance(request, cancellation)
         text_request = replace(request, context=None)
         try:
-            use_vision = request.provider_id == MAGE_PROVIDER_ID or (
+            own_vision = request.provider_id == MAGE_PROVIDER_ID
+            use_vision = own_vision or (
                 request.provider_id in self._registry.registered_ids
                 and self._registry.is_available(MAGE_PROVIDER_ID)
             )
@@ -418,9 +435,10 @@ class InpaintService:
                     path = Path(directory) / "selection.png"
                     preview.save(path)
                     cancellation.raise_if_cancelled()
-                    vision = self._registry.activate(MAGE_PROVIDER_ID)
+                    helper_id = request.provider_id if own_vision else MAGE_PROVIDER_ID
+                    vision = self._registry.activate(helper_id)
                     return vision.enhance_with_context(
-                        replace(text_request, provider_id=MAGE_PROVIDER_ID), cancellation, path)
+                        replace(text_request, provider_id=helper_id), cancellation, path)
         except (OSError, ValueError, KyvenError) as exc:
             cancellation.raise_if_cancelled()
             # A context preparation failure leaves the ordinary helper available.
@@ -446,6 +464,8 @@ class InpaintService:
             ) from exc
 
     def _run(self, request: InpaintRequest, token: CancellationToken) -> InpaintResult:
+        from kyven.generative_fill.models import NATIVE_FILL_PROVIDERS
+
         request.validate()
         token.raise_if_cancelled()
         source, region, inference_mask, merge_crop_pixels, focused = _prepare_inputs(request, token)
@@ -516,9 +536,11 @@ class InpaintService:
         raw_prediction = predicted if native_post else None
         color_matching = {}
         seamless = {"applied": False}
-        if native_post:
+        full_edit = strict_mask and request.fill.mask_mode == "full_frame"
+        if full_edit:
+            color_matching = {"mode": "off", "applied": False, "reason": "full_frame"}
+        elif native_post:
             from kyven.generative_fill.lab import match_lab_context
-            from kyven.generative_fill.models import MAGE_PROVIDER_ID
             predicted, color_matching = match_lab_context(predicted, original_crop, inference_mask)
             color_matching.update(mode="lab", strength=1.0)
             if prediction.metadata.get("edit_operation") == "remove" and not prediction.metadata.get("source_pattern_score"):
@@ -526,12 +548,12 @@ class InpaintService:
 
                 # FLUX's sampling overlap can be wider than the local fit.
                 # Reference the clean Source just beyond artist permission.
-                boundary_mask = inference_mask if request.provider_id == MAGE_PROVIDER_ID else merge_crop_pixels
+                boundary_mask = inference_mask if request.provider_id in NATIVE_FILL_PROVIDERS else merge_crop_pixels
                 predicted, local_boundary = match_local_boundary(
                     predicted, original_crop, merge_crop_pixels, boundary_mask,
                 )
                 color_matching["local_boundary"] = local_boundary
-                if request.provider_id != MAGE_PROVIDER_ID:
+                if request.provider_id not in NATIVE_FILL_PROVIDERS:
                     predicted, seamless = stitch_removal_edge(predicted, original_crop, merge_crop_pixels)
                     if seamless["applied"]:
                         raw_prediction, _ = stitch_removal_edge(raw_prediction, original_crop, merge_crop_pixels)
@@ -582,11 +604,10 @@ class InpaintService:
             merge_mask.close()
         if request.patch_output is not None:
             if native_post:
-                from kyven.generative_fill.models import MAGE_PROVIDER_ID
-
                 # FLUX decodes the whole crop, including pixels it was asked
                 # to preserve. Only its sampled region is eligible for blending.
-                coverage = (Image.fromarray(inference_mask) if request.provider_id != MAGE_PROVIDER_ID else None)
+                coverage = (None if full_edit or request.provider_id in NATIVE_FILL_PROVIDERS
+                            else Image.fromarray(inference_mask))
                 with source.copy() as patch:
                     patch.putalpha(0)
                     for path, pixels in ((lab_output, predicted), (request.patch_output, raw_prediction)):
@@ -618,6 +639,8 @@ class InpaintService:
             metadata["seamless_blend"] = seamless
             metadata["blend_margin"] = 0 if native_post else request.fill.blend_margin
             metadata["permission"] = "expanded" if metadata["blend_margin"] else "artist_alpha"
+            if request.fill.mask_mode == "full_frame":
+                metadata["permission"] = "full_frame"
             metadata["native_postprocess"] = bool(native_post)
         metadata.update({
             "processing_roi": region.metadata(),

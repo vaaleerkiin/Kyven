@@ -36,7 +36,12 @@ try:
     check("Qwen system instruction is editable", bool(node["qwen_system_prompt"].value()))
     check("Nuke generator button routes to Kyven", "generative_fill_node" in node["process_frame"].value())
     check("8 GB default working size", node["working_size"].value() == 512)
-    check("Mage default model", "Mage" in node["model"].value())
+    check("MOSS AnyPaint default", fill._model_id(node) == fill.ANYPAINT_PROVIDER_ID
+          and node["steps"].value() == 8 and node["fill_operation"].visible()
+          and not node["thinking_steps"].visible() and not node["fill_mage_detail_pass"].visible())
+    check("Only MOSS, Mage and FLUX are active", tuple(node["model"].values()) == fill.MODEL_LABELS
+          and len(fill.MODEL_IDS) == 3)
+    node["model"].setValue(fill.MODEL_LABELS[1])
     focus = node["mage_focus_small_additions"]
     check("Mage Auto enables the small addition crop by default", focus.visible() and focus.value())
     node["crop_mode"].setValue("manual")
@@ -45,7 +50,45 @@ try:
     check("returning to Auto restores the small addition option", focus.visible() and focus.value())
     check("Mage processing resolution reaches 2048", node["working_size"].maximum() == 2048)
     check("distilled four-step default", node["steps"].value() == 4)
-    check("two active model choices", len(node["model"].values()) == 2)
+    mask["expr3"].setValue("x<8 ? 0.25 : 0.75")
+    sampling = node.node("KyvenInpaintModelMaskWrite").input(0)
+    check("Mage receives fractional alpha with black mask RGB",
+          sampling.sample("red", 3.5, 6.5) == .25 and sampling.sample("red", 12.5, 6.5) == .75)
+    node["invert_mask"].setValue(True)
+    check("fractional alpha is inverted once", sampling.sample("red", 3.5, 6.5) == .75)
+    node["fill_edit_area"].setValue("Full Frame")
+    node.setInput(0, None)
+    check("Source alone can drive Full Frame with an existing invert setting",
+          inpaint_node.inputs_connected(node) and sampling.sample("red", 3.5, 6.5) == 1
+          and sampling.sample("red", 12.5, 6.5) == 1)
+    node["model"].setValue(fill.MODEL_LABELS[fill.MODEL_IDS.index(fill.ANYPAINT_PROVIDER_ID)])
+    check("AnyPaint always needs the separate Roto input",
+          not inpaint_node.inputs_connected(node) and not node["fill_edit_area"].visible()
+          and node["fill_operation"].visible() and node["steps"].value() == 8)
+    node.setInput(0, mask)
+    check("AnyPaint receives inverted fractional Roto and ignores Source alpha",
+          sampling.sample("red", 3.5, 6.5) == .75 and sampling.sample("red", 12.5, 6.5) == .25)
+    node["fill_operation"].setValue("Remove")
+    check("AnyPaint permits promptless removal", not fill._needs_prompt(node))
+    paths = [destination.with_name(f"{name}.png") for name in
+             ("source", "mask", "model-mask", "out", "processed", "patch")]
+    payload = fill._payload(node, source, *paths, "alpha")
+    check("AnyPaint uses the raw Mask snapshot even after changing providers",
+          payload["model_id"] == fill.ANYPAINT_PROVIDER_ID and payload["fill"]["operation"] == "remove"
+          and payload["mask"] == str(paths[1]) and "model_mask" not in payload
+          and payload["fill"]["mask_mode"] == "alpha" and payload["invert_mask"])
+    node["fill_operation"].setValue("Modify")
+    check("AnyPaint requires a modification prompt", fill._needs_prompt(node))
+    node.setInput(0, None)
+    node["model"].setValue(fill.MODEL_LABELS[1])
+    check("Switching editors restores area selection without AnyPaint controls",
+          node["fill_edit_area"].visible() and not node["fill_operation"].visible())
+    node["fill_edit_area"].setValue("Mask Alpha")
+    check("masked edits still require the artist input", not inpaint_node.inputs_connected(node))
+    node.setInput(0, mask)
+    node["invert_mask"].setValue(False)
+    mask["expr3"].setValue("x>=4 && x<12 && y>=4 && y<12 ? 1 : 0")
+    node["model"].setValue(fill.MODEL_LABELS[1])
     check("Mage experimental boundary controls hidden", not node["fill_seam_repair"].visible())
     check("Mage hides LanPaint controls", not node["thinking_steps"].visible())
     check("Mage hides the FLUX background option", not node["flux_background_guide"].visible())
@@ -62,6 +105,17 @@ try:
     node["fill_blend_margin"].setValue(0)
     check("Mage disables LanPaint settings", not node["thinking_steps"].enabled())
     callback = node["knobChanged"].value()
+    for label in ("Qwen-Image-Edit-2511 Q4", "Z-Image Turbo Q4 + Fun Inpaint (Native Mask)"):
+        node["knobChanged"].setValue("")
+        node["model"].setValues([*fill.MODEL_LABELS[:2], label])
+        node["model"].setValue(label)
+        node["steps"].setValue(20)
+        node["fill_edit_area"].setValue("Full Frame")
+        node["knobChanged"].setValue(callback)
+        fill._ensure_model_control(node)
+        check("Retired editor migrates to eight-step masked MOSS", fill._model_id(node) == fill.ANYPAINT_PROVIDER_ID
+              and node["steps"].value() == 8 and node["fill_edit_area"].value() == "Mask Alpha"
+              and tuple(node["model"].values()) == fill.MODEL_LABELS)
     node["knobChanged"].setValue("")
     node["model"].setValues([fill.MODEL_LABELS[0],
         "FLUX.2 Klein 4B Base Q4 + LanPaint (Preview)", fill.MODEL_LABELS[1]])

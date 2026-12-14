@@ -34,6 +34,11 @@ def _state(node: Any, frame: int) -> dict:
         state["fill_model_mask_contract"] = "mage-input-alpha-positive-v2"
     if "qwen_system_prompt" in node.knobs():
         state["fill_mask_format_contract"] = "source-coordinate-canvas"
+        if "fill_edit_area" in node.knobs():
+            state["fill_edit_area"] = _knob_value_at(node["fill_edit_area"], frame)
+        if "fill_uses_alpha" in node.knobs() and node["fill_uses_alpha"].value():
+            state.update(mask_grow=0, mask_threshold=0, preprocess_mask=True,
+                         fill_model_mask_contract="continuous-sampling-alpha-v1")
         if "fill_expand_sampling" in node.knobs() and not node["fill_is_mage"].value():
             expanded = _knob_value_at(node["fill_expand_sampling"], frame)
             state["fill_expand_sampling"] = expanded
@@ -278,8 +283,10 @@ def _specs(node: Any, frame: int, first: int, last: int) -> list:
         adapter._ensure_input_order(node)
         adapter._prepare_input_export_graph(node)
         source, mask, model, *_ = adapter._paths(node, frame)
-        specs = [(inside(node, "KyvenInpaintSourceWrite"), source),
-                 (inside(node, "KyvenInpaintModelMaskWrite"), model)]
+        specs = [(inside(node, "KyvenInpaintSourceWrite"), source)]
+        if adapter.full_frame_selected(node):
+            return specs
+        specs.append((inside(node, "KyvenInpaintModelMaskWrite"), model))
         if inside(node, "KyvenInpaintCombined") is None:
             specs.append((inside(node, "KyvenInpaintMaskWrite"), mask))
         return specs

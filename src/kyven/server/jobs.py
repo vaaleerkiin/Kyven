@@ -506,14 +506,17 @@ class JobManager:
                 if settings.get("steps") == 9:
                     settings["steps"] = 4
                 payload["fill"] = settings
+            if isinstance(payload.get("fill"), dict) and payload["fill"].get("mask_mode") == "full_frame":
+                payload.update(mask=payload["source"], model_mask=None, crop_mode="full", roi=None,
+                               invert_mask=False, mask_grow=0, mask_threshold=0, context_padding=0)
+            from kyven.generative_fill.models import ANYPAINT_PROVIDER_ID
+            if payload.get("model_id") == ANYPAINT_PROVIDER_ID:
+                payload.setdefault("mask_channel", "alpha")
             base = JobManager.inpaint_request_from_payload(payload, PROVIDER_ID)
-            from kyven.generative_fill.models import BASE_PROVIDER_ID, MOSS_PROVIDER_ID
             fill_payload = payload.get("fill", {})
-            if base.provider_id in (MOSS_PROVIDER_ID, BASE_PROVIDER_ID):
-                fill_payload = {"steps": 20, **fill_payload}
             request = GenerativeFillRequest(
                 **{item.name: getattr(base, item.name) for item in fields(InpaintRequest)},
-                fill=FillSettings.from_payload(fill_payload),
+                fill=FillSettings.from_payload(fill_payload, provider_id=base.provider_id),
             )
             request.validate()
         except (KeyError, TypeError, ValueError) as exc:

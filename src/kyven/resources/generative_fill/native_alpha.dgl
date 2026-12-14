@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+# The worker supplies the paths and settings in a DGL var block.
+fn main() {
+    base_model = load_dit(model_path, family = family, model_args = model_args, backend = compute_device,
+                          params_backend = "cpu", flash_attn_mode = "on")
+    model = base_model
+    text = load_text_encoder(text_path, family = family, backend = "cpu",
+                             params_backend = "cpu", vision_path = vision_path)
+    vae = load_vae(vae_path, family = family, backend = compute_device, params_backend = "cpu")
+
+    source = image::to_f32(image::load(source_path), channels = 3)
+    reference = image::to_f32(image::load(reference_path), channels = 3)
+    encoder_rng = make_rng("cuda", seed = seed)
+    base = vae_to_dit_latents(vae, vae_encode(vae, source, rng = encoder_rng))
+    reference_pixels = tensor::interpolate(reference, size = [width, height], mode = "bilinear")
+    reference_latent = vae_to_dit_latents(vae, vae_encode(vae, reference_pixels, rng = encoder_rng))
+    condition = encode_prompt(text, prompt, width = width, height = height, media = [reference])
+    positive = predictor(model, condition, ref_latents = [reference_latent], ref_index_mode = "increase")
+    edit = positive
+
+    alpha = image::to_f32(tensor::grayscale(image::load(mask_path), axis = 0))
+    shape = tensor::shape(base)
+    cell = [math::floor(width / shape[0]), math::floor(height / shape[1])]
+    weights = tensor::max_pool2d(alpha, kernel = cell, stride = cell)
+    schedule = make_sigmas(edit, latent = base, steps = steps, scheduler = "discrete", flow_shift = flow_shift)
+    retained = math::min(math::floor(steps * strength) + 1, steps)
+    sigmas = schedule[steps - retained:]
+    rng = make_rng("cuda", seed = seed)
+    start = add_noise(edit, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = edit, method = "euler", rng = rng,
+                    base = base, denoise_mask = weights)
+    image = vae_decode(vae, dit_to_vae_latents(vae, latent))
+    image::save(output_path, image)
+    return {image = image}
+}

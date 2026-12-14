@@ -17,7 +17,7 @@ from kyven_nuke.node import (
     _set_status,
 )
 
-SETTINGS = ("inputChange", "model", "profile", "crop_mode", "processing_roi", "context_padding",
+SETTINGS = ("inputChange", "model", "profile", "fill_edit_area", "crop_mode", "processing_roi", "context_padding",
             "invert_mask", "mask_grow", "mask_threshold", "fill_mask_overlap", "fill_expand_sampling", "working_size",
             "working_resolution", "mage_focus_small_additions", "fill_mage_detail_pass", "in_colorspace", "prompt")
 
@@ -220,7 +220,7 @@ def _finish(name: str, frame: int, signature: tuple, result: dict, error: str = 
     if result.get("focused_addition"):
         status += " | Small addition crop"
     if "reference_max_side" in result:
-        status += f" | Mage reference ≤{result['reference_max_side']} px"
+        status += f" | Reference ≤{result['reference_max_side']} px"
     if "draft_size" in result:
         width, height = result["draft_size"]
         status += f" | Draft {width}×{height}"
@@ -287,10 +287,10 @@ def _request_preview(node: Any) -> None:
     nuke = _nuke()
     name = str(node.fullName())
     frame = int(nuke.frame())
-    source = node.input(inpaint.SOURCE_INPUT)
-    if source is None or node.input(inpaint.MASK_INPUT) is None:
+    if not inpaint.inputs_connected(node):
         hide_preview(node)
-        _set_status(name, "Connect Source and Mask before previewing the model context.")
+        needed = "Source" if inpaint.full_frame_selected(node) else "Source and Mask"
+        _set_status(name, f"Connect {needed} before previewing the model context.")
         return
     if not _begin_node_operation(node):
         hide_preview(node)
