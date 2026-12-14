@@ -26,7 +26,6 @@ def test_ltx_home_and_node_gallery_link_each_render():
     for path in (root / "README.md", root / "docs/NODES.md"):
         markdown = path.read_text(encoding="utf-8")
         assert "LTX Inpaint (Beta)" not in markdown
-        assert "MINIMAX_INPAINT.md" in markdown
         for title, clip in (("LTX Alpha Gen", "alpha"), ("LTX Clean Plate", "clean-plate")):
             heading = re.search(rf"^#{{2,3}} {re.escape(title)}$", markdown, re.MULTILINE)
             assert heading is not None, (path, title)

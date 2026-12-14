@@ -16,9 +16,9 @@ from pathlib import Path
 import nuke
 
 from kyven import input_index
-from kyven.atomic_io import replace_with_retry
+from kyven.atomic_io import file_exists, retry_share_io, write_atomic
 from kyven.cache_layout import scratch_root
-from kyven_nuke import cache_reads, frame_range
+from kyven_nuke import cache_io, cache_reads, frame_range
 
 from . import config, input_cache
 from .branding import add_node_branding, compact_header, title_markup
@@ -1154,18 +1154,18 @@ def _cache_sequence(node, index, writer, folder, frames, progress, *, refresh=Fa
                     start=0, end=26):
     if _track_input(node, index) is None:
         return []
-    folder.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(folder)
     original = writer["file"].value()
     paths = []
     try:
-        with input_index.batch():
+        with input_index.batch(), cache_io.session(progress.setMessage, progress.isCancelled):
             for step, frame in enumerate(frames):
                 _check_cancel(progress)
                 path = folder / f"{frame:06d}.tif"
                 write = refresh or not input_cache.ready(node, path, frame)
-                if not refresh and not path.exists():
+                if not refresh and not cache_io.run(path, file_exists, path):
                     legacy = path.with_suffix(".png")
-                    if legacy.is_file() and input_cache.ready(node, legacy, frame):
+                    if cache_io.run(legacy, file_exists, legacy) and input_cache.ready(node, legacy, frame):
                         path, write = legacy, False
                 action = "Caching" if write else "Reusing"
                 progress.setMessage(f"{action} {folder.name} | frame {frame} | {step + 1}/{len(frames)}")
@@ -1669,22 +1669,16 @@ def _save_result(node, result):
     root = _cache_path(node)
     if root is None:
         return
-    root.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=root, suffix=".json", delete=False, mode="w",
-                                     encoding="utf-8") as file:
-        temporary = Path(file.name)
-        json.dump({"solution": result, "corrections": _read_state(node, "corrections", {})}, file)
-    try:
-        replace_with_retry(temporary, root / "tracking.json")
-    finally:
-        temporary.unlink(missing_ok=True)
+    path = root / "tracking.json"
+    data = {"solution": result, "corrections": _read_state(node, "corrections", {})}
+    cache_io.run(path, write_atomic, path, json.dumps(data).encode())
 
 
 def load_result(node):
     path = _cache_path(node) / "tracking.json"
-    if not path.is_file():
+    if not cache_io.run(path, file_exists, path):
         raise ValueError("No tracked result exists for this Cache Name and Version.")
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(cache_io.run(path, retry_share_io, path.read_text, encoding="utf-8"))
     result = payload["solution"]
     if not result:
         raise ValueError("There are no saved tracks in this version.")
@@ -2384,8 +2378,8 @@ def bake_map(node, stabilize=False):
         folder = str(_cache_path(node))
     if not folder:
         raise ValueError("Choose an STMap Folder before baking.")
-    target = Path(folder).expanduser().resolve()
-    target.mkdir(parents=True, exist_ok=True)
+    target = cache_io.resolve(Path(folder).expanduser())
+    cache_io.mkdir(target)
     pattern = target / ("stabilize.%04d.exr" if stabilize else "matchmove.%04d.exr")
     frames = result["frames"]
     # Fill stepped ranges when a user has exported separate directional runs.
@@ -2398,8 +2392,9 @@ def bake_map(node, stabilize=False):
         request = {"bake": True, "stabilize": stabilize, "frames": frames, "points": positions,
                    "reference_points": reference, "shape": result["shape"], "output": str(stage),
                    "pixel_aspect": result["pixel_aspect"]}
-        _worker(request, stage, nuke.ProgressTask("Bake Kyven STMap"), 0)
-        cache_reads.publish(nuke, [(stage / f"uv.{frame:04d}.exr", target / (pattern.name % frame)) for frame in frames])
+        progress = nuke.ProgressTask("Bake Kyven STMap")
+        _worker(request, stage, progress, 0)
+        cache_reads.publish(nuke, [(stage / f"uv.{frame:04d}.exr", target / (pattern.name % frame)) for frame in frames], progress)
     first, last = _sequence_frame_range(pattern)
     read = nuke.nodes.Read(file=pattern.as_posix(), first=first, last=last, origfirst=first, origlast=last)
     read.setName("KyvenRead", uncollide=True)

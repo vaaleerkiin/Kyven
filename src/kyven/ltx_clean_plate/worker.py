@@ -93,7 +93,7 @@ def run(job, *, reference=_plate_reference, task="Clean Plate"):
             positive, negative, latent = guide.execute(
                 positive, negative, vae, empty, torch.from_numpy(video), frame_idx=0, strength=1.0,
                 latent_downscale_factor=1, crop="disabled", use_tiled_encode=False, tile_size=256,
-                tile_overlap=64, use_streaming=True, tile_frames=job["window"]).result
+                tile_overlap=64, use_streaming=job["window"] > 0, tile_frames=job["window"]).result
             del video
         guide_file.unlink()
         progress(.34, f"Loading the {task} adapter and transformer")

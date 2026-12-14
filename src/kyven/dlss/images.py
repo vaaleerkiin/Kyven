@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import os
-import tempfile
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from kyven.atomic_io import replace_with_retry
+from kyven.cache_layout import encoded_output, local_input
 from kyven.errors import ErrorCode, KyvenError
 
 
@@ -25,6 +23,11 @@ def _openexr():
 
 
 def read_channels(path: Path) -> dict[str, np.ndarray]:
+    with local_input(path) as source:
+        return _decode(source, path)
+
+
+def _decode(path: Path, original: Path) -> dict[str, np.ndarray]:
     try:
         if path.suffix.lower() == ".exr":
             with _openexr().File(str(path), separate_channels=True) as image:
@@ -48,7 +51,7 @@ def read_channels(path: Path) -> dict[str, np.ndarray]:
         return channels
     except (OSError, ValueError, RuntimeError) as exc:
         raise KyvenError(
-            ErrorCode.INVALID_REQUEST, f"Could not read DLSS input: {path}",
+            ErrorCode.INVALID_REQUEST, f"Could not read DLSS input: {original}",
             technical_detail=str(exc), suggested_action="Re-export full-frame linear float EXRs.",
         ) from exc
 
@@ -75,17 +78,10 @@ def resize(values: np.ndarray, size: tuple[int, int]) -> np.ndarray:
 def write_exr(path: Path, rgba: np.ndarray, *, rgb_space: str = "source") -> None:
     """Publish lossless float EXR atomically, retaining the original alpha precision."""
     exr = _openexr()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(prefix=".dlss-", suffix=".exr", dir=path.parent)
-    os.close(descriptor)
-    temporary = Path(name)
-    try:
+    with encoded_output(path) as temporary:
         header = {"compression": exr.ZIP_COMPRESSION}
         if rgb_space != "source":
             header["kyvenRgbSpace"] = rgb_space
         with exr.File(header,
                       {"RGBA": np.ascontiguousarray(rgba, dtype=np.float32)}) as image:
             image.write(str(temporary))
-        replace_with_retry(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)

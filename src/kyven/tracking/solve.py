@@ -10,7 +10,12 @@ from .planar_border import ChromaBorder, PlanarBorder
 
 
 def read_frame(path, *, color=False):
-    data = np.fromfile(path, dtype=np.uint8)
+    from pathlib import Path
+
+    from kyven.atomic_io import retry_share_io
+
+    source = Path(path)
+    data = np.frombuffer(retry_share_io(source.read_bytes, action="read tracking input"), dtype=np.uint8)
     frame = cv2.imdecode(data, cv2.IMREAD_COLOR if color else cv2.IMREAD_GRAYSCALE)
     if frame is None:
         raise ValueError(f"Cannot read tracking input {path}")

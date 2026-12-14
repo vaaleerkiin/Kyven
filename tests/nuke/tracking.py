@@ -253,6 +253,7 @@ recover = maps.create_map_to_track()
 for field in ("map_cache", "track_name", "cache_version", "cache_section"):
     recover.removeKnob(recover[field])
 from kyven_nuke.node import upgrade_cache_fields
+
 upgrade_cache_fields(recover)
 recover["map_cache"].setValue((folder / "maps").as_posix())
 recover.setInput(0, source)

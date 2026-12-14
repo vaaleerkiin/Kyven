@@ -4,7 +4,7 @@
 [Refine](REFINE.md) · [Inpaint](INPAINT.md) · [Generative Fill](GENERATIVE_FILL.md) ·
 [Troubleshooting](TROUBLESHOOTING.md)
 
-Segment, Refine, Inpaint, Generative Fill and DLSS process their inputs on the local server. Under **Kyven → LTX**, use **Alpha Gen** for a video matte and **Clean Plate** to reconstruct the full background. **Kyven → MiniMax H3 Inpaint** handles edits inside an animated matte. WAFT runs inside Nuke. The two trackers have their own solve and export controls. [LTX examples](EXAMPLES.md#parking-lot-chase) · [Tracking workflow](TRACKING.md) · [WAFT setup](WAFT.md)
+Segment, Refine, Inpaint, Generative Fill and DLSS process their inputs on the local server. Under **Kyven → LTX**, use **Alpha Gen** for a video matte and **Clean Plate** to reconstruct the full background. WAFT runs inside Nuke. The two trackers have their own solve and export controls. [LTX examples](EXAMPLES.md#parking-lot-chase) · [Tracking workflow](TRACKING.md) · [WAFT setup](WAFT.md)
 
 ## Choose a node
 
@@ -17,7 +17,6 @@ Segment, Refine, Inpaint, Generative Fill and DLSS process their inputs on the l
 | Remove an object and rebuild background | **Kyven Inpaint** | [Inpaint](INPAINT.md) |
 | Create a first-pass foreground matte from video | **Kyven → LTX → Alpha Gen** | [LTX Alpha Gen](LTX_ALPHA.md) |
 | Generate a full-frame background across a shot | **Kyven → LTX → Clean Plate** | [LTX Clean Plate](LTX_CLEAN_PLATE.md) |
-| Remove, replace or add content inside a video matte | **Kyven → MiniMax H3 Inpaint** | [MiniMax H3 Inpaint](MINIMAX_INPAINT.md) |
 | Edit a still frame using a text instruction | **Kyven Generative Fill** | [Generative Fill](GENERATIVE_FILL.md) |
 | Apply optional RTX neural reconstruction | **Kyven DLSS** | [DLSS](DLSS.md) |
 | Generate motion or smart vectors from a sequence | **WAFT SmartVector** | [WAFT](WAFT.md) |
@@ -70,7 +69,6 @@ After updating Kyven, restart Nuke and reopen the script. If a saved Group has a
 | Inpaint | Leave **Frame Scope** at **Current Frame** and click **Process Current Frame**. | Switch **Frame Scope** to **Frame Range**, then click **Process Frame Range**. |
 | Generative Fill | Enter a prompt and click **Process Current Frame**. | Switch **Frame Scope** to **Frame Range**, then click **Process Frame Range**. Each frame is generated independently. |
 | LTX Alpha Gen and Clean Plate | **Process Current Frame** | **Process Frame Range** uses the video window to build the matte or background. |
-| MiniMax H3 Inpaint | **Process Current Frame** | **Process Frame Range** processes the animated mask in overlapping video windows. |
 
 For Segment, Refine, Inpaint, Generative Fill and DLSS, **Range** defaults to **Global** on new nodes. Global uses the project's first and last frames. **Input** follows the connected Source. **Custom** exposes editable First and Last fields and includes both endpoints. Segment, Refine and DLSS keep the single-frame action available with any range selection.
 
@@ -82,7 +80,7 @@ Manual processing turns **Live Current Frame** off. Use the progress window to f
 - DLSS has Source, Motion, Depth and Mask inputs; Motion is required for temporal processing. See [DLSS setup](DLSS.md#setup).
 - Refine, Inpaint and Generative Fill show **Source** on the left (input 1) and
   **Mask** on the right (input 0).
-- LTX Alpha Gen and MiniMax H3 Inpaint use **Source** on input 0 and **Mask** on input 1. Clean Plate calls input 1 **CropGuide**. See each guide for how the alpha affects processing.
+- LTX Alpha Gen uses **Source** on input 0 and **Mask** on input 1. Clean Plate calls input 1 **CropGuide**. See each guide for how the alpha affects processing.
 - Refine, Inpaint and Generative Fill always read Mask **alpha**. Copy an RGB-only
   mask into alpha with Shuffle/Copy upstream; there is no Alpha/Red selector.
 - Segment, Refine, Inpaint, Generative Fill and WAFT convert model RGB to sRGB
@@ -116,7 +114,7 @@ internals mean performance and VRAM do not always scale directly with crop area.
 
 Choose a **Cache Folder**, use the node name or a shot-specific **Cache Name**, and start with **Version** `v001`. **Cache Frames** prepares missing inputs. **Refresh Frames** rewrites the inputs in the selected scope after upstream edits. **New Cache Version** uses the next available version and preserves earlier files.
 
-Segment, Refine, Inpaint and Generative Fill write PNG sequences. DLSS, Alpha Gen, Clean Plate and MiniMax H3 write EXR sequences. Their published frames use the following layout.
+Segment, Refine, Inpaint and Generative Fill write PNG sequences. DLSS, Alpha Gen and Clean Plate write EXR sequences. Their published frames use the following layout.
 
 ```text
 <Cache Folder>/
@@ -127,7 +125,9 @@ Segment, Refine, Inpaint and Generative Fill write PNG sequences. DLSS, Alpha Ge
         └── _kyven_work/
 ```
 
-Alpha Gen uses `alpha.%04d.exr`, Clean Plate uses `clean.%04d.exr`, and MiniMax H3 uses `minimax.%04d.exr` with `support.%04d.exr`. A single-frame render adds or replaces that frame in the version root. Shot inputs, temporary files and render caches stay on the selected volume, including SMB shares.
+Alpha Gen uses `alpha.%04d.exr` and Clean Plate uses `clean.%04d.exr`. A single-frame render adds or replaces that frame in the version root. The selected Cache Folder remains the home of the input snapshots, manifests and public results, including on UNC paths and mapped SMB drives.
+
+On SMB, allow temporary disk space on the workstation for input copies, worker scratch and encoded frames. Kyven checks the bytes copied to the share before replacing each destination, checks the published files again, and commits the manifest last. If publishing fails after generation, [retry the same job after reconnecting](TROUBLESHOOTING.md#smb-interruptions) to reuse verified work.
 
 The field is labelled **Cache Name**. The UUID is not part of the
 public path. Two nodes with the same Folder, Name, and Version intentionally share and may overwrite
@@ -176,7 +176,7 @@ Output selection uses native Nuke branches and never reruns a model.
 - DLSS: Result (reconstructed RGB with source alpha and auxiliary channels), Source.
 
 - LTX Alpha Gen writes an EXR matte. **Source + Alpha** puts it on the plate and **Cutout** shows it premultiplied.
-- LTX Clean Plate and MiniMax H3 Inpaint write full-size EXRs. **Source** lets you compare the edit with the input. [LTX video examples](EXAMPLES.md#parking-lot-chase)
+- LTX Clean Plate writes full-size EXRs. **Source** lets you compare the edit with the input. [LTX video examples](EXAMPLES.md#parking-lot-chase)
 
 See the [Segment](SEGMENT.md), [Refine](REFINE.md), [Inpaint](INPAINT.md),
 [Generative Fill](GENERATIVE_FILL.md) and [DLSS](DLSS.md) guides for exact output
@@ -215,7 +215,7 @@ Each node keeps one working format for inputs:
 - Inpaint: uncompressed TIFF for source and masks.
 - Generative Fill: the shared Inpaint TIFF preparation for Source and masks,
   with its own prompt, sampling-mask and result-permission settings.
-- LTX Alpha Gen: display-encoded RGB and optional crop-guide alpha. Clean Plate and MiniMax H3 use linear Rec.709 EXRs for Source.
+- LTX Alpha Gen: display-encoded RGB and optional crop-guide alpha. Clean Plate uses linear Rec.709 EXRs for Source.
 - DLSS: one multilayer 32-bit float EXR per frame for HDR source, alpha and selected
   external guides, with lossless ZIP compression.
 
@@ -228,13 +228,13 @@ Each node keeps one working format for inputs:
 
 Input inventory uses `_kyven_work/inputs.sqlite3`, with legacy JSON receipt compatibility.
 Segment uses one `source/tracking_pool` independent of the selected range. Extending a range
-adds only new frames. SAM2 gets a temporary view using hard links on the cache volume, with
-copy fallback on unsupported filesystems. Verified older range JPEGs can be adopted without
+adds only new frames. SAM2 gets a temporary view using local hard links where supported.
+For SMB inputs it uses verified copies in local scratch. Verified older range JPEGs can be adopted without
 rendering again. New paths replace older PNG/mask exports without deleting previous files.
 
 Inpaint model-mask setting changes invalidate prepared snapshots. Upstream pixel edits require
-Refresh Frames. Preparation uses Nuke's main thread and cancellable progress; completed frames
-survive cancellation. Existing nodes get controls through the normal node upgrade action.
+Refresh Frames. Nuke renders on its main thread while a worker handles SMB transfers.
+Preparation supports cancellation and preserves completed frames. Existing nodes get controls through the normal node upgrade action.
 
 DLSS packs Source RGB/alpha, selected motion components, depth and the active input mask
 into `_kyven_work/inputs/input.<frame>.exr`. The server decodes that file once per request

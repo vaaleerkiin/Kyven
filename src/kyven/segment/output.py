@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import tempfile
 import zipfile
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from kyven.atomic_io import replace_with_retry
+from kyven.cache_layout import encoded_output, local_input
 from kyven.errors import ErrorCode, KyvenError
 
 
@@ -31,21 +30,10 @@ def write_mask_png_atomic(output: Path, mask: np.ndarray) -> None:
         pixels = np.asarray(pixels, dtype=np.uint8)
         if pixels.size and int(pixels.max()) <= 1:
             pixels = pixels * 255
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            prefix=f".{output.stem}-",
-            suffix=".png",
-            dir=output.parent,
-            delete=False,
-        ) as stream:
-            temporary_path = Path(stream.name)
-        Image.fromarray(pixels.astype(np.uint8), mode="L").save(temporary_path, format="PNG")
-        replace_with_retry(temporary_path, output)
-    except Exception as exc:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+        with encoded_output(output) as temporary_path:
+            Image.fromarray(pixels.astype(np.uint8), mode="L").save(temporary_path, format="PNG")
+    except (OSError, ValueError, RuntimeError) as exc:
         raise KyvenError(
             code=ErrorCode.OUTPUT_FAILED,
             message=f"Could not write mask output: {output}",
@@ -62,18 +50,10 @@ def write_logits_npz_atomic(output: Path, logits: np.ndarray) -> None:
         pixels = np.asarray(logits, dtype=np.float16)
     if pixels.ndim != 2 or not pixels.size or not np.isfinite(pixels).all():
         raise KyvenError(ErrorCode.INFERENCE_FAILED, "SAM logits must be a finite two-dimensional array.")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            prefix=f".{output.stem}-", suffix=".npz", dir=output.parent, delete=False
-        ) as stream:
-            temporary_path = Path(stream.name)
-        np.savez_compressed(temporary_path, logits=pixels)
-        replace_with_retry(temporary_path, output)
-    except Exception as exc:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+        with encoded_output(output) as temporary_path:
+            np.savez_compressed(temporary_path, logits=pixels)
+    except (OSError, ValueError, RuntimeError) as exc:
         raise KyvenError(
             ErrorCode.OUTPUT_FAILED,
             f"Could not write SAM logits: {output}",
@@ -95,7 +75,7 @@ def confidence_trimap(logits: np.ndarray, width: float) -> np.ndarray:
 
 def read_logits_npz(path: Path) -> np.ndarray:
     try:
-        with np.load(path, allow_pickle=False) as archive:
+        with local_input(path) as local, np.load(local, allow_pickle=False) as archive:
             values = np.asarray(archive["logits"], dtype=np.float32)
         if values.ndim != 2 or not values.size or not np.isfinite(values).all():
             raise ValueError("Expected a finite two-dimensional logits array.")

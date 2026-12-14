@@ -7,7 +7,7 @@ from pathlib import Path
 import nuke
 
 from kyven.cache_layout import scratch_root
-from kyven_nuke import cache_reads, frame_range
+from kyven_nuke import cache_io, cache_reads, frame_range
 from kyven_nuke.node import _sequence_frame_range
 
 from . import tracking_node as tracking
@@ -156,10 +156,10 @@ def _cache_root(node):
     path = node["map_cache"].value()
     if "track_name" in node.knobs():
         return tracking.cache_namespace(path, node["track_name"].value(),
-                                        node["cache_version"].value()).resolve()
+                                        node["cache_version"].value())
     if not path:
         raise ValueError("Choose a cache folder.")
-    return Path(path).expanduser().resolve()
+    return cache_io.resolve(Path(path).expanduser())
 
 
 def _cache_folder(node, prefix):
@@ -211,7 +211,7 @@ def bake_mesh(node):
                        "output": str(cache / name)}
             tracking._worker(request, cache, progress, 0)
             copies.extend((cache / name / f"uv.{frame:04d}.exr", root / f"{name}.{frame:04d}.exr") for frame in frames)
-        cache_reads.publish(nuke, copies)
+        cache_reads.publish(nuke, copies, progress)
     _connect_read(node.node("MatchMoveCache"), root / "matchmove.%04d.exr", frames)
     _connect_read(node.node("StabilizeCache"), root / "stabilize.%04d.exr", frames)
     node["status"].setValue(f"Baked {len(frames)} frames from {len(indexes)} tracks.")
@@ -277,7 +277,7 @@ def bake_inverse(node):
                        "alpha": node["coverage"].value(), "tear": max(0, node["tear"].value()),
                        "output": str(work), "pixel_aspect": source.format().pixelAspect()}
             tracking._worker(request, work, progress, 35)
-            cache_reads.publish(nuke, [(work / f"uv.{frame:04d}.exr", root / f"inverse.{frame:04d}.exr") for frame in frames])
+            cache_reads.publish(nuke, [(work / f"uv.{frame:04d}.exr", root / f"inverse.{frame:04d}.exr") for frame in frames], progress)
     finally:
         nuke.frame(original_frame)
     node["baked_inverse"].setValue(True)
@@ -368,8 +368,8 @@ def bake_vectors(node, action):
         with _cache_folder(node, "vectors-") as tmp:
             work = Path(tmp)
             stage = work / path.name
+            progress = nuke.ProgressTask("Compose Kyven Vector STMap") if mode == "STMap" else None
             if mode == "STMap":
-                progress = nuke.ProgressTask("Compose Kyven Vector STMap")
                 progress.setMessage("Rendering adjacent motion vectors")
                 node["output"].setValue("Motion Vectors")
                 _write(node, None, work / "flow.%04d.exr", frames)
@@ -388,7 +388,7 @@ def bake_vectors(node, action):
             else:
                 node["output"].setValue(mode)
                 _write(node, None, stage, frames)
-            cache_reads.publish(nuke, [(work / (stage.name % f), root / (path.name % f)) for f in frames])
+            cache_reads.publish(nuke, [(work / (stage.name % f), root / (path.name % f)) for f in frames], progress)
         if mode == "STMap":
             _connect_read(node.node("ReferenceMap"), path, frames)
     finally:

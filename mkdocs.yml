@@ -82,7 +82,6 @@ nav:
       - Masked editing:
           - Inpaint: INPAINT.md
           - Generative Fill: GENERATIVE_FILL.md
-          - MiniMax H3 Inpaint: MINIMAX_INPAINT.md
       - WAFT SmartVector: WAFT.md
       - Point and Planar Trackers: TRACKING.md
       - DLSS: DLSS.md

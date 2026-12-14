@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(dir=root / ".runtime", ignore_cleanup_errors=Tr
         read = nuke.nodes.Read(file=path, raw=True)
         assert read.metadata("exr/kyvenUsage") == fba_edge_node.NOTICE
         assert (read.width(), read.height()) == (137, 91), (read.format(), group.input(0).format())
-        for x in range(0, 137):
+        for x in range(137):
             alpha = read.sample("alpha", x+.5, 40.5)
             assert abs(alpha - group.input(1).sample("alpha", x+.5, 40.5)) < 1e-6
         assert abs(read.sample("red", 20.5, 40.5) - 2) < 1e-5

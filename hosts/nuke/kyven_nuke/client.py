@@ -42,6 +42,11 @@ class NukeKyvenClient:
         )
         try:
             timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
+            # ensure_server can return a client configured for a one-second health
+            # probe. The job POST checks source revisions before returning an ID.
+            # Allow for SMB recovery here. Never replay a possibly accepted POST.
+            if method == "POST" and path.startswith("/v1/jobs/") and not path.endswith("/cancel"):
+                timeout = max(timeout, 60.0)
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
@@ -60,9 +65,6 @@ class NukeKyvenClient:
 
     def submit_ltx_clean_plate(self, payload):
         return str(self._request("POST", "/v1/jobs/ltx-clean-plate", payload)["job_id"])
-
-    def submit_minimax_inpaint(self, payload):
-        return str(self._request("POST", "/v1/jobs/minimax-inpaint", payload)["job_id"])
 
     def health(self):
         return self._request("GET", "/v1/health")
@@ -107,11 +109,7 @@ class NukeKyvenClient:
         return str(self._request("POST", "/v1/jobs/refine", payload)["job_id"])
 
     def submit_inpaint(self, payload):
-        return str(
-            self._request(
-                "POST", "/v1/jobs/inpaint", payload, timeout_seconds=30.0
-            )["job_id"]
-        )
+        return str(self._request("POST", "/v1/jobs/inpaint", payload)["job_id"])
 
     def submit_generative_fill(self, payload):
         return str(self._request("POST", "/v1/jobs/generative-fill", payload)["job_id"])

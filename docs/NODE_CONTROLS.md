@@ -473,10 +473,10 @@ Inputs: `0` Source, `1` CropGuide.
 | --- | --- | --- |
 | **Model Manager…** (`ltx_model_manager`) | Action | Open Model Manager for this node’s LTX adapter. |
 | **Prompt** (`prompt`) | Empty | Describe the background, lighting or camera motion. Leave blank for the default empty scene. |
-| **Working Long Edge** (`working_size`) | Native | Native keeps the original pixel grid. Choose a smaller working size to reduce GPU memory use. Choices: Native; 384; 640; 960; 1280; 1920. |
+| **Working Long Edge** (`working_size`) | 1920 | Native keeps the original pixel grid. Choose a smaller working size to reduce GPU memory use. Choices: Native; 384; 640; 960; 1280; 1920. |
 | **Crop Mode** (`ltx_crop_mode`) | Full Frame | Use the whole source, the alpha bounds across the range, or a rectangle drawn in the Viewer. Choices: Full Frame; Auto Crop by Alpha; Manual ROI. |
 | **Show Area** (`show_area`) | False | Preview the processing rectangle for the selected range. Keep the panel open and Viewer overlays on (Q). |
-| **Temporal Window** (`temporal_window`) | 49 | Frames per model window. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
+| **Temporal Window** (`temporal_window`) | Full Range | Generate the selected range together. A numeric choice enables temporal windows. Longer windows need more GPU memory. Choose Custom for any window from 9 to 993 in steps of 8. Choices: 9; 17; 25; 33; 41; 49; 57; 65; 73; 81; 89; 97; 105; 121; 145; 193; 257; Custom. |
 | **Temporal Overlap** (`temporal_overlap`) | 50% | Minimum overlap between temporal windows. 25% can use fewer windows on long shots. Choices: 50%; 25%. |
 | **Seed** (`seed`) | 42 | Random seed used for generation. Reuse it to repeat the same settings. |
 | **Match Source Color** (`color_match`) | True | Match the full result to Source with a grade smoothed across the selected range. |
@@ -492,44 +492,6 @@ Inputs: `0` Source, `1` CropGuide.
 | **New Cache Version** (`new_cache_version`) | Action | Switches to a new cache version so another pass can be stored separately. Earlier cache files remain on disk. |
 | **Cache Frames** (`cache_frames`) | Action | Cache missing input frames for the selected frame scope and reuse prepared inputs. |
 | **Refresh Frames** (`refresh_frames`) | Action | Re-export inputs for the selected frame scope, including previously cached frames. Use after editing the source, masks or vectors. |
-| **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
-| **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
-
-| Additional range control | Shown when | What it does |
-| --- | --- | --- |
-| **First** | Range = Custom | First included frame. |
-| **Last** | Range = Custom | Last included frame. |
-
-## MiniMax H3 Inpaint
-
-[Task guide](MINIMAX_INPAINT.md)
-
-Inputs: `0` Source, `1` Mask.
-
-| Control | Initial value / action | What it does |
-| --- | --- | --- |
-| **Output** (`output_mode`) | Inpaint |  Choices: Inpaint; Source. |
-| **Prompt** (`prompt`) | Empty | Describe what should appear inside the white area. Leave blank for background removal. |
-| **Edit Method** (`minimax_method`) | Latent Mask | Latent Mask starts from Source and is useful for targeted edits. Fun ControlNet uses a masked guide and can suit large background replacements. Choices: Latent Mask; Fun ControlNet. |
-| **Guide Expansion (px)** (`guide_padding`) | 8.0 | Hide extra source pixels around the object from the model. Output coverage follows the original alpha. |
-| **Invert Mask** (`invert_mask`) | False | Use a foreground matte to protect the subject while editing the background. |
-| **Sampling Steps** (`sampling_steps`) | 16 | Choose 1–50 steps. More steps take longer. Start with 8 for a preview. |
-| **Crop to Input Alpha** (`crop_to_alpha`) | True | Limit model context to the mask bounds. Output coverage follows the original alpha. |
-| **Show Area** (`show_area`) | False | Show the crop for the selected range in the Viewer. It includes the mask on every frame and Context Padding. Keep the node panel open and Viewer overlays on (Q). For a single frame, set First and Last to that frame. |
-| **Context Padding (px)** (`context_padding`) | 128.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
-| **Working Long Edge** (`working_size`) | 384 | Small crops stay at native resolution. Larger crops scale down to fit the long edge you choose and a maximum short edge of 1088 px. Choices: 256; 320; 384; 512; 640; 768; 960. |
-| **Temporal Window** (`temporal_window`) | 22 | Start with 22 frames on an 8 GB GPU. Longer windows use more memory. Choices: 5; 22; 39; 56; 73; 90; 107; 124. |
-| **Temporal Overlap** (`temporal_overlap`) | 50% |  Choices: 50%; 25%. |
-| **Seed** (`seed`) | 42 |  |
-| **Range** (`range_mode`) | Global | Global follows Project Settings. Input follows the connected Source. Custom uses the inclusive First and Last frames below. Choices: Global; Input; Custom. |
-| **Cache Folder** (`cache_root`) | Empty | Choose the directory that will contain this cache. |
-| **Cache Name** (`alpha_name`) | KyvenMiniMaxH3Inpaint |  |
-| **Version** (`cache_version`) | v001 |  |
-| **Cache Frames** (`cache_frames`) | Action | Save missing input frames for the selected range. Ready frames are reused. |
-| **Refresh Frames** (`refresh_frames`) | Action | Save the selected range again after you edit the source. |
-| **Process Current Frame** (`process_frame`) | Action |  |
-| **Process Frame Range** (`process_range`) | Action |  |
-| **Cancel** (`cancel`) | Action |  |
 | **Start Server** (`start_server_control`) | Action | Starts or connects to the local Kyven inference server used by the nodes. Use if the server is stopped or unavailable. |
 | **Stop Server** (`stop_server_control`) | Action | Stops the local Kyven server. Other Kyven nodes using that server will also be affected; start it again before further inference. |
 

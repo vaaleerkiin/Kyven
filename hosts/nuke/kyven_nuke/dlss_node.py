@@ -16,9 +16,10 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
+from kyven.atomic_io import cleanup, retry_share_io
 from kyven.cache_layout import publish_cached_output
 from kyven.dlss.runtime import WORKER_NAME, resolve_worker
-from kyven_nuke import config, frame_range
+from kyven_nuke import cache_io, config, frame_range
 from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
 from kyven_nuke.dlss_live import DlssCancellation, DlssLiveState
 from kyven_nuke.input_cache import use_input
@@ -389,8 +390,8 @@ def _publish(node_name: str, job: dict[str, Any], pattern: str, frame: int,
         return False
     source = Path(job["result"]["output"])
     target = Path(pattern % frame)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    publish_cached_output(source, target)
+    with cache_io.session(lambda msg: _set_status(node_name, msg), cancellation.is_set):
+        cache_io.run(target, publish_cached_output, source, target)
     read = _inside(node, "KyvenDlssRead")
     read["file"].setValue(_nuke_file_path(Path(pattern)))
     frame_range = _sequence_frame_range(Path(pattern)) or (frame, frame)
@@ -487,11 +488,11 @@ def _discard_request(payload: dict[str, Any]) -> None:
             continue
         for item in (path, path.with_suffix(path.suffix + ".kyven.json")):
             try:
-                item.unlink(missing_ok=True)
+                cleanup(item)
             except OSError:
                 pass
     try:
-        root.rmdir()
+        retry_share_io(root.rmdir)
     except OSError:
         pass
 

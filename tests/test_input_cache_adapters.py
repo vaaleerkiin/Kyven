@@ -319,9 +319,12 @@ def test_first_process_range_orders_missing_exports_before_worker_and_repeat_is_
         assert not any(event[0] == "worker" for event in events)
         pattern = str(writer["file"].value())
         path = Path(pattern % first if "%" in pattern else pattern)
-        assert path in missing
+        destination, = (p for frame, w, p in specs if frame == first and w is writer)
+        assert destination in missing
+        assert path.name == destination.name and path != destination
         nuke.render(writer, first, last)
-        events.append(("export", path))
+        assert not destination.exists()
+        events.append(("export", destination))
     def start():
         assert all(input_cache.ready(node, path, frame) for frame, _writer, path in specs)
         assert {path for event, path in events if event == "export"} == missing

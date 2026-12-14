@@ -12,7 +12,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from kyven_nuke import config, frame_range
+from kyven.atomic_io import file_exists, remove_file, replace_with_retry, retry_share_io
+from kyven_nuke import cache_io, config, frame_range
 from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.client import NukeKyvenClientError
 from kyven_nuke.color_management import set_data_io
@@ -100,7 +101,7 @@ def _inside(group: Any, name: str) -> Any:
 
 def _nuke_file_path(path: Path) -> str:
     """Return an absolute path using the separators expected by Nuke file knobs."""
-    return path.resolve().as_posix()
+    return cache_io.resolve(path).as_posix()
 
 
 def _point_knob_name(kind: str, index: int) -> str:
@@ -506,8 +507,8 @@ def _mask_postprocess_sequence_worker(
                     return
             result = client.preview_mask_postprocess(
                 {
-                    "source": str(raw_matte_path.resolve()),
-                    "output": str(matte_path.resolve()),
+                    "source": str(cache_io.resolve(raw_matte_path)),
+                    "output": str(cache_io.resolve(matte_path)),
                     "fill_holes": fill_holes,
                     "max_hole_area": max_hole_area,
                 }
@@ -833,16 +834,15 @@ def _trimap_display_path(source: Path, first: int | None, last: int | None) -> P
 
     frames = ([_path_for_frame(source, frame) for frame in range(first, last + 1)]
               if "%04d" in source.name and first is not None and last is not None else [source])
-    slot = 0
-    while True:
+    for slot in range(32):
         directory = source.parent / "trimap_display" / str(slot)
         for frame in frames:
             target = directory / frame.name
             try:
-                if frame.is_file():
-                    copy_if_changed(frame, target)
-                elif target.exists():
-                    target.unlink()
+                if cache_io.run(frame, file_exists, frame):
+                    cache_io.run(target, copy_if_changed, frame, target)
+                elif cache_io.run(target, file_exists, target):
+                    cache_io.run(target, remove_file, target)
             except PermissionError as exc:
                 # A reader may still hold the previous display generation on Windows.
                 if Path(exc.filename2 or exc.filename or "") != target or not target.exists():
@@ -850,7 +850,7 @@ def _trimap_display_path(source: Path, first: int | None, last: int | None) -> P
                 break
         else:
             return directory / source.name
-        slot += 1
+    raise PermissionError(f"Nuke still holds the cached trimap previews for {source}")
 
 
 def _sync_confidence_trimap_read(node: Any) -> None:
@@ -1047,7 +1047,7 @@ def _set_job_id(node_name: str, job_id: str, status: str = "Segmenting...") -> N
 
 def _cache_root(node: Any) -> Path:
     root = _cache_root_path(node)
-    root.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(root)
     return root
 
 
@@ -1057,7 +1057,7 @@ _ARTIST_CACHE_NAME_FIELDS = ("roto_name", "refine_name", "inpaint_name", "dlss_n
 def _artist_cache_name_field(node: Any) -> str | None:
     knobs = node.knobs() if hasattr(node, "knobs") else {}
     if "alpha_name" in knobs and "kyven_kind" in knobs and node["kyven_kind"].value() in {
-        "ltx_alpha", "ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"
+        "ltx_alpha", "ltx_clean_plate", "ltx_inpaint"
     }:
         return "alpha_name"
     return next((name for name in _ARTIST_CACHE_NAME_FIELDS if name in knobs), None)
@@ -1083,15 +1083,19 @@ def _cache_work_root(node: Any) -> Path:
     root = _cache_root(node)
     if not _uses_artist_cache(node):
         return root
+    return cache_io.run(root, _prepare_work_root, root)
+
+
+def _prepare_work_root(root: Path) -> Path:
     work = root / "_kyven_work"
-    work.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(work)
     source_root = work / "source"
-    source_root.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(source_root)
     for source_pattern in ("source.*", "refine_source.*", "inpaint_source.*"):
         for source_parent in (root, work):
             for exported_source in source_parent.glob(source_pattern):
                 try:
-                    exported_source.replace(source_root / exported_source.name)
+                    replace_with_retry(exported_source, source_root / exported_source.name)
                 except OSError:
                     pass
     internal_patterns = (
@@ -1106,7 +1110,7 @@ def _cache_work_root(node: Any) -> Path:
     for internal_pattern in internal_patterns:
         for internal_file in root.glob(internal_pattern):
             try:
-                internal_file.replace(work / internal_file.name)
+                replace_with_retry(internal_file, work / internal_file.name)
             except OSError:
                 pass
     for legacy_range in work.glob("sam2_video_*"):
@@ -1115,14 +1119,14 @@ def _cache_work_root(node: Any) -> Path:
         target = source_root / legacy_range.name.removeprefix("sam2_video_")
         try:
             if not target.exists():
-                legacy_range.replace(target)
+                retry_share_io(legacy_range.replace, target)
         except OSError:
             pass
     manifests = work / "manifests"
     for sidecar in root.glob("*.png.kyven.json"):
         try:
-            manifests.mkdir(parents=True, exist_ok=True)
-            sidecar.replace(manifests / sidecar.name)
+            cache_io.mkdir(manifests)
+            replace_with_retry(sidecar, manifests / sidecar.name)
         except OSError:
             pass
     return work
@@ -1138,6 +1142,11 @@ def _public_matte_pattern(node: Any) -> Path:
 
 
 def _sequence_frame_range(pattern: Path) -> tuple[int, int] | None:
+    return cache_io.run(pattern, retry_share_io, _scan_frames, pattern,
+                        action="list sequence", path=pattern.parent)
+
+
+def _scan_frames(pattern: Path) -> tuple[int, int] | None:
     prefix, separator, suffix = pattern.name.partition("%04d")
     if not separator or not pattern.parent.is_dir():
         return None
@@ -1147,7 +1156,7 @@ def _sequence_frame_range(pattern: Path) -> tuple[int, int] | None:
     frames = []
     for candidate in pattern.parent.iterdir():
         match = expression.fullmatch(candidate.name)
-        if match is not None and candidate.is_file():
+        if match is not None and file_exists(candidate):
             frames.append(int(match.group(1)))
     return (min(frames), max(frames)) if frames else None
 
@@ -1227,8 +1236,8 @@ def _cache_root_path(node: Any) -> Path:
 def _artist_version_path(folder: str, name: str, version: str) -> Path:
     if not folder or not folder.strip():
         raise RuntimeError("Choose Cache Folder before caching or processing.")
-    root = Path(os.path.expandvars(os.path.expanduser(folder.strip()))).resolve()
-    target = (root / _cache_path_component(name, "Cache Name") / _cache_path_component(version, "Version")).resolve()
+    root = cache_io.resolve(Path(os.path.expandvars(os.path.expanduser(folder.strip()))))
+    target = cache_io.resolve(root / _cache_path_component(name, "Cache Name") / _cache_path_component(version, "Version"))
     if root not in target.parents:
         raise RuntimeError("Kyven cache path is outside the selected Cache Folder.")
     return target
@@ -1241,7 +1250,9 @@ def _reserve_next_version(current: Path) -> str:
         number += 1
         version = f"{prefix}{number:0{width}d}"
         try:
-            (current.parent / version).mkdir(parents=True, exist_ok=False)
+            candidate = current.parent / version
+            cache_io.run(candidate, retry_share_io, candidate.mkdir, parents=True, exist_ok=False,
+                         action="reserve version")
         except FileExistsError:
             continue
         return version
@@ -1346,7 +1357,7 @@ def delete_node_cache() -> None:
 
     _disconnect_cached_matte(node)
     try:
-        shutil.rmtree(target)
+        cache_io.run(target, retry_share_io, shutil.rmtree, target)
     except OSError as exc:
         node["kyven_status"].setValue(f"Cache deletion failed: {exc}")
         nuke.message(f"Could not delete this node cache:\n{exc}")
@@ -1386,7 +1397,7 @@ def create_new_cache_version() -> None:
     new_id = uuid.uuid4().hex
     node["kyven_uuid"].setValue(new_id)
     new_path = (config.cache_dir().resolve() / new_id).resolve()
-    new_path.mkdir(parents=True, exist_ok=False)
+    retry_share_io(new_path.mkdir, parents=True, exist_ok=False)
     _disconnect_cached_matte(node)
     for cache_knob in ("cache_location", "cache_folder"):
         if cache_knob in node.knobs():
@@ -1476,7 +1487,7 @@ def delete_all_cache() -> None:
             candidate["kyven_status"].setValue("All Kyven cache was deleted.")
         affected += 1
     try:
-        shutil.rmtree(cache_root)
+        cache_io.run(cache_root, retry_share_io, shutil.rmtree, cache_root)
     except OSError as exc:
         nuke.message(f"Could not delete all Kyven cache:\n{exc}")
         return
@@ -1504,7 +1515,7 @@ def _video_cache_paths(
 ) -> tuple[Path, Path, Path, Path]:
     root = _cache_work_root(node)
     frames_dir = root / "source" / "tracking_pool"
-    frames_dir.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(frames_dir)
     source_pattern = frames_dir / "%05d.jpg"
     raw_output_pattern = (
         root / "raw_matte.%04d.png"
@@ -1533,7 +1544,8 @@ def _clear_sequence_frames(pattern: Path, first: int, last: int) -> None:
     """Remove only expected temporary inputs so a failed export cannot reuse stale media."""
 
     for frame in range(first, last + 1):
-        _path_for_frame(pattern, frame).unlink(missing_ok=True)
+        path = _path_for_frame(pattern, frame)
+        cache_io.run(path, remove_file, path)
 
 
 def _has_prompts(node: Any) -> bool:
@@ -1553,11 +1565,11 @@ def _payload_for_paths(
     logits_path = work_root / f"sam_logits.{frame_token}.npz"
     trimap_path = work_root / f"confidence_trimap.{frame_token}.png"
     return segment_payload(
-        source=str(source_path.resolve()),
-        output=str(matte_path.resolve()),
-        raw_output=str(raw_matte_path.resolve()),
-        logits_output=str(logits_path.resolve()),
-        trimap_output=str(trimap_path.resolve()),
+        source=str(cache_io.resolve(source_path)),
+        output=str(cache_io.resolve(matte_path)),
+        raw_output=str(cache_io.resolve(raw_matte_path)),
+        logits_output=str(cache_io.resolve(logits_path)),
+        trimap_output=str(cache_io.resolve(trimap_path)),
         confidence_width=(
             float(node["confidence_width"].value())
             if "confidence_width" in node.knobs()
@@ -2042,9 +2054,9 @@ def propagate_video(direction: str) -> None:
         return
 
     payload = segment_video_payload(
-        frames_dir=str(frames_dir.resolve()),
-        output_pattern=str(output_pattern.resolve()),
-        raw_output_pattern=str(raw_output_pattern.resolve()),
+        frames_dir=str(cache_io.resolve(frames_dir)),
+        output_pattern=str(cache_io.resolve(output_pattern)),
+        raw_output_pattern=str(cache_io.resolve(raw_output_pattern)),
         model_index=int(node["model"].getValue()),
         profile=str(node["profile"].value()),
         image_width=int(source.width()),
@@ -2069,10 +2081,10 @@ def propagate_video(direction: str) -> None:
         animated_rois=animated_rois,
         corrections=corrections,
         logits_output_pattern=str(
-            (_cache_work_root(node) / "sam_logits.%04d.npz").resolve()
+            cache_io.resolve(_cache_work_root(node) / "sam_logits.%04d.npz")
         ),
         trimap_output_pattern=str(
-            (_cache_work_root(node) / "confidence_trimap.%04d.png").resolve()
+            cache_io.resolve(_cache_work_root(node) / "confidence_trimap.%04d.png")
         ),
         confidence_width=(
             float(node["confidence_width"].value())

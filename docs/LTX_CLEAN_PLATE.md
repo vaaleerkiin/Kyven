@@ -2,15 +2,15 @@
 
 **Kyven → LTX → Clean Plate** generates a full-frame background from a clip. Connect the original RGB to **Source**. Leave **Prompt** blank for the default empty scene or describe the background and motion you want to see. Use **Process Current Frame** for a still or **Process Frame Range** for a clip. Both use the same adapter. The model decides which foreground elements to remove.
 
-**Working Long Edge → Native** keeps the original pixel grid in the processing area. The worker pads the right and bottom edges to its 32-pixel grid and trims that padding before writing the EXRs. In Full Frame, a 2048 × 1080 source uses a 2048 × 1088 model canvas and returns 2048 × 1080. Choose a smaller working size or temporal window if a shot exceeds available GPU memory.
+**Working Long Edge** defaults to **1920**. Smaller footage keeps its original resolution. **Native** keeps the original pixel grid in the processing area. The worker pads the right and bottom edges to its 32-pixel grid and trims that padding before writing the EXRs. In Full Frame, a 2048 × 1080 source uses a 2048 × 1088 model canvas and returns 2048 × 1080. Choose a smaller working size or temporal window if a shot exceeds available GPU memory.
 
 **Processing Area** defaults to **Full Frame**. For a smaller job, draw a **Manual ROI** in the Viewer or choose **Auto Crop by Alpha**. Auto crop uses the union of positive alpha across the selected range. Connect **CropGuide** or use Source alpha. Empty alpha falls back to the full frame. **Context Padding** expands the rectangle. Both crop modes write RGB only in the processed rectangle and keep its position in the original EXR display window. The guide defines the work area.
 
 **Match Source Color** is enabled by default. Kyven estimates a whole-frame RGB grade from similarly colored areas of the source and prediction and smooths that grade across the selected range. **Output Mode → Source** compares the result with the input. **Create Result Read** opens the cached linear RGB EXRs as an ordinary Nuke Read. The output follows the source outside the rendered frame range.
 
-Before writing each EXR, Clean Plate uses OpenCV to align the generated background to shared features in the corresponding Source frame. The correction works independently of **Match Source Color** and requires matching texture across the processing area. Reprocess the range to apply it to a saved result.
+**Temporal Window** defaults to **Full Range** (`window: 0` in the API). This encodes and samples the selected range together. Numeric presets enable overlapping windows for longer renders.
 
-On a frame range, Clean Plate also aligns neighboring generated frames using the measured Source motion and blends nearby samples where their structure agrees. This reduces short-period flicker in the reconstructed texture. Single-frame renders use spatial alignment only.
+Clean Plate encodes each Source frame in its original framing and reads the same rectangle from the decoder.
 
 Older groups preserve their cached outputs. After the first new render the group switches to the full-frame EXRs. Earlier footage comparisons on this site show archived versions of the masked workflow. [Archived comparisons](EXAMPLES.md#parking-lot-chase)
 
@@ -61,9 +61,9 @@ Submit an authenticated `POST /v1/jobs/ltx-clean-plate` request, or run `kyven l
   "first_frame": 1001,
   "last_frame": 1049,
   "fps": 24.0,
-  "long_edge": "native",
+  "long_edge": 1920,
   "color_match": true,
-  "window": 49,
+  "window": 0,
   "overlap_percent": 50,
   "prompt": "The original empty street in daylight."
 }

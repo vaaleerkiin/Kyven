@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from kyven.atomic_io import ensure_directory, is_windows_share
 from kyven.cache_layout import scratch_root
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
@@ -69,7 +70,7 @@ class KleinLanPaintProvider(InpaintProvider):
                                  "Generative Fill model bundle is missing or failed verification.",
                                  recoverable=True, suggested_action="Install the selected Generative Fill model in Model Manager.")
             self._verified = True
-        log_path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_directory(log_path.parent)
         self._log = log_path.open("a", encoding="utf-8")
         environment = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                            HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false")
@@ -194,7 +195,9 @@ class KleinLanPaintProvider(InpaintProvider):
         self._work_dir = Path(request.work_dir) if request.work_dir else (
             scratch_root(context_image) if context_image is not None else None)
         if self._work_dir is not None:
-            self._work_dir.mkdir(parents=True, exist_ok=True)
+            if is_windows_share(self._work_dir):
+                self._work_dir = scratch_root(self._work_dir / "worker.log")
+            ensure_directory(self._work_dir)
             payload["work_dir"] = str(self._work_dir)
         if context_image is not None:
             payload["context_image"] = str(context_image)

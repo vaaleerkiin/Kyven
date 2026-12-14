@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
 
+from kyven.atomic_io import file_exists, retry_share_io
+from kyven.cache_layout import local_input
 from kyven.errors import ErrorCode, KyvenError
+
+
+@contextmanager
+def open_image(path: Path) -> Iterator[Image.Image]:
+    """Keep the backing file available through PIL's deferred decoding."""
+    with local_input(path) as source, Image.open(source) as image:
+        yield image
 
 
 def validate_output_paths(
@@ -21,18 +31,18 @@ def validate_output_paths(
 
     def identity(path: Path) -> tuple[int, int] | None:
         try:
-            stat = path.stat()
+            stat = retry_share_io(path.stat)
         except FileNotFoundError:
             return None
         return (stat.st_dev, stat.st_ino) if stat.st_ino else None
 
     for path in input_paths:
-        seen[path.resolve()] = path
+        seen[retry_share_io(path.resolve)] = path
         file_id = identity(path)
         if file_id is not None:
             identities[file_id] = path
     for path in output_paths:
-        resolved = path.resolve()
+        resolved = retry_share_io(path.resolve)
         file_id = identity(path)
         conflict = seen.get(resolved) or identities.get(file_id)
         if conflict is not None:
@@ -48,13 +58,15 @@ def validate_output_paths(
 
 
 def validate_image_file(path: Path, label: str) -> None:
-    if not path.is_file():
+    if not file_exists(path):
         raise KyvenError(ErrorCode.INVALID_REQUEST, f"{label} image does not exist: {path}")
-    try:
+    def validate() -> None:
         with Image.open(path) as image:
             image.verify()
             if image.width <= 0 or image.height <= 0:
                 raise ValueError("image dimensions must be positive")
+    try:
+        retry_share_io(validate, action="validate image", path=path)
     except (OSError, ValueError) as exc:
         raise KyvenError(
             ErrorCode.INVALID_REQUEST,

@@ -3,7 +3,7 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -65,6 +65,22 @@ def shot(tmp_path, monkeypatch):
     return payload, CleanPlateService(registry, models), calls
 
 
+def test_clean_plate_rejects_an_input_in_the_public_sequence_before_generation(shot, tmp_path):
+    payload, service, calls = shot
+    pattern = str(tmp_path / "clean.%04d.exr")
+    frame = Path(pattern % 1001)
+    original = Path(payload["source_pattern"] % 1001).read_bytes()
+    frame.write_bytes(original)
+    request = CleanPlateRequest.from_payload({
+        **payload, "source_pattern": pattern, "last_frame": 1001,
+        "output_dir": str(tmp_path), "artist_sequence": True,
+    })
+    with pytest.raises(KyvenError) as error:
+        service.run(request, CancellationToken())
+    assert error.value.code == ErrorCode.INVALID_REQUEST
+    assert frame.read_bytes() == original and not calls
+
+
 def test_artist_clean_plate_uses_selected_version_for_every_frame_and_prompt(shot):
     payload, service, calls = shot
     root = Path(payload["output_dir"])
@@ -80,9 +96,22 @@ def test_artist_clean_plate_uses_selected_version_for_every_frame_and_prompt(sho
             assert Path(job[field]).is_relative_to(root / "_kyven_work")
 
 
+def test_full_range_default_and_saved_window_override(shot):
+    payload = {**shot[0], "last_frame": 1100}
+    assert CleanPlateRequest.from_payload(payload).temporal_plan(50) == (0, 1)
+    assert CleanPlateRequest.from_payload({**payload, "window": 17}).temporal_plan(50)[1] > 1
+
+
+def test_default_processing_fits_1920_and_native_is_optional(shot):
+    payload = shot[0]
+    request = CleanPlateRequest.from_payload(payload)
+    assert request.long_edge == 1920
+    assert request.working_sizes((3840, 2160)) == ((1920, 1080), (1920, 1088))
+
+
 def test_native_full_rgb_ignores_legacy_mask_and_padding(shot):
     payload, service, calls = shot
-    req = CleanPlateRequest.from_payload({**payload, "crop_mode": "auto", "plate_match": 1,
+    req = CleanPlateRequest.from_payload({**payload, "crop_mode": "auto", "long_edge": "native", "plate_match": 1,
                                           "color_match": False})
     result = service.run(req, CancellationToken())
     assert result["processing_roi"] == [0, 0, 99, 73]
@@ -90,7 +119,7 @@ def test_native_full_rgb_ignores_legacy_mask_and_padding(shot):
     assert req.working_sizes((2048, 1080)) == ((2048, 1080), (2048, 1088))
     assert req.working_sizes((2160, 3840)) == ((2160, 3840), (2176, 3840))
     assert "support_pattern" not in result and "mask_pattern" not in calls[0]
-    assert calls[0]["temporal_overlap"] == .5 and calls[0]["window"] == 49
+    assert calls[0]["temporal_overlap"] == 0 and calls[0]["window"] == 0
     for frame in (1001, 1002, 1003):
         head, _ = images.read_exr(payload["source_pattern"] % frame)
         new_head, out = images.read_exr(result["output_pattern"] % frame)
@@ -146,61 +175,29 @@ def test_source_color_match_recovers_a_smooth_rgb_shift(shot, monkeypatch):
     assert out["R"][30, 45] > .65
 
 
-def test_clean_plate_aligns_shifted_rgb_before_publishing(shot, monkeypatch):
-    cv = pytest.importorskip("cv2")
+@pytest.mark.parametrize("first", [1001, 1003])
+def test_publishes_worker_pixels_on_the_source_grid(shot, monkeypatch, first):
     payload, service, _ = shot
-    rng = np.random.default_rng(42)
-    reference = rng.uniform(.15, .75, (192, 256)).astype(np.float32)
-    reference = cv.GaussianBlur(reference, (0, 0), 1.2)
-    linear = ((reference + .055) / 1.055) ** 2.4
-    frames = (1001, 1002, 1003)
-    shifts = (0, 3, 7)
-    for frame in frames:
-        exr.File({}, dict.fromkeys("RGB", linear)).write(payload["source_pattern"] % frame)
+    scene = np.random.default_rng(42).uniform(.1, .6, (96, 139)).astype(np.float32)
+    for frame in range(first, 1004):
+        x = (frame - first) * 3
+        exr.File({}, dict.fromkeys("RGB", scene[:, x:x+128].copy())).write(payload["source_pattern"] % frame)
+    prediction = np.roll(scene[:, :128], 5, axis=1)
+    rgb = np.repeat(prediction[..., None], 3, axis=2)
 
     def fake(_, job, __):
-        for frame, shift in zip(frames, shifts):
-            moved = cv.warpAffine(reference, np.float32([[1, 0, shift], [0, 1, 0]]),
-                                  (256, 192), borderMode=cv.BORDER_REFLECT_101)
-            moved[60:105, 70:120] = .8
-            rgb = np.repeat(moved[..., None], 3, axis=2)
+        assert "guide_offsets" not in job and "generation_canvas" not in job
+        assert job["canvas"] == [128, 96]
+        for frame in range(first, 1004):
             np.save(Path(job["stage"]) / f"rgb.{frame:04d}.npy", rgb)
         return {}
 
     monkeypatch.setattr(service.registry.get(runtime.CLEAN_ID), "generate", fake)
-    request = CleanPlateRequest.from_payload({**payload, "color_match": False})
+    request = CleanPlateRequest.from_payload({**payload, "first_frame": first, "color_match": False})
     result = service.run(request, CancellationToken())
-    for frame in frames:
+    for frame in range(first, 1004):
         _, out = images.read_exr(result["output_pattern"] % frame)
-        np.testing.assert_allclose(out["R"][18:50, 25:-25], linear[18:50, 25:-25], atol=.004)
-        assert out["R"][80, 95] > .59
-    assert service.run(request, CancellationToken())["cached"]
-
-
-def test_texture_stabilization_follows_camera_motion_and_preserves_a_large_change():
-    cv = pytest.importorskip("cv2")
-    from kyven.ltx_clean_plate import stabilize
-
-    shape = (160, 224)
-    rng = np.random.default_rng(59)
-    guide = rng.integers(30, 210, size=shape, dtype=np.uint8)
-    guide = cv.GaussianBlur(guide, (0, 0), 1)
-    clean = guide.astype(np.float32) / 255
-    pattern = np.sin(np.arange(shape[1]) * 2).astype(np.float32)[None, :]
-    frames = []
-    for frame, flicker in enumerate((-.015, .015, -.015)):
-        shift = np.float32([[1, 0, 3 * (frame-1)], [0, 1, 0]])
-        source = cv.warpAffine(guide, shift, shape[::-1], borderMode=cv.BORDER_REFLECT_101)
-        rgb = cv.warpAffine(clean + flicker * pattern, shift, shape[::-1],
-                             borderMode=cv.BORDER_REFLECT_101)
-        if frame == 1:
-            rgb[60:100, 85:130] = .9
-        frames.append((frame, {}, source, dict.fromkeys("RGB", rgb)))
-    stabilized = list(stabilize.sequence(cv, frames))[1][2]["R"]
-    patch = np.s_[20:47, 22:-22]
-    original_error = np.abs(frames[1][3]["R"][patch] - clean[patch]).mean()
-    assert np.abs(stabilized[patch] - clean[patch]).mean() < .4 * original_error
-    np.testing.assert_array_equal(stabilized[72:88, 98:117], frames[1][3]["R"][72:88, 98:117])
+        np.testing.assert_allclose(out["R"], ((prediction + .055) / 1.055) ** 2.4, atol=1e-6)
 
 
 def test_removing_an_object_needs_no_typed_prompt(shot):
@@ -319,38 +316,6 @@ def test_worker_pads_reference_and_publishes_only_native_rgb(shot, tmp_path, mon
     np.testing.assert_array_equal(np.load(tmp_path / "rgb.1001.npy"), np.broadcast_to(colors, (7, 5, 3)))
 
 
-def test_minimax_nuke_composite_copies_only_covered_rgb(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "hosts/nuke"))
-    from kyven_nuke import ltx_clean_plate_node as host
-
-    made = {}
-
-    def create(**kwargs):
-        name = kwargs.get("name", "")
-        knobs = {}
-        node = MagicMock()
-        node.__getitem__.side_effect = lambda field: knobs.setdefault(field, Mock())
-        node.inputs = kwargs.get("inputs", [])
-        made[name] = node
-        return node
-
-    types = ("Input", "Copy", "Write", "Read", "Switch", "OCIOColorSpace", "Output", "Expression")
-    nuke = SimpleNamespace(nodes=SimpleNamespace(**dict.fromkeys(types, create)))
-    monkeypatch.setattr(host, "configure_color", Mock())
-    host._graph(nuke, MagicMock(), minimax=True)
-    copy = made["CleanCoveredRGB"]
-    assert copy.inputs == [made["Source"], made["Clean709ToWorking"], made["CleanSupportRead"]]
-    copy["maskChannelMask"].setValue.assert_called_once_with("rgba.alpha")
-    copy["maskChannelInput"].setValue.assert_not_called()
-    for index, name in enumerate(("red", "green", "blue")):
-        for field in ("from", "to"):
-            copy[f"{field}{index}"].setValue.assert_called_once_with(f"rgba.{name}")
-    copy["to3"].setValue.assert_not_called()
-    for write in ("CleanSourceWrite", "CleanMaskWrite"):
-        made[write]["datatype"].setValue.assert_called_once_with("32 bit float")
-        made[write]["compression"].setValue.assert_called_once_with("Zip (16 scanlines)")
-
-
 def test_cache_ignores_legacy_mask_and_respects_prompt(shot):
     payload, service, calls = shot
     req = CleanPlateRequest.from_payload(payload)
@@ -398,3 +363,44 @@ def test_http_clean_plate_uses_shared_queue_and_caches_outputs(shot, tmp_path):
         assert len(calls) == 1
     finally:
         server.shutdown()
+
+
+def test_clean_plate_smb_resume_keeps_verified_rgb_without_regenerating(shot, tmp_path, monkeypatch):
+    import os
+    import tempfile
+
+    from kyven import atomic_io
+    from kyven.ltx_alpha import network_cache, sequence_cache
+    from kyven.ltx_clean_plate import service as clean
+
+    payload, service, calls = shot
+    request = CleanPlateRequest.from_payload({**payload, "artist_sequence": True})
+    scratch = tmp_path / "local"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    monkeypatch.setattr(atomic_io, "_wait", lambda _: None)
+    for module in (sequence_cache, network_cache, clean):
+        monkeypatch.setattr(module, "is_windows_share", lambda path: path.is_relative_to(tmp_path))
+    real = os.replace
+
+    def interrupt(src, dst):
+        if dst == request.output_dir / "clean.1002.exr":
+            exc = OSError("Temporary session loss")
+            exc.winerror = 64
+            raise exc
+        real(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", interrupt)
+        with pytest.raises(KyvenError, match="Generated frames retained"):
+            service.run(request, CancellationToken())
+    assert Path(calls[0]["scratch"]).is_relative_to(scratch)
+    assert Path(calls[0]["source_pattern"]).is_relative_to(scratch)
+    assert not list(request.output_dir.glob("*.exr"))
+    recovered = service.run(request, CancellationToken())
+    assert len(calls) == 1 and recovered["cached"]
+    assert Path(recovered["output_pattern"]) == request.output_dir / "clean.%04d.exr"
+    for frame in (1001, 1002, 1003):
+        _, channels = images.read_exr(recovered["output_pattern"] % frame)
+        assert set(channels) == {"R", "G", "B"}
+    assert not list(scratch.rglob(".pending.json"))

@@ -4,14 +4,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import ceil, floor
 
-from kyven.ltx_alpha.request import TEMPORAL_WINDOWS, WINDOW_PRESETS, temporal_workload, working_content
-from kyven.minimax_h3.request import WINDOWS as H3_WINDOWS
+from kyven.ltx_alpha.request import (
+    TEMPORAL_WINDOWS,
+    WINDOW_PRESETS,
+    temporal_workload,
+    working_content,
+)
 from kyven_nuke import frame_range
 from kyven_nuke import node as host
 
 WINDOW_CHOICES = [*map(str, WINDOW_PRESETS), "Custom"]
+FULL_RANGE = "Full Range"
+CLEAN_WINDOW_CHOICES = [*WINDOW_CHOICES, FULL_RANGE]
 CROP_MODES = ["Full Frame", "Auto Crop by Alpha", "Manual ROI"]
-H3_WINDOW_CHOICES = list(map(str, H3_WINDOWS))
 SIZE_HELP = ("Small crops stay at native resolution.<br>"
              "Larger crops scale down to fit the long edge you choose<br>and a maximum short edge of 1088 px.")
 AREA_TIP = ("Show the crop for the selected range in the Viewer. It includes the mask on every frame "
@@ -40,6 +45,8 @@ class _MaskRange:
 
 def window_frames(node):
     value = node["temporal_window"].value()
+    if value == FULL_RANGE:
+        return 0
     if value != "Custom":
         return int(value)
     requested = int(node["custom_temporal_window"].value())
@@ -47,8 +54,8 @@ def window_frames(node):
 
 
 def update_window(node):
-    if node["kyven_kind"].value() == "minimax_inpaint":
-        return
+    if node["kyven_kind"].value() == "ltx_clean_plate":
+        node["temporal_overlap"].setEnabled(node["temporal_window"].value() != FULL_RANGE)
     custom = node["temporal_window"].value() == "Custom"
     node["custom_temporal_window"].setVisible(custom)
     if custom:
@@ -294,12 +301,9 @@ def _preview(nuke, node, width, height, frame, defer_scan):
     scope = ("Manual ROI" if mode == "Manual ROI" else "Full frame" if mode == "Full Frame"
              else (f"Range crop {first}–{last}" if first != last else f"Crop {first}"))
     detail += f"<br>{scope} &nbsp; {size[0]} × {size[1]} px"
-    if mask and mask.bounds is None and node["kyven_kind"].value() == "minimax_inpaint":
-        detail += " &nbsp; · &nbsp; Empty mask, no edit"
-    else:
-        selected = node["working_size"].value()
-        working = size if selected == "Native" else working_content(size, int(selected))
-        detail += f" &nbsp; → &nbsp; Model {working[0]} × {working[1]} px"
+    selected = node["working_size"].value()
+    working = size if selected == "Native" else working_content(size, int(selected))
+    detail += f" &nbsp; → &nbsp; Model {working[0]} × {working[1]} px"
     return box, detail
 
 
@@ -382,15 +386,16 @@ def ensure(node):
     nuke = host._nuke()
     kind = node["kyven_kind"].value()
     full_plate = kind == "ltx_clean_plate"
-    minimax = kind == "minimax_inpaint"
     size_help = ("Native keeps the original pixel grid.<br>"
                  "Choose a smaller working size to reduce GPU memory use.") if full_plate else SIZE_HELP
     window = node["temporal_window"]
-    choices = H3_WINDOW_CHOICES if minimax else WINDOW_CHOICES
+    choices = CLEAN_WINDOW_CHOICES if full_plate else WINDOW_CHOICES
     if list(window.values()) != choices:
         window.setValues(choices)
-    window.setTooltip("Start with 22 frames on an 8 GB GPU. Longer windows use more memory." if minimax else WINDOW_TIP)
-    if not minimax and node.knob("custom_temporal_window") is None:
+    window.setTooltip(WINDOW_TIP)
+    if full_plate:
+        window.setTooltip("Full Range generates the selected frames together. Select a frame count to use overlapping windows.")
+    if node.knob("custom_temporal_window") is None:
         knob = nuke.Int_Knob("custom_temporal_window", "Custom Window (frames)")
         knob.setValue(105)
         knob.setTooltip("Enter a frame count. Nuke uses the nearest valid window from 9 to 993.")
@@ -435,33 +440,29 @@ def ensure(node):
         node[key].setFlag(nuke.STARTLINE)
     if not full_plate:
         node["crop_to_alpha"].setFlag(nuke.STARTLINE)
-    if not minimax:
-        from .ltx_alpha_node import LTX_TASKS, manager_control
-        if "new_cache_version" not in node.knobs() or "previous_cache_location" in node.knobs():
-            host._ensure_cache_version_control(node)
-        manager_control(node, LTX_TASKS[kind][1])
-        if kind != "ltx_alpha" and node.knob("create_plate_read") is None:
-            node.addKnob(nuke.PyScript_Knob("create_plate_read", "Create Result Read",
-                         "__import__('kyven_nuke.ltx_clean_plate_node', fromlist=['create_plate_read']).create_plate_read()"))
-            host._place_knob_after(node, "create_plate_read", "process_range")
-        read = node["create_read" if kind == "ltx_alpha" else "create_plate_read"]
-        read.setLabel("Create Result Read")
-        read.setTooltip("Create a Nuke Read for the cached result at its source frame numbers.")
-        node["output_mode"].setTooltip("Choose the result to display or switch to Source to compare with the input.")
-        _ensure_crop_menu(nuke, node)
-        node["show_area"].setTooltip("Preview the processing rectangle for the selected range. Keep the panel open and Viewer overlays on (Q).")
-        node["temporal_overlap"].setTooltip("Minimum overlap between temporal windows. 25% can use fewer windows on long shots.")
-        node["seed"].setTooltip("Random seed used for generation. Reuse it to repeat the same settings.")
-        node["ltx_model_manager"].setTooltip("Open Model Manager for this node’s LTX adapter.")
-        from .tooltips import COMMON
-        for key in ("process_frame", "process_range", "cancel", "cache_root", "range_first",
-                    "range_last", "kyven_status", "start_server_control", "stop_server_control"):
-            node[key].setTooltip(COMMON[key])
-        from .panel_layout import apply
-        apply(node)
-    else:
-        node["cache_frames"].setTooltip("Save missing input frames for the selected range. Ready frames are reused.")
-        node["refresh_frames"].setTooltip("Save the selected range again after you edit the source.")
+    from .ltx_alpha_node import LTX_TASKS, manager_control
+    if "new_cache_version" not in node.knobs() or "previous_cache_location" in node.knobs():
+        host._ensure_cache_version_control(node)
+    manager_control(node, LTX_TASKS[kind][1])
+    if kind != "ltx_alpha" and node.knob("create_plate_read") is None:
+        node.addKnob(nuke.PyScript_Knob("create_plate_read", "Create Result Read",
+                     "__import__('kyven_nuke.ltx_clean_plate_node', fromlist=['create_plate_read']).create_plate_read()"))
+        host._place_knob_after(node, "create_plate_read", "process_range")
+    read = node["create_read" if kind == "ltx_alpha" else "create_plate_read"]
+    read.setLabel("Create Result Read")
+    read.setTooltip("Create a Nuke Read for the cached result at its source frame numbers.")
+    node["output_mode"].setTooltip("Choose the result to display or switch to Source to compare with the input.")
+    _ensure_crop_menu(nuke, node)
+    node["show_area"].setTooltip("Preview the processing rectangle for the selected range. Keep the panel open and Viewer overlays on (Q).")
+    node["temporal_overlap"].setTooltip("Minimum overlap between temporal windows. 25% can use fewer windows on long shots.")
+    node["seed"].setTooltip("Random seed used for generation. Reuse it to repeat the same settings.")
+    node["ltx_model_manager"].setTooltip("Open Model Manager for this node’s LTX adapter.")
+    from .tooltips import COMMON
+    for key in ("process_frame", "process_range", "cancel", "cache_root", "range_first",
+                "range_last", "kyven_status", "start_server_control", "stop_server_control"):
+        node[key].setTooltip(COMMON[key])
+    from .panel_layout import apply
+    apply(node)
     callback = node["knobChanged"]
     if kind == "ltx_alpha" and "from kyven_nuke.ltx_controls import update_workload" not in callback.value():
         callback.setValue(callback.value() + "\nif nuke.thisKnob().name() in "

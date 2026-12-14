@@ -15,10 +15,6 @@ file. Click **Verify Local Files** to check them. Both tools share the encoder, 
 and worker. Tools using the same transformer share that file too. Each has its own adapter.
 [Setup and file sizes](LTX_CLEAN_PLATE.md#model-manager) · [Alpha Gen](LTX_ALPHA.md) · [Clean Plate](LTX_CLEAN_PLATE.md)
 
-## MiniMax H3 video model
-
-[MiniMax H3 Inpaint](MINIMAX_INPAINT.md#local-setup) uses local compact weights in a private CUDA ComfyUI runtime. On an 8 GB GPU, start at a 384 px working long edge with a 22-frame temporal window.
-
 ## Embedded WAFT models
 
 Standalone [WAFT SmartVector](WAFT.md) uses files in `plugins/Cattery/WAFT/`,

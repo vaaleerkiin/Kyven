@@ -16,7 +16,6 @@ inference service is required.
 
 *Actual Mage-Flow Edit Turbo Q6 generation. [Raw images and settings](EXAMPLES.md#generative-fill).*
 
-For masked edits that use neighboring frames, see [MiniMax H3 Inpaint](MINIMAX_INPAINT.md).
 
 ## Choose a backend
 

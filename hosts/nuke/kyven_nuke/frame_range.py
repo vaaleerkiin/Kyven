@@ -74,7 +74,7 @@ def upgrade_loaded():
 
     for node in nuke.allNodes("Group", recurseGroups=True):
         knobs = node.knobs()
-        if "kyven" in knobs and not ("kyven_kind" in knobs and knobs["kyven_kind"].value() == "minimax_inpaint"):
+        if "kyven" in knobs:
             upgrade_cache_fields(node)
         if "kyven" in knobs and "planar" in knobs and "guide_section" in knobs:
             from .tracking_node import ensure_tracker_header, ensure_tracking_models
@@ -97,15 +97,9 @@ def upgrade_loaded():
                 from .ltx_clean_plate_node import ensure_fill_controls
                 ensure_fill_controls(node)
                 ltx_controls.ensure(node)
-            if "kyven_kind" in knobs and node["kyven_kind"].value() == "minimax_inpaint":
-                from . import ltx_controls
-                from .ltx_clean_plate_node import ensure_minimax_method
-                ensure_minimax_method(node)
-                ltx_controls.ensure(node)
             if "source_range" in knobs and "planar" not in knobs and not node["knobChanged"].value():
                 install_map_callback(node)
-        if ("kyven_logo" in knobs and "kyven" in knobs and
-                not ("kyven_kind" in knobs and node["kyven_kind"].value() == "minimax_inpaint")):
+        if "kyven_logo" in knobs and "kyven" in knobs:
             from .panel_layout import apply
             apply(node)
 

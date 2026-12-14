@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from pathlib import Path
 
 from kyven.cache_layout import publish_files
+from kyven_nuke import cache_io
 
 _PREVIOUS = "kyven_pending_read_file"
 
@@ -57,9 +59,22 @@ def restore(reads) -> None:
             continue  # The artist deleted the Read during the job.
 
 
-def publish(nuke, copies) -> None:
+def publish(nuke, copies, progress=None) -> None:
+    if not copies:
+        return
     saved = []
+    host_thread = threading.get_ident()
+
+    def unlock(target: Path) -> None:
+        if threading.get_ident() == host_thread:
+            release(nuke, target, saved)
+        else:
+            nuke.executeInMainThreadWithResult(release, args=(nuke, target, saved))
+
     try:
-        publish_files(copies, on_locked=lambda target: release(nuke, target, saved))
+        if progress is None:
+            progress = nuke.ProgressTask("Publishing Kyven cache")
+        with cache_io.session(progress.setMessage, progress.isCancelled):
+            cache_io.run(copies[0][1], publish_files, copies, on_locked=unlock)
     finally:
         restore(saved)

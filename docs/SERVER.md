@@ -7,7 +7,7 @@ Kyven Server is the shared execution layer for Kyven. It isolates PyTorch, CUDA,
 task-specific inference from Nuke. Segment, Refine, Inpaint, and optional DLSS use the provider/job system instead of placing inference inside a host adapter. DLSS uses a separate Windows/RTX worker. The server binds only to `127.0.0.1` and
 requires a random bearer token on every endpoint.
 
-The same server runs the [LTX Alpha Gen](LTX_ALPHA.md) and [LTX Clean Plate](LTX_CLEAN_PLATE.md) jobs submitted by Nuke. Model Manager prepares their shared worker. [MiniMax H3 Inpaint](MINIMAX_INPAINT.md) uses its own local ComfyUI runtime.
+The same server runs the [LTX Alpha Gen](LTX_ALPHA.md) and [LTX Clean Plate](LTX_CLEAN_PLATE.md) jobs submitted by Nuke. Model Manager prepares their shared worker.
 
 Standalone [WAFT SmartVector](WAFT.md) is registered alongside Kyven but runs
 inside Nuke's native Inference graph. It does not use these endpoints, the server
@@ -46,7 +46,6 @@ it must not be committed or logged.
 | `POST` | `/v1/jobs/dlss` | Queue optional local DLSS reconstruction with external motion/control guides |
 | `POST` | `/v1/jobs/ltx-alpha` | Queue [temporal Alpha Gen](LTX_ALPHA.md) using the offline LTX worker |
 | `POST` | `/v1/jobs/ltx-clean-plate` | Queue [Clean Plate](LTX_CLEAN_PLATE.md) and publish full-frame RGB EXRs |
-| `POST` | `/v1/jobs/minimax-inpaint` | Queue [MiniMax H3 Inpaint](MINIMAX_INPAINT.md) for a masked video edit |
 | `POST` | `/v1/preview/trimap` | Build trimap on CPU without ViTMatte |
 | `POST` | `/v1/preview/refine-tiles` | Draw exact Refine RUN/SKIP tile plan on CPU; no model loading |
 | `POST` | `/v1/preview/mask-postprocess` | Rebuild matte from raw SAM output on CPU |

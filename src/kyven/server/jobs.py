@@ -14,6 +14,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from kyven.atomic_io import error_detail, retry_share_io
 from kyven.cancellation import CancellationToken
 from kyven.dlss.models import DlssRequest
 from kyven.dlss.service import DlssService
@@ -24,14 +25,13 @@ from kyven.generative_fill.models import (
     FillSettings,
     GenerativeFillRequest,
 )
+from kyven.hashing import file_sha256, file_version
 from kyven.inpaint.models import InpaintRequest
 from kyven.inpaint.service import InpaintService
 from kyven.ltx_alpha.request import AlphaRequest
 from kyven.ltx_alpha.service import AlphaService
 from kyven.ltx_clean_plate.request import CleanPlateRequest
 from kyven.ltx_clean_plate.service import CleanPlateService
-from kyven.minimax_h3.request import MiniMaxRequest
-from kyven.minimax_h3.service import MiniMaxService
 from kyven.refine.models import RefineRequest
 from kyven.refine.service import RefineService
 from kyven.segment.models import (
@@ -49,6 +49,10 @@ from kyven.segment.video import (
     VideoSegmentRequest,
     VideoSegmentService,
 )
+
+
+def _input_version(path: Path) -> tuple[int, ...] | str:
+    return file_version(path) or file_sha256(path)
 
 
 class JobStatus(str, Enum):
@@ -108,7 +112,6 @@ class JobManager:
         dlss_service: DlssService | None = None,
         alpha_service: AlphaService | None = None,
         clean_plate_service: CleanPlateService | None = None,
-        minimax_service: MiniMaxService | None = None,
     ) -> None:
         self._service = service
         self._video_service = video_service
@@ -117,7 +120,6 @@ class JobManager:
         self._dlss_service = dlss_service
         self._alpha_service = alpha_service
         self._clean_plate_service = clean_plate_service
-        self._minimax_service = minimax_service
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyven-gpu")
         self._jobs: dict[str, JobRecord] = {}
         self._active_fingerprints: dict[str, str] = {}
@@ -149,8 +151,7 @@ class JobManager:
                 continue
             path = Path(str(value))
             try:
-                stat = path.stat()
-                input_state[input_field] = [stat.st_size, stat.st_mtime_ns]
+                input_state[input_field] = _input_version(path)
             except OSError:
                 input_state[input_field] = None
         frames_value = payload.get("frames_dir")
@@ -158,8 +159,8 @@ class JobManager:
             frames_dir = Path(str(frames_value))
             try:
                 input_state["frames"] = [
-                    [path.name, path.stat().st_size, path.stat().st_mtime_ns]
-                    for path in sorted(frames_dir.iterdir())
+                    [path.name, _input_version(path)]
+                    for path in retry_share_io(lambda: sorted(frames_dir.iterdir()), path=frames_dir, action="list frames")
                     if path.suffix.lower() in {".jpg", ".jpeg"}
                 ]
             except OSError:
@@ -191,13 +192,18 @@ class JobManager:
             self._jobs[record.job_id] = record
             self._active_fingerprints[fingerprint] = record.job_id
         try:
-            self._executor.submit(runner, record)
+            self._executor.submit(self._run_with_io, runner, record)
         except Exception:
             with self._lock:
                 self._jobs.pop(record.job_id, None)
                 self._release_fingerprint(record)
             raise
         return record.job_id
+
+    @staticmethod
+    def _run_with_io(runner: Any, record: JobRecord) -> None:
+        with record.cancellation.cache_io():
+            runner(record)
 
     def _release_fingerprint(self, record: JobRecord) -> None:
         if self._active_fingerprints.get(record.fingerprint) == record.job_id:
@@ -585,26 +591,16 @@ class JobManager:
             raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "Clean Plate service is unavailable.")
         return self._enqueue_ltx("ltx_clean_plate", payload, CleanPlateRequest.from_payload(payload))
 
-    def submit_minimax_inpaint(self, payload: dict[str, Any]) -> str:
-        if self._minimax_service is None:
-            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "MiniMax H3 Inpaint service is unavailable.")
-        return self._enqueue_ltx("minimax_inpaint", payload, MiniMaxRequest.from_payload(payload))
-
     def _enqueue_ltx(self, kind, payload, request):
         try:
-            revision = []
-            for path in request.inputs():
-                state = path.stat()
-                revision.append((state.st_size, state.st_mtime_ns, state.st_ctime_ns))
+            revision = [_input_version(path) for path in request.inputs()]
         except OSError as exc:
-            raise KyvenError(ErrorCode.INVALID_REQUEST, f"A {request.task_name} input frame is missing.",
-                             str(exc), True, "Prepare the full Source and Mask range and retry.") from exc
+            raise KyvenError(ErrorCode.INVALID_REQUEST, f"Could not inspect a {request.task_name} input frame.",
+                             error_detail(exc), True, "Prepare the full Source and Mask range and retry.") from exc
         return self._enqueue(kind, {**payload, "source_revision": revision}, request, self._run_external)
 
     def _run_external(self, record: JobRecord) -> None:
-        if isinstance(record.request, MiniMaxRequest):
-            service, label = self._minimax_service, record.request.task_name
-        elif isinstance(record.request, CleanPlateRequest):
+        if isinstance(record.request, CleanPlateRequest):
             service, label = self._clean_plate_service, "Clean Plate"
         elif isinstance(record.request, AlphaRequest):
             service, label = self._alpha_service, "Alpha Gen"
@@ -628,7 +624,16 @@ class JobManager:
                 record.status = (JobStatus.CANCELLED if exc.code is ErrorCode.CANCELLED
                                  else JobStatus.FAILED)
                 record.error = exc.to_dict()
+        except OSError as exc:
+            traceback.print_exc()
+            with self._lock:
+                record.status = JobStatus.FAILED
+                record.error = KyvenError(
+                    ErrorCode.OUTPUT_FAILED, f"{label} cache I/O failed.", error_detail(exc),
+                    True, "Check the cache connection and permissions and retry the same job.",
+                ).to_dict()
         except Exception as exc:  # noqa: BLE001 - job boundary
+            traceback.print_exc()
             with self._lock:
                 record.status = JobStatus.FAILED
                 record.error = KyvenError(

@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from kyven.cache_layout import scratch_root
-from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
+from kyven.cache_layout import local_input, scratch_root
+from kyven.cache_manifest import read_valid_manifest, staged_result, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.segment.models import SegmentPrediction, SegmentRequest, SegmentResult
@@ -48,7 +48,7 @@ class SegmentService:
             request.logits_output,
             request.trimap_output,
         )
-        cached = read_valid_manifest(request.output, cache_key, required)
+        cached = read_valid_manifest(request.output, cache_key, required, check_cancelled=token.raise_if_cancelled)
         if cached is not None:
             if (request.trimap_output is not None and request.logits_output is not None
                     and cached.get("confidence_width") != request.confidence_width):
@@ -73,7 +73,9 @@ class SegmentService:
                 cache_key=cache_key,
                 metadata=metadata,
             )
-        prediction = self._predict(self._registry.activate(request.provider_id), request, token)
+        with local_input(request.source) as source:
+            prepared = request if source == request.source else replace(request, source=source)
+            prediction = self._predict(self._registry.activate(request.provider_id), prepared, token)
         token.raise_if_cancelled()
         token.report_progress(0.90, "Post-processing matte")
 
@@ -91,14 +93,7 @@ class SegmentService:
                 ),
                 dtype=np.float32,
             )
-        if request.logits_output is not None and logits is not None:
-            write_logits_npz_atomic(request.logits_output, logits)
-        if request.trimap_output is not None and logits is not None:
-            write_mask_png_atomic(
-                request.trimap_output, confidence_trimap(logits, request.confidence_width)
-            )
-        if request.raw_output is not None:
-            write_mask_png_atomic(request.raw_output, mask)
+        raw_mask = mask
         metadata = dict(prediction.metadata)
         if request.fill_holes:
             filled = fill_enclosed_holes(mask, request.max_hole_area)
@@ -109,18 +104,19 @@ class SegmentService:
                 "filled_holes": filled.filled_holes,
                 "filled_pixels": filled.filled_pixels,
             }
-        write_mask_png_atomic(request.output, mask)
-        token.report_progress(1.0, "Segmentation complete")
-
         metadata["cache_hit"] = False
-        write_manifest_atomic(
-            request.output,
-            cache_key,
-            metadata,
-            required_outputs=required,
-            confidence_width=request.confidence_width,
-            score=float(prediction.score),
-        )
+        with staged_result(
+            request.output, cache_key, metadata, required, check_cancelled=token.raise_if_cancelled,
+            confidence_width=request.confidence_width, score=float(prediction.score),
+        ) as files:
+            if request.logits_output is not None and logits is not None:
+                write_logits_npz_atomic(files[request.logits_output], logits)
+            if request.trimap_output is not None and logits is not None:
+                write_mask_png_atomic(files[request.trimap_output], confidence_trimap(logits, request.confidence_width))
+            if request.raw_output is not None:
+                write_mask_png_atomic(files[request.raw_output], raw_mask)
+            write_mask_png_atomic(files[request.output], mask)
+        token.report_progress(1.0, "Segmentation complete")
         return SegmentResult(
             output=request.output,
             score=prediction.score,

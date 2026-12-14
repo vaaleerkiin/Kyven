@@ -103,7 +103,6 @@ The example uses the same removal matte as Inpaint, with a prompt to rebuild the
 
 [Generative Fill guide: prompts, masks and outputs](docs/GENERATIVE_FILL.md)
 
-For masked video edits across neighboring frames, see [MiniMax H3 Inpaint](docs/MINIMAX_INPAINT.md).
 
 ### WAFT SmartVector — generate motion for other nodes
 

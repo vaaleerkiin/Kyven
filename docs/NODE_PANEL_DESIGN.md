@@ -24,7 +24,7 @@ WAFT processes frames in Nuke. Map and track converters retain their bake and ex
 - **Crop Mode** in Alpha Gen and Clean Plate lists **Full Frame**, **Auto Crop by Alpha**, and **Manual ROI** in that order. **Show Area** sits beside the menu. The current frame and source dimensions appear below.
 - **Auto Crop by Alpha** uses the combined alpha bounds across the frame range. **Manual ROI** exposes an editable rectangle in Source coordinates. In both modes, **Context Padding (px)** expands the rectangle within the frame.
 - **Sampling** starts with **Temporal Window**, **Custom Window (frames)** when **Custom** is selected, **Temporal Overlap**, and **Seed**. Adapter-specific controls follow.
-- **Create Result Read** opens the cached sequence in a Read node. Alpha Gen outputs a matte and Clean Plate outputs processed RGB. MiniMax H3 has its own **Edit Method**, **Crop to Input Alpha**, and temporal window choices.
+- **Create Result Read** opens the cached sequence in a Read node. Alpha Gen outputs a matte and Clean Plate outputs processed RGB.
 
 ## Implementation and verification
 

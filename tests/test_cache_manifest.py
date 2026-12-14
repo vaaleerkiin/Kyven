@@ -39,10 +39,10 @@ def test_failed_revision_restore_preserves_all_current_files(tmp_path, monkeypat
     if failure.startswith("locked"):
         locked = trimap if failure == "locked_file" else head
 
-        def publish(source, target):
+        def publish(source, target, **kwargs):
             if target == locked:
                 raise PermissionError("Result is open in the host")
-            replace_with_retry(source, target)
+            replace_with_retry(source, target, **kwargs)
 
         monkeypatch.setattr("kyven.cache_layout.replace_with_retry", publish)
         with pytest.raises(PermissionError):

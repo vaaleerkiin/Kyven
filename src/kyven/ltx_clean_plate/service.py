@@ -1,17 +1,22 @@
 """Generate and publish full-frame Clean Plate RGB through the shared queue."""
 from __future__ import annotations
 
-import shutil
-import tempfile
 from pathlib import Path
 
 import numpy as np
 
+from kyven.atomic_io import (
+    copy_verified,
+    ensure_directory,
+    is_windows_share,
+    local_temp,
+    temporary_directory,
+)
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
-from kyven.ltx_alpha import runtime
+from kyven.ltx_alpha import network_cache, runtime
 from kyven.ltx_alpha.provider import WORKER as ALPHA_WORKER
-from kyven.ltx_alpha.sequence_cache import SequenceCache
+from kyven.ltx_alpha.sequence_cache import SequenceCache, validate_sequence_outputs
 from kyven.ltx_alpha.service import _digest, _input_hashes, processing_region
 from kyven.ltx_clean_plate import images
 from kyven.ltx_clean_plate.provider import CleanPlateProvider
@@ -27,7 +32,10 @@ def _frame(request, number):
         images.color(channels)
         mask = None
         if request.uses_mask or (request.crop_mode == "auto" and (request.mask_pattern or "A" in channels)):
-            mask = images.mask_frame(str(request.mask_pattern) % number if request.mask_pattern else None, header, channels)
+            if request.mask_pattern is None and not getattr(request, "use_source_alpha", True):
+                mask = np.ones(channels["R"].shape, dtype=np.float32)
+            else:
+                mask = images.mask_frame(str(request.mask_pattern) % number if request.mask_pattern else None, header, channels)
             if request.crop_mode == "manual":
                 height, width = mask.shape
                 area = processing_region(request, (width, height), None)
@@ -79,7 +87,7 @@ def _cached_version(cache, request, token, pattern):
         folder, saved = cache.read()
         if _output_hashes(folder, request, token, pattern) == saved["hashes"]:
             return folder
-    except (ValueError, KeyError, TypeError, OSError):
+    except (ValueError, KeyError, TypeError, FileNotFoundError):
         pass
     return None
 
@@ -95,6 +103,13 @@ class CleanPlateService:
         self.models_dir = models_dir
 
     def run(self, request, token):
+        with token.cache_io():
+            return self._run(request, token)
+
+    def _run(self, request, token):
+        token.raise_if_cancelled()
+        patterns = (self.result_pattern, SUPPORT) if request.uses_mask else (self.result_pattern,)
+        validate_sequence_outputs(request, *patterns)
         if not request.uses_mask or request.plate_match <= 0:
             return self._generate(request, token)
         from kyven.ltx_clean_plate import plate_match
@@ -109,18 +124,17 @@ class CleanPlateService:
                   cached_file_sha256(Path(plate_match.__file__)), None if cv is None else cv.__version__]
         key = _digest(recipe)
         cache = SequenceCache(request, key)
-        root = cache.root
         result = {**base, "cache_key": key, "generation_cache_key": base["cache_key"],
                   "generation_cached": base["cached"], "generation_output_pattern": base["output_pattern"],
                   "plate_match": request.plate_match}
         folder = _cached_version(cache, request, token, self.result_pattern)
+        if not folder:
+            folder = cache.resume([self.result_pattern, SUPPORT], token)
         cached = folder is not None
         if not cached:
-            cache.prepare()
-            with tempfile.TemporaryDirectory(dir=root, prefix=".match-") as work:
-                scratch = Path(work)
+            with cache.workspace(".match-") as scratch:
                 stage = scratch / "final"
-                stage.mkdir()
+                ensure_directory(stage)
                 token.report_progress(.92, "Registering exposed background in the source footage")
 
                 def read(number):
@@ -136,8 +150,8 @@ class CleanPlateService:
                         matcher.apply(frame, source, rgb, mask, request.plate_match)
                         images.write_result(stage / (self.result_pattern % frame), header, rgb)
                     else:
-                        shutil.copyfile(original, stage / (self.result_pattern % frame))
-                    shutil.copyfile(base["support_pattern"] % frame, stage / (SUPPORT % frame))
+                        copy_verified(original, stage / (self.result_pattern % frame))
+                    copy_verified(Path(base["support_pattern"] % frame), stage / (SUPPORT % frame))
                     done = (frame-request.first_frame+1) / base["output_count"]
                     token.report_progress(.93 + .065 * done, f"Matching the original plate at frame {frame}")
                 hashes = _output_hashes(stage, request, token, self.result_pattern)
@@ -152,26 +166,20 @@ class CleanPlateService:
         token.report_progress(.01, "Checking the Source sequence")
         if input_hashes is None:
             input_hashes = _input_hashes(request, token)
+        if is_windows_share(request.source_pattern) or (request.mask_pattern and is_windows_share(request.mask_pattern)):
+            with temporary_directory(local_temp(), ".kyven-inputs-") as work:
+                inputs = network_cache.snapshot(request, work, input_hashes, token)
+                return self._generate_snapshot(inputs, request, token, ready, input_hashes)
+        return self._generate_snapshot(request, request, token, ready, input_hashes)
+
+    def _generate_snapshot(self, request, original_request, token, ready, input_hashes):
         geom = _geometry(request, token)
         overlap, windows = request.temporal_plan(request.overlap_percent)
         config = None
         recipe = [1, self.model_id, input_hashes, request.first_frame, request.last_frame,
                   cached_file_sha256(Path(images.__file__)), request.mask_pattern is not None]
-        cv = None
         if not request.uses_mask:
-            from kyven.ltx_clean_plate import alignment, plate_match
-
-            cv = plate_match.opencv()
-            recipe.extend(("full-frame-rgb", request.color_match))
-            if cv is not None:
-                from kyven.ltx_clean_plate import stabilize
-                from kyven.tracking import solve
-
-                recipe.extend(("source-alignment", cv.__version__,
-                               cached_file_sha256(Path(alignment.__file__)),
-                               cached_file_sha256(Path(solve.__file__))))
-                if request.last_frame > request.first_frame:
-                    recipe.append(cached_file_sha256(Path(stabilize.__file__)))
+            recipe.extend(("source-grid-rgb", request.color_match))
             if request.color_match:
                 from kyven.ltx_clean_plate import color_match
                 recipe.append(cached_file_sha256(Path(color_match.__file__)))
@@ -184,8 +192,7 @@ class CleanPlateService:
             if self.color_match is not None:
                 recipe.append(request.edge_color_match)
         key = _digest(recipe)
-        cache = SequenceCache(request, key)
-        root = cache.root
+        cache = SequenceCache(original_request, key)
         result = {**geom, "model_id": self.model_id, "cache_key": key,
                   "first_frame": request.first_frame, "last_frame": request.last_frame,
                   "output_count": request.last_frame-request.first_frame+1, "temporal_windows": windows if config else 0}
@@ -199,12 +206,15 @@ class CleanPlateService:
         if folder:
             token.report_progress(ready, f"Reused the complete {request.task_name} result")
             return {**result, "cached": True, **output(folder)}
-        cache.prepare()
+        patterns = [self.result_pattern, SUPPORT] if request.uses_mask else [self.result_pattern]
+        folder = cache.resume(patterns, token)
+        if folder:
+            token.report_progress(ready, f"Recovered and published the complete {request.task_name} result")
+            return {**result, "cached": True, **output(folder)}
         metrics = {}
-        with tempfile.TemporaryDirectory(dir=root, prefix=".job-") as work:
-            scratch = Path(work)
+        with cache.workspace() as scratch:
             stage = scratch / "final"
-            stage.mkdir()
+            ensure_directory(stage)
             if config:
                 assets = runtime.directory(self.models_dir)
                 if request.prompt:
@@ -212,10 +222,10 @@ class CleanPlateService:
                     prompt_path = assets / f"scene-{text_key}.safetensors"
                 else:
                     prompt_path = assets / f"empty-{config['conditioning_key']}.safetensors"
-                prompt_path = cache.conditioning_path(prompt_path)
+                prompt_path = cache.conditioning_path(prompt_path, scratch)
                 job = {**geom, **request.guide_options(), "core": config["core"],
                        "models": {k: str(v) for k, v in runtime.weight_paths(config).items()},
-                       "bytecode": str(runtime.bytecode_directory(assets, config)), "scratch": work, "stage": work,
+                       "bytecode": str(runtime.bytecode_directory(assets, config)), "scratch": str(scratch), "stage": str(scratch),
                        "first_frame": request.first_frame, "last_frame": request.last_frame, "fps": request.fps,
                        "source_pattern": str(request.source_pattern), "prompt": request.prompt, "seed": request.seed,
                        "window": request.window, "temporal_overlap": overlap}
@@ -243,27 +253,14 @@ class CleanPlateService:
             if not request.uses_mask:
                 roi = geom["processing_roi"]
                 l, t, r, b = roi
-                temporal = cv is not None and len(frames) > 1
-
-                def full_frames():
-                    for frame in frames:
-                        token.raise_if_cancelled()
-                        header, channels, _ = _frame(request, frame)
-                        prediction = np.load(scratch / f"rgb.{frame:04d}.npy", allow_pickle=False)
-                        grade = None if grades is None else grades[frame - request.first_frame]
-                        rgb = images.full_rgb(prediction, geom["content_size"], (r-l, b-t), grade)
-                        if cv is not None:
-                            rgb = alignment.align(cv, channels, rgb, roi)
-                        guide = alignment.source_gray(cv, channels, roi) if temporal else None
-                        x, y = map(int, header["dataWindow"][0])
-                        header["dataWindow"] = ((x+l, y+t), (x+r-1, y+b-1))
-                        yield frame, header, guide, rgb
-
-                original = full_frames()
-                output_frames = (stabilize.sequence(cv, original) if temporal else
-                                 ((frame, header, rgb) for frame, header, _, rgb in original))
-                for frame, header, rgb in output_frames:
+                for frame in frames:
                     token.raise_if_cancelled()
+                    header, _, _ = _frame(request, frame)
+                    prediction = np.load(scratch / f"rgb.{frame:04d}.npy", allow_pickle=False)
+                    grade = None if grades is None else grades[frame - request.first_frame]
+                    rgb = images.full_rgb(prediction, geom["content_size"], (r-l, b-t), grade)
+                    x, y = map(int, header["dataWindow"][0])
+                    header["dataWindow"] = ((x+l, y+t), (x+r-1, y+b-1))
                     images.write_result(stage / (self.result_pattern % frame), header, rgb)
             else:
                 for frame in frames:
@@ -275,13 +272,15 @@ class CleanPlateService:
                                          color_match=self.color_match, strength=request.edge_color_match)
                         images.write_result(stage / (self.result_pattern % frame), header, channels)
                     else:
-                        shutil.copyfile(str(request.source_pattern) % frame, stage / (self.result_pattern % frame))
+                        copy_verified(Path(str(request.source_pattern) % frame), stage / (self.result_pattern % frame))
                     images.write_result(stage / (SUPPORT % frame), header, {"A": (mask > 0).astype(np.float16)})
             hashes = _output_hashes(stage, request, token, self.result_pattern)
-            if _input_hashes(request, token) != input_hashes or (config and config != runtime.configuration(
-                    self.models_dir, model_id=self.model_id)):
-                raise KyvenError(ErrorCode.INVALID_REQUEST, f"{request.task_name} inputs or weights changed during processing.")
-            patterns = [self.result_pattern, SUPPORT] if request.uses_mask else [self.result_pattern]
-            folder = cache.publish(stage, patterns, hashes, token)
+
+            def validate():
+                if _input_hashes(original_request, token) != input_hashes or (config and config != runtime.configuration(
+                        self.models_dir, model_id=self.model_id)):
+                    raise KyvenError(ErrorCode.INVALID_REQUEST, f"{request.task_name} inputs or weights changed during processing.")
+
+            folder = cache.publish(stage, patterns, hashes, token, validate=validate)
         token.report_progress(ready, f"{request.task_name} ready")
         return {**result, **metrics, "cached": False, **output(folder)}

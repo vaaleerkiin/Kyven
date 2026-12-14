@@ -39,8 +39,6 @@ def _model_changed():
     if knob is not None and knob.name() in ("model", "method", "tracking_model", "showPanel"):
         node = nuke.thisNode()
         if node.knob("kyven_logo") and node.knob("kyven_title") and node.knob("kyven"):
-            if node.knob("kyven_kind") and node["kyven_kind"].value() == "minimax_inpaint":
-                return
             _update_title(node)
 
 
@@ -52,8 +50,7 @@ def apply(node: Any) -> bool:
     from .tooltips import COMMON
 
     knobs = node.knobs()
-    if "kyven" not in knobs or ("kyven_kind" in knobs and
-                                node["kyven_kind"].value() == "minimax_inpaint"):
+    if "kyven" not in knobs:
         return False
     all_knobs = list(node.allKnobs())
     names = [knob.name() for knob in all_knobs]

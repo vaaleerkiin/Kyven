@@ -11,7 +11,14 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TypeVar
 
-from kyven.atomic_io import is_windows_share
+from kyven.atomic_io import (
+    RetryableIOError,
+    ensure_directory,
+    file_exists,
+    is_windows_share,
+    replace_with_retry,
+    retry_share_io,
+)
 from kyven.cache_layout import work_root
 
 _active: ContextVar[dict | None] = ContextVar("input_index_connections", default=None)
@@ -34,7 +41,7 @@ def batch() -> Iterator[None]:
 @contextmanager
 def _connection(path: Path, create: bool = False) -> Iterator[sqlite3.Connection | None]:
     database = work_root(path) / "inputs.sqlite3"
-    if not create and not database.is_file():
+    if not create and not file_exists(database):
         yield None
         return
     connections = _active.get()
@@ -42,7 +49,7 @@ def _connection(path: Path, create: bool = False) -> Iterator[sqlite3.Connection
     if existing is not None:
         yield existing
         return
-    database.parent.mkdir(parents=True, exist_ok=True)
+    ensure_directory(database.parent)
     connection = sqlite3.connect(database, timeout=10)
     try:
         # WAL needs shared memory on a single machine. Multiple Nuke hosts can open a shot over SMB.
@@ -57,27 +64,43 @@ def _connection(path: Path, create: bool = False) -> Iterator[sqlite3.Connection
             connection.close()
 
 
-def _recover(path: Path) -> None:
-    """Quarantine a corrupt disposable index, retaining media and diagnostics."""
+def _close(path: Path) -> Path:
     database = work_root(path) / "inputs.sqlite3"
     connections = _active.get()
     if connections is not None:
         connection = connections.pop(database, None)
         if connection is not None:
             connection.close()
+    return database
+
+
+def _recover(path: Path) -> None:
+    """Quarantine corrupt disposable indexes, never media or a merely disconnected DB."""
+    database = _close(path)
     backup = database.with_name(f"{database.name}.corrupt-{uuid.uuid4().hex}")
     # Never treat busy/locked databases as corruption. On Windows an index held by
     # another process cannot be moved; surface that failure rather than delete it.
     for suffix in ("", "-wal", "-shm"):
         source = database.with_name(database.name + suffix)
-        if source.exists():
-            source.replace(backup.with_name(backup.name + suffix))
+        if file_exists(source):
+            replace_with_retry(source, backup.with_name(backup.name + suffix))
 
 
-def _run(path: Path, operation: Callable[[], _Result]) -> _Result:
-    with _lock:
+def _run(path: Path, action: str, operation: Callable[[], _Result]) -> _Result:
+    def attempt() -> _Result:
         try:
             return operation()
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 0xff
+            # SQLite hides the Windows code. Only retry actual IOERR on a share.
+            # Busy/locked already have SQLite's timeout. Never quarantine either.
+            if (code != 10 and str(exc) != "disk I/O error") or not is_windows_share(path):
+                raise
+            _close(path)
+            raise RetryableIOError(str(exc)) from exc
+    with _lock:
+        try:
+            return retry_share_io(attempt, action=f"input index {action}", path=work_root(path) / "inputs.sqlite3")
         except sqlite3.DatabaseError as exc:
             code = getattr(exc, "sqlite_errorcode", 0) & 0xff
             corrupt = code in {11, 26}  # SQLITE_CORRUPT / SQLITE_NOTADB, including extended codes.
@@ -98,7 +121,7 @@ def read(path: Path) -> dict | None:
                 return None
             row = connection.execute("SELECT record FROM inputs WHERE path=?", (str(path.resolve()),)).fetchone()
             return json.loads(row[0]) if row else None
-    return _run(path, operation)
+    return _run(path, "read", operation)
 
 
 def write(path: Path, record: dict) -> None:
@@ -106,7 +129,7 @@ def write(path: Path, record: dict) -> None:
         with _connection(path, create=True) as connection, connection:
             connection.execute("INSERT OR REPLACE INTO inputs VALUES (?, ?)",
                                (str(path.resolve()), json.dumps(record, sort_keys=True)))
-    _run(path, operation)
+    _run(path, "write", operation)
 
 
 def forget(path: Path) -> None:
@@ -115,4 +138,4 @@ def forget(path: Path) -> None:
             if connection is not None:
                 with connection:
                     connection.execute("DELETE FROM inputs WHERE path=?", (str(path.resolve()),))
-    _run(path, operation)
+    _run(path, "forget", operation)

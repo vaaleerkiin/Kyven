@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from kyven import atomic_io
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.ltx_alpha import network_cache, provider, runtime, sequence_cache
@@ -516,7 +517,7 @@ def test_network_cache_publishes_verified_frames_and_reuses_them(payload, linked
     class Capture(FixtureProvider):
         def generate(self, python, job, token):
             stages.append(Path(job["stage"]))
-            assert Path(job["scratch"]).is_relative_to(share)
+            assert not Path(job["scratch"]).is_relative_to(share)
             return super().generate(python, job, token)
 
     monkeypatch.setattr(sequence_cache, "is_windows_share", lambda _: True)
@@ -526,8 +527,8 @@ def test_network_cache_publishes_verified_frames_and_reuses_them(payload, linked
     request = AlphaRequest.from_payload(payload)
 
     # Simulate both a partial transfer and a lost acknowledgement of a successful rename.
-    copyfile = network_cache.shutil.copyfile
-    replace = network_cache.replace_with_retry
+    copyfile = atomic_io.shutil.copyfile
+    replace = atomic_io.os.replace
     copied = []
 
     def disconnect():
@@ -536,7 +537,8 @@ def test_network_cache_publishes_verified_frames_and_reuses_them(payload, linked
         raise error
 
     def copy(source, target):
-        copied.append(target.name)
+        assert target.parent.parent.parent == share and target.suffix == ".tmp"
+        copied.append(source.name)
         if len(copied) == 1:
             target.write_bytes(b"partial")
             disconnect()
@@ -544,10 +546,12 @@ def test_network_cache_publishes_verified_frames_and_reuses_them(payload, linked
 
     def commit(source, target):
         replace(source, target)
-        disconnect()
+        if target.name == "current.json":
+            disconnect()
 
-    monkeypatch.setattr(network_cache.shutil, "copyfile", copy)
-    monkeypatch.setattr(network_cache, "replace_with_retry", commit)
+    monkeypatch.setattr(atomic_io, "_wait", lambda _: None)
+    monkeypatch.setattr(atomic_io.shutil, "copyfile", copy)
+    monkeypatch.setattr(atomic_io.os, "replace", commit)
     result = service.run(request, CancellationToken())
     assert copied == ["alpha.1001.exr", "alpha.1001.exr", "alpha.1002.exr", "alpha.1003.exr"]
     assert Path(result["output_pattern"] % 1002).is_relative_to(share)
@@ -574,13 +578,14 @@ def test_failed_network_copy_preserves_previous_manifest(tmp_path, monkeypatch, 
         if failure == "cancel":
             token.cancel()
 
-    monkeypatch.setattr(network_cache.shutil, "copyfile", copy)
+    monkeypatch.setattr(atomic_io, "_wait", lambda _: None)
+    monkeypatch.setattr(atomic_io.shutil, "copyfile", copy)
     digest = hashlib.sha256(b"incomplete").hexdigest()
     with pytest.raises(KyvenError) as error:
         network_cache.publish_frames(stage, tmp_path / "new", ["alpha.%04d.exr"], 1,
                                      ["bad" if failure == "corrupt" else digest], "new", token)
     assert error.value.code == (ErrorCode.CANCELLED if failure == "cancel" else ErrorCode.OUTPUT_FAILED)
-    assert len(copies) == (3 if failure == "disconnect" else 1)
+    assert len(copies) == (1 if failure == "cancel" else atomic_io._ATTEMPTS)
     assert current.read_text() == "previous"
     assert not (tmp_path / "new").exists() and not list(tmp_path.glob(".current-*.tmp"))
 

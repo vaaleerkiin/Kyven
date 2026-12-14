@@ -65,20 +65,12 @@ def check_masked_rgb(folder):
         set_data_io(write)
         nuke.execute(write, 1, 1)
         result[key] = pattern
-    for create in (ltx_clean_plate_node.create_minimax_inpaint_node,):
-        node = create()
-        node.setInput(0, source)
-        node.setInput(1, mask)
-        ltx_clean_plate_node.attach(node, result)
-        for x, alpha in ((4.5, 0), (24.5, 0.25), (48.5, 1)):
-            for y, red in ((4.5, 0.25), (12.5, 0.625), (24.5, 1)):
-                assert node.sample("rgba.red", x, y, frame=1) == red
-                assert node.sample("rgba.alpha", x, y, frame=1) == alpha
-        nuke.delete(node)
     clean = ltx_clean_plate_node.create_ltx_clean_plate_node()
     clean.setInput(0, source)
     assert clean.node("Mask") is None and clean.node("CleanSupportRead") is None
-    assert clean["working_size"].value() == "Native" and clean["color_match"].value()
+    assert clean["temporal_window"].value() == "Full Range"
+    assert not clean["temporal_overlap"].enabled()
+    assert clean["working_size"].value() == "1920" and clean["color_match"].value()
     ltx_clean_plate_node.attach(clean, {key: result[key] for key in ("first_frame", "last_frame", "output_pattern")})
     assert clean.sample("rgba.red", 4.5, 4.5, frame=1) == 4
     clean["create_plate_read"].execute()

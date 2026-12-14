@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from kyven_nuke import cache_io
 from kyven_nuke.color_management import set_data_io
 from kyven_nuke.knob_tools import suspend_callbacks
 from kyven_nuke.node import _cache_root_path, _inside, _nuke, _nuke_file_path, _refresh_node_output
@@ -172,7 +173,7 @@ def _start(name: str, revision: int) -> None:
         _running.add(name)
         _owned_outputs.add(output.resolve())
     try:
-        root.mkdir(parents=True, exist_ok=True)
+        cache_io.mkdir(root)
         size = (int(source.width()), int(source.height()))
         with _lock:
             version = _input_versions.get(name, 0)

@@ -8,7 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from kyven_nuke import frame_range
+from kyven.atomic_io import cleanup, replace_with_retry
+from kyven_nuke import cache_io, frame_range
 from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.color_management import set_data_io
 from kyven_nuke.input_cache import current_input, prepare_range, use_input
@@ -166,7 +167,7 @@ def _ensure_input_order(node: Any) -> None:
 def _cache_paths(node: Any, frame: int) -> tuple[Path, Path, Path, Path]:
     root = _cache_work_root(node) if _uses_artist_cache(node) else _cache_root(node)
     source_root = root / "source" if _uses_artist_cache(node) else root
-    source_root.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(source_root)
     output = (
         _path_for_frame(_refine_public_pattern(node), frame)
         if _uses_artist_cache(node)
@@ -183,7 +184,7 @@ def _cache_paths(node: Any, frame: int) -> tuple[Path, Path, Path, Path]:
 def _cache_patterns(node: Any) -> tuple[Path, Path, Path, Path]:
     root = _cache_work_root(node) if _uses_artist_cache(node) else _cache_root(node)
     source_root = root / "source" if _uses_artist_cache(node) else root
-    source_root.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(source_root)
     return (
         source_root / "refine_source.%04d.tif",
         root / "refine_mask.%04d.tif",
@@ -205,7 +206,7 @@ def _refine_public_pattern(node: Any) -> Path:
         for legacy in root.glob("refined_matte.*.png"):
             token = legacy.name.removeprefix("refined_matte.")
             try:
-                legacy.replace(root / f"{name}_{version}.{token}")
+                cache_io.run(legacy, replace_with_retry, legacy, root / f"{name}_{version}.{token}")
             except OSError:
                 pass
     return pattern
@@ -297,10 +298,10 @@ def _payload(
         else ("manual" if legacy_roi_enabled else "full")
     )
     return refine_payload(
-        source=str(source_path.resolve()),
-        mask=str(mask_path.resolve()),
-        output=str(output_path.resolve()),
-        trimap_output=str(trimap_output_path.resolve()),
+        source=str(cache_io.resolve(source_path)),
+        mask=str(cache_io.resolve(mask_path)),
+        output=str(cache_io.resolve(output_path)),
+        trimap_output=str(cache_io.resolve(trimap_output_path)),
         model_index=int(node["model"].getValue()),
         profile=str(node["profile"].value()),
         image_width=int(source.width()),
@@ -469,8 +470,8 @@ def _start_trimap_preview(node_name: str, revision: int) -> None:
         return
     image_height = int(node.input(SOURCE_INPUT).height()) if node.input(SOURCE_INPUT) is not None else int(node.input(MASK_INPUT).height())
     payload = {
-        "mask": str(mask_path.resolve()),
-        "output": str(output_path.resolve()),
+        "mask": str(cache_io.resolve(mask_path)),
+        "output": str(cache_io.resolve(output_path)),
         "generate_trimap": bool(node["generate_trimap"].value()),
         "foreground_radius": int(_knob_value_at(node["foreground_radius"], frame)),
         "background_radius": int(_knob_value_at(node["background_radius"], frame)),
@@ -526,21 +527,21 @@ def _finish_trimap_preview(
     output_path: Path,
     error: str,
 ) -> None:
-    mask_path.unlink(missing_ok=True)
+    cache_io.run(mask_path, cleanup, mask_path)
     with _trimap_preview_lock:
         _trimap_preview_running.discard(node_name)
         current = _trimap_preview_revisions.get(node_name)
     if current != revision:
-        output_path.unlink(missing_ok=True)
+        cache_io.run(output_path, cleanup, output_path)
         if current is not None:
             _start_trimap_preview(node_name, current)
         return
     node = _operation_node(node_name)
     if node is None:
-        output_path.unlink(missing_ok=True)
+        cache_io.run(output_path, cleanup, output_path)
         return
     if error:
-        output_path.unlink(missing_ok=True)
+        cache_io.run(output_path, cleanup, output_path)
         node["kyven_status"].setValue(f"Trimap preview failed: {error}")
         return
     if not output_path.is_file():

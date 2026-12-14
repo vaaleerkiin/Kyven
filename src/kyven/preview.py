@@ -6,10 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
 
+from kyven.atomic_io import file_exists
 from kyven.errors import ErrorCode, KyvenError
 from kyven.inpaint.masks import prepare_inpaint_masks
+from kyven.media import open_image
 from kyven.refine.models import RefineRequest
 from kyven.refine.tile_preview import draw_tile_preview
 from kyven.refine.trimap import generate_trimap, normalize_trimap
@@ -33,7 +34,7 @@ def _absolute_file(payload: dict[str, Any], name: str, *, must_exist: bool) -> P
             code=ErrorCode.INVALID_REQUEST,
             message=f"{name} must be an absolute path.",
         )
-    if must_exist and not value.is_file():
+    if must_exist and not file_exists(value):
         raise KyvenError(
             code=ErrorCode.INVALID_REQUEST,
             message=f"{name} does not exist: {value}",
@@ -80,7 +81,7 @@ def prepare_trimap_preview(payload: dict[str, Any]) -> dict[str, Any]:
             message="Trimap radii must be zero or greater.",
         )
     try:
-        with Image.open(mask_path) as image_file:
+        with open_image(mask_path) as image_file:
             mask = image_file.convert("L")
             width, height = mask.size
             roi = _roi(payload)
@@ -139,7 +140,7 @@ def prepare_refine_tiles_preview(payload: dict[str, Any]) -> dict[str, Any]:
             skip_known_tiles=bool(payload.get('skip_known_tiles', True)),
         )
         if 'image_width' in payload and 'image_height' in payload:
-            with Image.open(mask) as image:
+            with open_image(mask) as image:
                 if image.size != (int(payload['image_width']), int(payload['image_height'])):
                     raise ValueError('Source and mask/trimap dimensions must match.')
         return draw_tile_preview(request, labels=bool(payload.get('preview_labels', False)))
@@ -167,7 +168,7 @@ def postprocess_mask_preview(payload: dict[str, Any]) -> dict[str, Any]:
             message="Maximum hole area must be zero or greater.",
         )
     try:
-        with Image.open(source_path) as image_file:
+        with open_image(source_path) as image_file:
             raw_mask = np.asarray(image_file.convert("L"))
     except OSError as exc:
         raise KyvenError(
@@ -238,7 +239,7 @@ def prepare_inpaint_mask_preview(payload: dict[str, Any]) -> dict[str, Any]:
         raise KyvenError(ErrorCode.INVALID_REQUEST, "Inpaint mask preview controls are out of range.")
     channel = str(payload.get("mask_channel", "luminance"))
     try:
-        with Image.open(mask_path) as image_file:
+        with open_image(mask_path) as image_file:
             if channel == "alpha" and "A" in image_file.getbands():
                 pixels = np.asarray(image_file.getchannel("A"), dtype=np.uint8)
             else:

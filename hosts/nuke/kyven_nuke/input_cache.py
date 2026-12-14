@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any
 
 from kyven import input_index
+from kyven.atomic_io import file_exists, remove_file, retry_share_io, temporary_directory
+from kyven.cache_layout import copy_atomic, scratch_root
 from kyven.hashing import cached_file_sha256
-from kyven_nuke import frame_range
+from kyven_nuke import cache_io, frame_range
 from kyven_nuke.knob_tools import suspend_callbacks
 
 
@@ -51,7 +52,7 @@ def _state(node: Any, frame: int) -> dict:
     if "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "dlss":
         from kyven_nuke.dlss_inputs import snapshot_state
         state["dlss_input"] = snapshot_state(node, frame)
-    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"}:
+    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint"}:
         source = node.input(0)
         state["ltx_source"] = source.fullName() if source is not None else ""
     return state
@@ -62,30 +63,47 @@ def _snapshot_state(node: Any, frame: int, path: Path) -> dict:
     if "ltx_source" in state and path.name.startswith("crop-alpha."):
         mask = node.input(1)
         state["ltx_mask"] = mask.fullName() if mask is not None else None
-    elif "kyven_kind" in node.knobs() and node["kyven_kind"].value() == "minimax_inpaint":
-        state.pop("invert_mask", None)
     return state
 
 
-def ready(node: Any, path: Path, frame: int | None = None) -> bool:
+def _verified_receipt(path: Path) -> dict | None:
     try:
         receipt = input_index.read(path)
         if receipt is None:
-            receipt = json.loads(_receipt(path).read_text(encoding="utf-8"))
-        if not isinstance(receipt, dict) or type(receipt.get("frame")) is not int:
-            return False
-        recorded_frame = receipt["frame"]
-        return ((frame is None or frame == recorded_frame)
-                and receipt.get("state") == _snapshot_state(node, recorded_frame, path)
-                and path.stat().st_size > 0 and receipt.get("sha256") == cached_file_sha256(path))
-    except (OSError, ValueError, TypeError):
-        return False
+            receipt = json.loads(retry_share_io(_receipt(path).read_text, encoding="utf-8"))
+        if (isinstance(receipt, dict) and type(receipt.get("frame")) is int
+                and retry_share_io(path.stat).st_size > 0
+                and receipt.get("sha256") == cached_file_sha256(path)):
+            return receipt
+    except (FileNotFoundError, ValueError, TypeError):
+        pass
+    return None
 
+
+def ready(node: Any, path: Path, frame: int | None = None) -> bool:
+    receipt = cache_io.run(path, _verified_receipt, path)
+    return bool(receipt and (frame is None or frame == receipt["frame"])
+                and receipt.get("state") == _snapshot_state(node, receipt["frame"], path))
 
 
 def invalidate(path: Path) -> None:
-    input_index.forget(path)
-    _receipt(path).unlink(missing_ok=True)
+    def forget() -> None:
+        input_index.forget(path)
+        remove_file(_receipt(path))
+    cache_io.run(path, forget)
+
+
+def publish_input(node: Any, output: Path, path: Path, frame: int) -> None:
+    state = _snapshot_state(node, frame, path)
+
+    def publish() -> None:
+        if not file_exists(output) or not retry_share_io(output.stat).st_size:
+            raise RuntimeError(f"Input export did not create frame {frame}: {path.name}")
+        digest = cached_file_sha256(output)
+        copy_atomic(output, path, digest)
+        input_index.write(path, {"frame": frame, "sha256": digest, "state": state})
+
+    cache_io.run(path, publish)
 
 
 def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
@@ -96,18 +114,14 @@ def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
             "Nuke could not load the project's OCIO configuration, including raw file I/O. "
             "Choose a working OCIO config or Nuke color management in Project Settings and retry."
         )
-    if not refresh and not path.exists() and path.parent.name == "tracking_pool":
+    if not refresh and path.parent.name == "tracking_pool" and not cache_io.run(path, file_exists, path):
         # Adopt verified JPEGs from the previous per-range layout without rendering again.
-        for legacy in path.parent.parent.glob(f"*_*/{path.name}"):
+        legacy_paths = cache_io.run(path, retry_share_io,
+                                    lambda: list(path.parent.parent.glob(f"*_*/{path.name}")),
+                                    action="find legacy inputs", path=path.parent.parent)
+        for legacy in legacy_paths:
             if ready(node, legacy, frame):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    os.link(legacy, path)
-                except OSError:
-                    from kyven.cache_layout import copy_if_changed
-                    copy_if_changed(legacy, path)
-                input_index.write(path, {"sha256": cached_file_sha256(path),
-                                         "state": _snapshot_state(node, frame, path), "frame": frame})
+                publish_input(node, legacy, path, frame)
                 break
     if not refresh and ready(node, path, frame):
         return False
@@ -116,7 +130,7 @@ def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
     }:
         from kyven_nuke.color_management import configure_source_exports
         configure_source_exports(nuke, node, (writer.name(),))
-    path.parent.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(path.parent)
     writer["file"].setValue(path.as_posix())
     if hasattr(writer, "knobs"):
         file_type = {".jpg": "jpeg", ".jpeg": "jpeg", ".tif": "tiff", ".tiff": "tiff", ".exr": "exr"}.get(path.suffix.lower())
@@ -132,16 +146,21 @@ def export_input(nuke: Any, node: Any, writer: Any, frame: int, path: Path,
     if path.suffix.lower() == ".png" and hasattr(writer, "knobs") and "compression" in writer.knobs():
         # A binary crop guide compresses to a small fraction of a full-size frame.
         writer["compression"].setValue(1 if path.name.startswith("crop-alpha.") else 0)
-    # Invalidate first: a failed refresh must never leave an apparently valid old receipt.
-    invalidate(path)
     from kyven_nuke import dlss_node
     guarded = dlss_node._suppress_node_callbacks(
         lambda current: nuke.execute(writer, frame, frame))
-    guarded(node)
-    if not path.is_file() or path.stat().st_size == 0:
-        raise RuntimeError(f"Input export did not create frame {frame}: {path.name}")
-    payload = {"sha256": cached_file_sha256(path), "state": _snapshot_state(node, frame, path), "frame": frame}
-    input_index.write(path, payload)
+    with temporary_directory(scratch_root(path), ".input-") as directory:
+        output = directory / path.name
+        writer["file"].setValue(output.as_posix())
+        try:
+            guarded(node)
+        except Exception:
+            # Failed upstream refreshes invalidate the recipe, never the existing pixels.
+            invalidate(path)
+            raise
+        finally:
+            writer["file"].setValue(path.as_posix())
+        publish_input(node, output, path, frame)
     return True
 
 
@@ -268,7 +287,7 @@ def _specs(node: Any, frame: int, first: int, last: int) -> list:
     if kind == "ltx_alpha":
         from kyven_nuke.ltx_alpha_node import input_specs
         return input_specs(node, frame)
-    if kind in {"ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"}:
+    if kind in {"ltx_clean_plate", "ltx_inpaint"}:
         from kyven_nuke.ltx_clean_plate_node import input_specs
         return input_specs(node, frame)
     if kind == "refine":
@@ -305,44 +324,66 @@ def prepare_range(nuke: Any, node: Any, first: int, last: int,
                   refresh: bool = False, cancelled=None) -> bool:
     """Shared preparation for the button and Process; never re-export ready inputs."""
     from kyven_nuke.node import _set_status
+
+    name = str(node.fullName())
+    progress = None
+    if getattr(nuke, "GUI", True) and hasattr(nuke, "ProgressTask"):
+        progress = nuke.ProgressTask("Kyven Cache Frames")
+
+    def stopped():
+        return bool((progress and progress.isCancelled()) or (cancelled and cancelled()))
+
+    def report(message):
+        if progress is not None:
+            progress.setMessage(message)
+        _set_status(name, message)
+
+    with cache_io.session(report, stopped), input_index.batch():
+        try:
+            return _prepare(nuke, node, first, last, refresh, stopped, progress)
+        except cache_io.Cancelled:
+            _set_status(name, "Input caching cancelled. Completed frames retained.")
+            return False
+
+
+def _prepare(nuke, node, first, last, refresh, cancelled, progress):
+    from kyven_nuke.node import _set_status
     if last < first or last - first >= 100000:
         raise RuntimeError("Input cache range must contain 1 to 100000 frames.")
-    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint", "minimax_inpaint"}:
+    if "kyven_kind" in node.knobs() and node["kyven_kind"].value() in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint"}:
         from kyven_nuke.ltx_input_cache import prepare
-        with input_index.batch():
-            return prepare(nuke, node, first, last, refresh, cancelled)
+        return prepare(nuke, node, first, last, refresh, cancelled, progress)
     name = str(node.fullName())
-    with input_index.batch():
-        pending = []
-        for frame in range(first, last + 1):
-            if cancelled is not None and cancelled():
+    pending = []
+    for frame in range(first, last + 1):
+        if cancelled is not None and cancelled():
+            _set_status(name, "Input caching cancelled; completed frames retained.")
+            return False
+        for writer, path in _specs(node, frame, first, last):
+            if refresh or not ready(node, path, frame):
+                pending.append((frame, writer, path))
+    if not pending:
+        return True
+    original_frame = int(nuke.frame())
+    try:
+        for index, (frame, writer, path) in enumerate(pending):
+            if cancelled():
                 _set_status(name, "Input caching cancelled; completed frames retained.")
                 return False
-            for writer, path in _specs(node, frame, first, last):
-                if refresh or not ready(node, path, frame):
-                    pending.append((frame, writer, path))
-        if not pending:
-            return True
-        progress = nuke.ProgressTask("Kyven Cache Frames")
-        original_frame = int(nuke.frame())
-        try:
-            for index, (frame, writer, path) in enumerate(pending):
-                if progress.isCancelled() or (cancelled is not None and cancelled()):
-                    _set_status(name, "Input caching cancelled; completed frames retained.")
-                    return False
+            if progress is not None:
                 progress.setMessage(f"Caching frame {frame}: {path.name}")
-                _set_status(name, f"Caching missing input {frame}: {path.name}")
-                previous = writer["file"].value()
-                try:
-                    export_input(nuke, node, writer, frame, path, refresh)
-                finally:
-                    writer["file"].setValue(previous)
+            _set_status(name, f"Caching missing input {frame}: {path.name}")
+            previous = writer["file"].value()
+            try:
+                export_input(nuke, node, writer, frame, path, refresh)
+            finally:
+                writer["file"].setValue(previous)
+            if progress is not None:
                 progress.setProgress(round((index + 1) * 100 / len(pending)))
-            return True
-        finally:
-            del progress
-            from kyven_nuke import dlss_node
-            dlss_node._suppress_node_callbacks(lambda current: nuke.frame(original_frame))(node)
+        return True
+    finally:
+        from kyven_nuke import dlss_node
+        dlss_node._suppress_node_callbacks(lambda current: nuke.frame(original_frame))(node)
 
 
 def cache_frames(refresh: bool = False) -> None:

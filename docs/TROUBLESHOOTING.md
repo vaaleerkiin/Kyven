@@ -8,7 +8,6 @@ restarting when you need to report a reproducible failure.
 
 ## Symptom index
 
-- [MiniMax H3 setup or video edit problems](#minimax-h3-video-edits)
 - [An LTX model is missing or a video edit flickers](#ltx-video-tools)
 - [Generative Fill runs out of memory](#generative-fill-reports-ram-graph-capacity-exceeded)
 - [Segment cannot replace a confidence trimap on Windows](#segment-cannot-replace-a-confidence-trimap-on-windows)
@@ -28,12 +27,6 @@ restarting when you need to report a reproducible failure.
 - **A node asks for a model.** Open its **Model Manager…**. Select the transformer and install, or open **Manual Setup** to see the file links and folders. Click **Verify Local Files** after placing the weights. [LTX setup](LTX_CLEAN_PLATE.md#model-manager)
 - **Alpha Gen misses a fast hand.** Play the matte over a checkerboard. A rough mask can guide the crop. Inspect motion blur and correct the matte where needed. [Alpha Gen guide](LTX_ALPHA.md)
 - **Clean Plate leaves an outline or shadow.** Include frames that reveal the background behind the subject and click **Process Frame Range**. Use **Output Mode → Source** to compare the original outline and shadow with the result. [Clean Plate guide](LTX_CLEAN_PLATE.md)
-
-## MiniMax H3 video edits
-
-- **The runtime is incomplete.** Check the file path in Status, including the CUDA Python interpreter, ClipProj and the five weights. [MiniMax H3 setup](MINIMAX_INPAINT.md#local-setup)
-- **The worker runs out of memory.** Reduce **Working Long Edge** or **Temporal Window**. See the [runtime settings](MINIMAX_INPAINT.md#local-setup) for CPU VAE and offloading.
-- **A MiniMax H3 edit shifts after an occlusion.** Review the matte through the reveal and check overlapping window transitions. For targeted edits, start with **Latent Mask**. [MiniMax H3 Inpaint](MINIMAX_INPAINT.md)
 
 ## Generative Fill reports RAM graph capacity exceeded
 
@@ -215,6 +208,27 @@ the active internal Read, including its frame range. If files were deleted exter
 For current Segment, Refine and Inpaint nodes, `Delete Node Cache` affects the selected `<Cache Folder>/<Name>/<Version>/` only.
 `Delete All Kyven Cache` is limited to legacy `.runtime/nuke_cache` nodes; it does not remove
 artist-selected cache roots, models, `.venv`, the authentication token, or source media.
+
+### SMB interruptions
+
+Keep **Cache Folder** set to the share. For transient network errors such as WinError 59,
+64 or 121, progress shows the operation, path and retry number. A normal transfer gets up
+to six attempts with waits of 0.25, 0.5, 1, 2 and 4 seconds. Windows may take longer
+to return an in-progress call. Cancel can interrupt the waits. Check the share connection,
+write and rename permissions, and free space on the share and in local temporary storage.
+
+If generation finished and publishing failed, reconnect and process the same version,
+range, inputs and settings with the same Kyven Server account on the same machine.
+Keep the server's `%TEMP%/kyven-pending` folder until then. If TEMP points to a share,
+Kyven uses `%LOCALAPPDATA%/Temp` for local staging. Kyven checks the network cache first,
+then verifies matching retained files by SHA-256 before retrying publication. A successful
+replay removes that copy. Missing or damaged files may require new inference.
+
+For diagnostics, keep the Nuke console output and `.runtime/server.log`. LTX also attempts
+to save `last-job.json` beside its cached inputs. Replacement is atomic per file. If a
+disconnect prevents rollback of a sequence, preserve the `.kyven-*.tmp` backups named
+in the log until the version is verified. Wait for successful processing before reading
+the sequence from another workstation.
 
 ## Inpaint Result has a rectangular color shift
 

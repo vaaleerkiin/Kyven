@@ -83,7 +83,6 @@ The installer prints the Nuke plugin path at the end.
 | [WAFT SmartVector](WAFT.md) | Cattery gizmo and two embedded models | Fetch the Git LFS models when cloning, or use the ZIP with models included. Connect the plugin path and restart Nuke 16. |
 | [DLSS](DLSS.md) | RTX reconstruction worker, shim and runtime metadata | On Windows with NVIDIA RTX, install **Kyven DLSS Runtime** in Model Manager. |
 | [LTX Alpha Gen](LTX_ALPHA.md), [Clean Plate](LTX_CLEAN_PLATE.md) | Shared private CUDA worker for temporal mattes and background reconstruction | Open **Model Manager…**, choose a precision and paste a Hugging Face read token. **Manual Setup** gives a download link and destination folder for each file. [LTX setup](LTX_CLEAN_PLATE.md#model-manager) |
-| [MiniMax H3 Inpaint](MINIMAX_INPAINT.md#local-setup) | Private CUDA ComfyUI runtime for masked video edits | Set up ComfyUI, ClipProj and the compact weights in the local runtime folder. |
 
 For WAFT alone, skip the server environment installer and connect the Nuke plugin
 path described above. DLSS uses Windows/RTX and the server environment; its NVIDIA

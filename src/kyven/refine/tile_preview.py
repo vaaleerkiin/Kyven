@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import tempfile
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from kyven.atomic_io import replace_with_retry
+from kyven.cache_layout import encoded_output
 from kyven.cancellation import CancellationToken
 from kyven.hashing import cached_file_sha256
+from kyven.media import open_image
 from kyven.refine.models import RefineRequest
 from kyven.refine.regions import refine_region, with_context
 from kyven.refine.tiling import plan_tiles
@@ -47,7 +46,7 @@ class TrimapPreviewCache:
             if cached is not None:
                 self._items.move_to_end(key)
                 return cached, True
-        with Image.open(request.mask) as image:
+        with open_image(request.mask) as image:
             mask = np.asarray(image.convert('L'))
         trimap = (generate_trimap(mask, request.foreground_radius, request.background_radius)
                   if request.generate_trimap else normalize_trimap(mask))
@@ -137,16 +136,8 @@ def draw_tile_preview(request: RefineRequest, *, labels: bool = False) -> dict[s
                       stroke_width=1, stroke_fill=(0, 0, 0, 220))
             occupied.append(box)
             break
-    request.output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=request.output.parent, suffix='.png', delete=False) as f:
-            temporary = Path(f.name)
+    with encoded_output(request.output) as temporary:
         overlay.save(temporary, format='PNG', compress_level=1)
-        replace_with_retry(temporary, request.output)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
     return {'output': str(request.output), **plan.metadata, 'tile_size': request.tile_size,
             'tile_overlap': request.tile_overlap, 'skip_known_tiles': request.skip_known_tiles,
             'processing_roi': region.metadata(), 'boxes': boxes,

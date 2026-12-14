@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from threading import Event, RLock
 
+from kyven.atomic_io import io_context
 from kyven.errors import ErrorCode, KyvenError
 
 
@@ -37,6 +38,11 @@ class CancellationToken:
                 recoverable=True,
                 suggested_action="Run the job again when ready.",
             )
+
+    def cache_io(self):
+        """Forward file recovery to the same polling channel as provider progress."""
+        return io_context(check_cancelled=self.raise_if_cancelled,
+                          progress=lambda msg: self.report_progress(self.progress_snapshot()[0], msg))
 
     def report_progress(self, progress: float, message: str) -> None:
         """Publish bounded progress for host polling without coupling to a UI."""

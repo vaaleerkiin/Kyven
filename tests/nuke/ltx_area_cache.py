@@ -11,8 +11,9 @@ import nuke
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "hosts/nuke"), str(ROOT / "src")]
-from kyven.cache_layout import WAITING_FOR_READ, publish_files
 from kyven_nuke import frame_range, input_cache, ltx_alpha_node, ltx_clean_plate_node, ltx_controls
+
+from kyven.cache_layout import WAITING_FOR_READ, publish_files
 
 fmt = nuke.addFormat("192 96 0 0 192 96 1 KyvenLTXAreaTest")
 plate = nuke.nodes.Constant(format=fmt.name())
@@ -94,7 +95,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
                 client.wait.return_value = {"status": "succeeded", "result": result}
                 node["process_frame"].execute()
                 sent = client.submit_ltx_clean_plate.call_args.args[0]
-                assert sent["long_edge"] == "native" and sent["first_frame"] == sent["last_frame"] == 3
+                assert sent["long_edge"] == 1920 and sent["first_frame"] == sent["last_frame"] == 3
                 assert sent["color_match"] and "mask_pattern" not in sent and "plate_match" not in sent
                 assert "LTX Clean Plate for frame 3." in node["kyven_status"].value()
                 assert [node.node("CleanRGBRead")[key].value() for key in ("first", "last")] == [2, 3]
@@ -111,7 +112,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
                     writer = nuke.nodes.Write(inputs=[black], file=replacement.as_posix(), file_type="exr")
                     nuke.execute(writer, 3, 3)
                     target = Path(str(public) % 3)
-                    def publish_update(_job_id, *, progress_callback, **kwargs):
+                    def publish_update(_job_id, *, progress_callback, replacement=replacement,
+                                       target=target, result=result, **kwargs):
                         def unlock(path):
                             progress_callback({"status": "running", "progress": .99,
                                                "progress_message": WAITING_FOR_READ + str(path)})

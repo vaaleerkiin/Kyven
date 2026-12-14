@@ -17,8 +17,10 @@ class CleanPlateRequest(AlphaRequest):
     task_name: ClassVar = "Clean Plate"
     edge_color_match: ClassVar[float] = 0.0
     uses_mask: ClassVar[bool] = False
-    long_edge: int | str = "native"
-    window: int = 49
+    long_edge: int | str = 1920
+    temporal_windows: ClassVar = (0, *AlphaRequest.temporal_windows)
+    window_error: ClassVar = "Use 0 for the full range or choose 9 to 993 in steps of 8."
+    window: int = 0
     prompt: str = DEFAULT_PROMPT
     plate_match: float = 0.0
     color_match: bool = True
@@ -32,7 +34,7 @@ class CleanPlateRequest(AlphaRequest):
         if not cls.uses_mask:
             payload = {**payload}
             crop = payload.get("crop_mode")
-            native = payload.get("long_edge", "native") == "native"
+            native = payload.get("long_edge") == "native"
             if native:
                 payload["long_edge"] = 1920
             # Legacy Clean Plate clients sent "auto" even for full-frame renders.
@@ -51,6 +53,11 @@ class CleanPlateRequest(AlphaRequest):
             raise KyvenError(ErrorCode.INVALID_REQUEST, "Color Match must be true or false.")
         prompt = request.prompt if request.prompt.strip() else cls.prompt
         return replace(request, fill_method="ltx", prompt=prompt, long_edge="native" if native else request.long_edge)
+
+    def temporal_plan(self, percent):
+        if self.window == 0:
+            return 0.0, 1
+        return super().temporal_plan(percent)
 
     def working_sizes(self, size):
         if self.long_edge == "native":

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import tempfile
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
@@ -16,8 +15,16 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from kyven.atomic_io import (
+    copy_verified,
+    file_exists,
+    is_windows_share,
+    local_temp,
+    retry_share_io,
+    temporary_directory,
+)
 from kyven.cache_layout import copy_if_changed, scratch_root
-from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
+from kyven.cache_manifest import read_valid_manifest, staged_result, write_manifest_atomic
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256 as file_sha256
@@ -75,7 +82,7 @@ class VideoSegmentRequest:
     confidence_width: float = 1.0
 
     def validate(self) -> None:
-        if not self.frames_dir.is_dir():
+        if not retry_share_io(self.frames_dir.is_dir):
             raise KyvenError(
                 code=ErrorCode.INVALID_REQUEST,
                 message=f"Video frame directory does not exist: {self.frames_dir}",
@@ -190,13 +197,14 @@ class VideoSegmentRequest:
         if self.frames_dir.name == "tracking_pool":
             frames = [self.frames_dir / f"{frame:05d}.jpg"
                       for frame in range(self.first_frame, self.last_frame + 1)]
-            missing = next((path for path in frames if not path.is_file()), None)
+            missing = next((path for path in frames if not file_exists(path)), None)
             if missing is not None:
                 raise KyvenError(ErrorCode.INVALID_REQUEST,
                                  f"Tracking input cache is missing frame {missing.stem}.")
             return frames
-        frames = sorted(path for path in self.frames_dir.iterdir()
-                        if path.suffix.lower() in {".jpg", ".jpeg"})
+        frames = retry_share_io(lambda: sorted(path for path in self.frames_dir.iterdir()
+                                              if path.suffix.lower() in {".jpg", ".jpeg"}),
+                                action="list video inputs", path=self.frames_dir)
         try:
             return sorted(frames, key=lambda path: int(path.stem))
         except ValueError:
@@ -333,6 +341,37 @@ class VideoSegmentService:
                 direction=request.direction,
                 metadata=metadata,
             )
+        if any(is_windows_share(path) for path in required):
+            # Keep all native propagation and postprocessing local, then commit the
+            # original numbered outputs and manifest as one verified revision.
+            metadata = {}
+            with staged_result(first_output, cache_key, metadata, required,
+                               check_cancelled=token.raise_if_cancelled,
+                               confidence_width=request.confidence_width) as files:
+                work = files[first_output].parent
+                prepared = replace(
+                    request, output_pattern=work / "matte.%04d.png",
+                    raw_output_pattern=work / "raw.%04d.png" if request.raw_output_pattern else None,
+                    logits_output_pattern=work / "values.%04d.npz" if request.logits_output_pattern else None,
+                    trimap_output_pattern=work / "trimap.%04d.png" if request.trimap_output_pattern else None,
+                )
+                final = self._generate(prepared, frames, token)
+                metadata.update(final.metadata)
+                for source, target in zip(prepared.required_outputs(), required, strict=True):
+                    source.replace(files[target])
+            final = replace(final, outputs=expected)
+        else:
+            final = self._generate(request, frames, token)
+            write_manifest_atomic(first_output, cache_key, final.metadata,
+                                  required_outputs=required,
+                                  confidence_width=request.confidence_width)
+        token.report_progress(1.0, "Propagation complete")
+        return final
+
+    def _generate(self, request: VideoSegmentRequest, frames: list[Path],
+                  token: CancellationToken) -> VideoSegmentResult:
+        output_frames = request.output_frames()
+        expected = tuple(request.output_for_index(frame - request.first_frame) for frame in output_frames)
         token.report_progress(0.03, "Preparing video propagation")
         provider = self._registry.activate(request.provider_id)
         propagate = getattr(provider, "propagate_video", None)
@@ -373,29 +412,27 @@ class VideoSegmentService:
                         copy_if_changed(logits.with_suffix(".png"), request.trimap_output_for_frame(frame))
         metadata = dict(final.metadata)
         metadata["cache_hit"] = False
-        final = replace(final, metadata=metadata)
-        write_manifest_atomic(first_output, cache_key, metadata,
-                              required_outputs=required,
-                              confidence_width=request.confidence_width)
-        token.report_progress(1.0, "Propagation complete")
-        return final
+        return replace(final, metadata=metadata)
 
     def _propagate(
         self, propagate, request: VideoSegmentRequest, frames: list[Path], token: CancellationToken,
     ) -> VideoSegmentResult:
-        if request.frames_dir.name == "tracking_pool":
+        remote = is_windows_share(request.frames_dir)
+        if remote or request.frames_dir.name == "tracking_pool":
             # SAM 2 enumerates a complete directory; give it only this range.
             # Hard links reference pool bytes without exporting or encoding again.
-            with tempfile.TemporaryDirectory(prefix=".tracking-view-",
-                                             dir=request.frames_dir.parent) as directory:
-                view = Path(directory)
+            parent = local_temp() if remote else request.frames_dir.parent
+            with temporary_directory(parent, ".tracking-view-") as view:
                 for index, source in enumerate(frames):
                     token.raise_if_cancelled()
-                    target = view / f"{index:05d}.jpg"
-                    try:
-                        os.link(source, target)
-                    except OSError:
-                        shutil.copyfile(source, target)
+                    target = view / (f"{index:05d}.jpg" if request.frames_dir.name == "tracking_pool" else source.name)
+                    if not remote:
+                        try:
+                            os.link(source, target)
+                            continue
+                        except OSError:
+                            pass
+                    copy_verified(source, target)
                 prepared = replace(request, frames_dir=view)
                 return (propagate(prepared, token)
                           if request.roi is None and not request.rois

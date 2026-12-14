@@ -14,7 +14,6 @@ The [parking lot chase](EXAMPLES.md#parking-lot-chase) shows a video matte and a
 | A mask of an object | [Segment](#segment) | Binary alpha or three-state Edge Guide | SAM 2 tracking |
 | A first-pass matte from RGB video | [LTX Alpha Gen](LTX_ALPHA.md) | Soft alpha at source size | Uses neighboring frames |
 | A background behind a moving object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Full-frame reconstructed background | Can recover detail visible in other frames |
-| Masked removal, replacement or addition in a shot | [MiniMax H3 Inpaint](MINIMAX_INPAINT.md) | Full-resolution RGB edit inside the matte | Overlapping video windows |
 | A better soft edge on an existing mask | [Refine](#refine) | Soft refined alpha | Independent frames |
 | To recover RGB at the edge of a supplied matte | [FBA Edge Extend — NON-COMMERCIAL TEST](FBA_EDGE_TEST.md) | Straight or premult RGBA with the supplied alpha | Independent frames, commercial use prohibited |
 | To remove an object without a prompt | [Inpaint](#inpaint) | Reconstructed RGB | Independent frames |
@@ -35,10 +34,6 @@ Connect RGB video to **Source**. Use **Source + Alpha** to pass the generated ma
 [![Play the runner, removal mask and rebuilt background](images/demos/ltx-pf0061/clean-plate.jpg)](images/demos/ltx-pf0061/clean-plate.mp4)
 
 Connect the plate to **Source** and mask the object, shadow and reflections you want to remove. Click **Process Current Frame** or **Process Frame Range**. Both use LTX Clean Plate. [Play the removal](images/demos/ltx-pf0061/clean-plate.mp4) · [Clean Plate guide](LTX_CLEAN_PLATE.md) · [Controls](NODE_CONTROLS.md#ltx-clean-plate)
-
-## MiniMax H3 Inpaint
-
-Connect a shot and an animated matte to remove, replace or add content inside the mask. Start with **Latent Mask** for targeted edits, then review the frame range around occlusions and window transitions. [Setup and controls](MINIMAX_INPAINT.md)
 
 ## Segment
 

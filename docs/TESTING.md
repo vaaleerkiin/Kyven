@@ -29,11 +29,31 @@ Output tests reject NaN/Infinity and invalid shapes before successful publicatio
 job cancellation, model lifecycle, artifact restoration, deterministic keys, old DLSS mappings,
 interface callbacks, alpha-only legacy selectors, Link_Knob reordering and the Git-free installer contract.
 
+## Windows SMB checks
+
+```powershell
+python -m pytest tests/test_smb_cache.py tests/test_ltx_alpha.py tests/test_ltx_clean_plate.py tests/test_cache_manifest.py -q -p no:cacheprovider
+```
+
+The fault tests simulate dropped connections and missing acknowledgements on a temporary filesystem.
+Use a disposable version on a test share for the Windows integration checks.
+
+1. Exercise both a UNC path and a mapped drive with a long shot name. Cache inputs in Nuke,
+   process Alpha Gen and Clean Plate, and record the output hashes and manifests.
+2. Interrupt the test client's connection during input refresh, output copy and replacement.
+   Check retry messages, cancellation and reconnection. Compare all published hashes from a
+   second client and confirm the manifest only describes completed frames.
+3. Keep the client offline beyond the retry limit. Reconnect and repeat the same job. Verify
+   the worker does not generate twice when a complete pending result exists. Change one input
+   and check that the old result is rejected.
+4. Check a Read holding an old frame open, concurrent publishers, low free space and denied rename
+   permissions. Confirm the share supports byte-range locks, flush and same-directory replacement.
+   Check the server log for the operation, path, error code, traceback and any rollback backups.
+
 ## Real Nuke checks
 
-The LTX checks cover Alpha Gen, Clean Plate and MiniMax H3 Inpaint. Run `tests/nuke/ltx_alpha.py` in terminal Nuke to check the matte graph and saved EXR readback. The licensed tests in `tests/test_nuke_runtime.py` check the Clean Plate Guide, the MiniMax H3 Nuke node, and the Model Manager dialog in offscreen Qt. [Moving-shot render results and settings](EXAMPLES.md#parking-lot-chase)
+The LTX checks cover Alpha Gen and Clean Plate. Run `tests/nuke/ltx_alpha.py` in terminal Nuke to check the matte graph and saved EXR readback. The licensed tests in `tests/test_nuke_runtime.py` check the Clean Plate Guide and the Model Manager dialog in offscreen Qt. [Moving-shot render results and settings](EXAMPLES.md#parking-lot-chase)
 
-For MiniMax H3 request, cache and optional runtime tests, see the [MiniMax H3 test guide](MINIMAX_INPAINT.md#tests).
 
 ### Tracker checks in terminal Nuke
 

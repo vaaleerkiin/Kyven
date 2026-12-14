@@ -10,7 +10,8 @@ from typing import Any
 
 import numpy as np
 
-from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
+from kyven.atomic_io import file_exists, retry_share_io
+from kyven.cache_manifest import read_valid_manifest, staged_result
 from kyven.cancellation import CancellationToken
 from kyven.dlss.color import prepare, preserve_source_color, restore_residual
 from kyven.dlss.history import TemporalBuffer, TemporalFrame
@@ -71,9 +72,9 @@ class DlssService:
         file_hashes: dict[Path, str] = {}
         for name, path in paths.items():
             if path is not None:
-                if not path.is_file():
+                if not file_exists(path):
                     raise KyvenError(ErrorCode.INVALID_REQUEST, f"DLSS {name} is missing: {path}")
-                resolved = path.resolve()
+                resolved = retry_share_io(path.resolve)
                 if resolved not in file_hashes:
                     file_hashes[resolved] = cached_file_sha256(path)
                 hashes[name] = file_hashes[resolved]
@@ -91,7 +92,7 @@ class DlssService:
         decoded: dict[Path, dict[str, np.ndarray]] = {}
 
         def channels(path: Path) -> dict[str, np.ndarray]:
-            resolved = path.resolve()
+            resolved = retry_share_io(path.resolve)
             if resolved not in decoded:
                 decoded[resolved] = read_channels(path)
             return decoded[resolved]
@@ -279,13 +280,14 @@ class DlssService:
                     "metadata": {**cached["metadata"], "cache_hit": True,
                                  "history_replayed": True}}
         try:
-            if request.rgb_space == "source":
-                write_exr(request.output, result)
-            else:
-                write_exr(request.output, result, rgb_space=request.rgb_space)
-            token.raise_if_cancelled()
-            metadata["output_sha256"] = cached_file_sha256(request.output)
-            write_manifest_atomic(request.output, key, metadata)
+            with staged_result(request.output, key, metadata, [request.output],
+                               check_cancelled=token.raise_if_cancelled) as files:
+                if request.rgb_space == "source":
+                    write_exr(files[request.output], result)
+                else:
+                    write_exr(files[request.output], result, rgb_space=request.rgb_space)
+                token.raise_if_cancelled()
+                metadata["output_sha256"] = cached_file_sha256(files[request.output])
         except OSError as exc:
             raise KyvenError(ErrorCode.OUTPUT_FAILED, "Could not publish the DLSS cache.",
                              technical_detail=str(exc)) from exc

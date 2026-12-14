@@ -6,12 +6,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from itertools import groupby, islice
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from kyven import input_index
-from kyven.atomic_io import replace_with_retry
-from kyven.hashing import cached_file_sha256
-from kyven_nuke import input_cache
+from kyven.atomic_io import remove_file, temporary_directory
+from kyven.cache_layout import scratch_root
+from kyven_nuke import cache_io, input_cache
 from kyven_nuke.color_management import configure_source_exports
 from kyven_nuke.node import _set_status
 from kyven_nuke.project_color import project_io_available
@@ -40,7 +38,7 @@ def _qt_png(width, height):
         writer.setCompression(12)
         if image.isNull() or not writer.write(image):
             raise RuntimeError(f"Could not cache {target.name}: {writer.errorString()}")
-        source.unlink()
+        remove_file(source)
     return encode
 
 
@@ -58,11 +56,8 @@ def _publish(node, patterns, stage, records, encoder, pool):
     for frame, i in records:
         path = Path(str(patterns[i][1]) % frame)
         output = stage / path.name
-        if not output.is_file() or not output.stat().st_size:
-            raise RuntimeError(f"Input export did not create frame {frame}: {path.name}")
-        replace_with_retry(output, path)
-        input_index.write(path, {"frame": frame, "sha256": cached_file_sha256(path),
-                                 "state": input_cache._snapshot_state(node, frame, path)})
+        input_cache.publish_input(node, output, path, frame)
+        remove_file(output)
 
 
 def _render(nuke, node, patterns, missing, frames, stage, encoder, pool):
@@ -70,8 +65,6 @@ def _render(nuke, node, patterns, missing, frames, stage, encoder, pool):
 
     writers = {patterns[i][0]: i for i in missing}
     records = [(frame, i) for frame in frames for i in missing]
-    for frame, i in records:
-        input_cache.invalidate(Path(str(patterns[i][1]) % frame))
     finished = set()
 
     def frame_finished():
@@ -87,13 +80,17 @@ def _render(nuke, node, patterns, missing, frames, stage, encoder, pool):
         # A cancelled native render can leave a partly written file. Accept only
         # frames whose writer called its after-frame hook.
         _publish(node, patterns, stage, sorted(finished), encoder, pool)
+        # A Refresh means upstream pixels changed. Never reuse stale recipes
+        # for frames whose refresh was cancelled. Leave their bytes untouched.
+        for frame, i in set(records) - finished:
+            input_cache.invalidate(Path(str(patterns[i][1]) % frame))
         raise
     finally:
         nuke.removeAfterFrameRender(frame_finished)
     _publish(node, patterns, stage, records, encoder, pool)
 
 
-def prepare(nuke, node, first, last, refresh, cancelled):
+def prepare(nuke, node, first, last, refresh, cancelled, progress=None):
     from kyven_nuke import dlss_node, ltx_alpha_node, ltx_clean_plate_node
 
     alpha = node["kyven_kind"].value() == "ltx_alpha"
@@ -103,7 +100,6 @@ def prepare(nuke, node, first, last, refresh, cancelled):
     patterns = (ltx_alpha_node if alpha else ltx_clean_plate_node).input_patterns(node)
     frames = range(first, last + 1)
     name = node.fullName()
-    progress = nuke.ProgressTask("Kyven Cache Frames") if nuke.GUI else None
 
     def stopped():
         return (progress is not None and progress.isCancelled()) or (cancelled is not None and cancelled())
@@ -131,11 +127,10 @@ def prepare(nuke, node, first, last, refresh, cancelled):
         if patterns[0][0]["datatype"].value() == "8 bit":
             encoder = _qt_png(source.width(), source.height())
     parent = patterns[0][1].parent
-    parent.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(parent)
     original_frame = int(nuke.frame())
     try:
-        with TemporaryDirectory(prefix=".ltx-input-", dir=parent) as tmp, ExitStack() as restore:
-            stage = Path(tmp)
+        with temporary_directory(scratch_root(patterns[0][1]), ".ltx-input-") as stage, ExitStack() as restore:
             pool = None
             if encoder:
                 # Bound full-size image buffers on large plates. Only Qt's file

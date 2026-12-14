@@ -10,7 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kyven_nuke import cache_reads, frame_range
+from kyven.atomic_io import replace_with_retry
+from kyven_nuke import cache_io, cache_reads, frame_range
 from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.client import NukeKyvenClientError
 from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
@@ -209,7 +210,7 @@ def _ensure_input_order(node: Any) -> None:
 def _paths(node: Any, frame: int) -> tuple[Path, Path, Path, Path, Path, Path]:
     root = _cache_work_root(node) if _uses_artist_cache(node) else _cache_root(node)
     source_root = root / "source" if _uses_artist_cache(node) else root
-    source_root.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(source_root)
     output = (
         Path(str(_inpaint_public_pattern(node)) % frame)
         if _uses_artist_cache(node)
@@ -234,7 +235,7 @@ def _inpaint_public_pattern(node: Any) -> Path:
         for legacy in root.glob("inpaint_result.*.png"):
             token = legacy.name.removeprefix("inpaint_result.")
             try:
-                legacy.replace(root / f"{name}_{version}.{token}")
+                cache_io.run(legacy, replace_with_retry, legacy, root / f"{name}_{version}.{token}")
             except OSError:
                 pass
     return pattern
@@ -298,7 +299,7 @@ def _payload(node: Any, source: Any, source_path: Path, mask_path: Path, model_m
         return _knob_setting_at(knobs[name], frame) if name in knobs else default
 
     return inpaint_payload(
-        source=str(source_path.resolve()), mask=str(mask_path.resolve()), model_mask=str(model_mask_path.resolve()), output=str(output_path.resolve()), mask_output=str(processed_mask_path.resolve()), patch_output=str(patch_path.resolve()),
+        source=str(cache_io.resolve(source_path)), mask=str(cache_io.resolve(mask_path)), model_mask=str(cache_io.resolve(model_mask_path)), output=str(cache_io.resolve(output_path)), mask_output=str(cache_io.resolve(processed_mask_path)), patch_output=str(cache_io.resolve(patch_path)),
         model_index=int(node["model"].getValueAt(frame)), model_id=model_id, profile=str(value("profile")),
         image_width=int(source.width()), image_height=int(source.height()),
         crop_mode=str(value("crop_mode")), roi=tuple(_knob_value_at(node["processing_roi"], frame, dimensions=4)),
@@ -716,7 +717,7 @@ def process_current_frame_for_node(
     _prepare_input_export_graph(node)
     frame = int(nuke.frame())
     source_path, mask_path, model_mask_path, output_path, processed_mask_path, patch_path = _paths(node, frame)
-    source_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(source_path.parent)
     source_writer = _inside(node, "KyvenInpaintSourceWrite")
     model_mask_writer = _inside(node, "KyvenInpaintModelMaskWrite")
     combined = _inside(node, "KyvenInpaintCombined") is not None
@@ -842,7 +843,7 @@ def process_frame_range_for_node(
     _prepare_input_export_graph(node)
     root = _cache_work_root(node) if _uses_artist_cache(node) else _cache_root(node)
     source_root = root / "source" if _uses_artist_cache(node) else root
-    source_root.mkdir(parents=True, exist_ok=True)
+    cache_io.mkdir(source_root)
     source_pattern = source_root / "inpaint_source.%04d.tif"
     mask_pattern = root / "inpaint_mask.%04d.tif"
     model_mask_pattern = root / "inpaint_model_mask.%04d.tif"

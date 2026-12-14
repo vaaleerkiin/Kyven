@@ -9,11 +9,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from kyven.atomic_io import replace_with_retry
+from kyven.atomic_io import file_exists, retry_share_io, write_atomic
 from kyven.cache_layout import WAITING_FOR_READ
 from kyven.ltx_alpha.request import FRAME_HOLDS
-from kyven.minimax_h3.request import EDIT_METHODS
-from kyven_nuke import cache_reads, frame_range, input_cache, ltx_controls
+from kyven_nuke import cache_io, cache_reads, frame_range, input_cache, ltx_controls
 from kyven_nuke import node as host
 from kyven_nuke.branding import add_node_branding
 from kyven_nuke.color_management import configure_source_exports, set_data_io
@@ -22,7 +21,6 @@ from kyven_nuke.runtime import ensure_server
 LTX_TASKS = {
     "ltx_alpha": ("LTX Alpha Gen", "ltx-2.5-alpha-gen"),
     "ltx_clean_plate": ("LTX Clean Plate", "ltx-2.5-clean-plate"),
-    "minimax_inpaint": ("MiniMax H3 Inpaint", "minimax-h3-compact"),
 }
 
 
@@ -120,18 +118,20 @@ def manager_control(node, model_id):
 
 
 def bind_output_reads(node, result, reads):
-    first, last = result["first_frame"], result["last_frame"]
-    # Check every sequence before changing any Read so a missing support frame
-    # leaves the previous complete result available in the Viewer.
-    for _, key in reads:
-        for frame in range(first, last + 1):
-            path = Path(str(result[key]) % frame)
-            if not path.is_file() or path.stat().st_size == 0:
-                raise RuntimeError(f"Missing or empty output for frame {frame}: {path}")
-    # Single-frame jobs contribute to the same sequence, including frames from earlier sessions.
-    span = host._sequence_frame_range(Path(result["output_pattern"]))
-    if span:
-        first, last = span
+    def inspect():
+        first, last = result["first_frame"], result["last_frame"]
+        for _, key in reads:
+            for frame in range(first, last + 1):
+                path = Path(str(result[key]) % frame)
+                if not file_exists(path) or retry_share_io(path.stat).st_size == 0:
+                    raise RuntimeError(f"Missing or empty output for frame {frame}: {path}")
+        return host._sequence_frame_range(Path(result["output_pattern"])) or (first, last)
+
+    # Check every sequence before changing any Read. Keep Nuke calls on this thread.
+    name = node.fullName()
+    with cache_io.session(lambda msg: host._update_progress(name, 99, msg),
+                          lambda: host._progress_cancelled(name) or host._range_cancelled(name)):
+        first, last = cache_io.run(Path(result["output_pattern"]), inspect)
     for name, key in reads:
         read = node.node(name)
         for field in ("first", "origfirst"):
@@ -151,18 +151,11 @@ def _attach(node: Any, result: dict) -> None:
 
 
 def _write_job_log(path: Path, record: dict) -> None:
-    temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
     try:
         data = {**record, "updated_at": datetime.now(timezone.utc).isoformat()}
-        temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        replace_with_retry(temporary, path)
-    except OSError as exc:
-        logging.getLogger(__name__).warning("Could not write %s: %s", path, exc)
-    finally:
-        try:
-            temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
+        write_atomic(path, json.dumps(data, indent=2).encode())
+    except OSError:
+        logging.getLogger(__name__).exception("Could not write %s", path)
 
 
 def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
@@ -184,6 +177,10 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
 
     def update(job: dict) -> None:
         msg = job.get("progress_message") or job["status"]
+        if msg.startswith("Retry "):
+            history = record.setdefault("retries", [])
+            if not history or history[-1] != msg:
+                history.append(msg)
         if msg.startswith(WAITING_FOR_READ):
             target = Path(msg[len(WAITING_FOR_READ):])
             if target.parent == Path(payload["output_dir"]):
@@ -227,7 +224,7 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
             error = job.get("error") or {}
             record["error"] = error or job["status"]
             host._set_status(name, " ".join(filter(None, (host._job_error_text(job), error.get("suggested_action")))))
-            if nuke.GUI and kind != "minimax_inpaint" and error.get("code") in ("dependency_missing", "model_not_found"):
+            if nuke.GUI and error.get("code") in ("dependency_missing", "model_not_found"):
                 from kyven_nuke.model_manager import show_model_manager
                 show_model_manager(model_id)
 
@@ -237,16 +234,17 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
             record["stage"] = "cancelled before submission"
             return
         record["stage"] = "server job"
+        main_thread(host._set_status, name, f"Checking {label} inputs at {payload['source_pattern']}")
         job_id = getattr(client, "submit_" + kind)(payload)
         record["job_id"] = job_id
-        _write_job_log(log_path, record)
         main_thread(host._set_job_id, name, job_id, f"{label} queued")
         job = client.wait(job_id, timeout_seconds=None, poll_seconds=0.5,
                           cancel_requested=lambda: main_thread(cancelled),
                           progress_callback=lambda job: main_thread(update, job))
         record["server_status"] = job["status"]
         main_thread(complete, job)
-    except Exception as exc:  # noqa: BLE001 - report the job error to the Nuke panel
+    except Exception as exc:
+        logging.getLogger(__name__).exception("%s failed during %s", label, record["stage"])
         record["error"] = str(exc)
         main_thread(host._set_status, name, f"{label} failed during {record['stage']}: {exc}")
     finally:
@@ -254,9 +252,9 @@ def _submit(name: str, payload: dict, kind: str = "ltx_alpha") -> None:
             if released:
                 main_thread(cache_reads.restore, released)
         finally:
-            _write_job_log(log_path, record)
             main_thread(host._finish_progress, name)
             main_thread(host._set_busy, name, False)
+            _write_job_log(log_path, record)
 
 
 def process(current: bool = False) -> None:
@@ -308,11 +306,6 @@ def process(current: bool = False) -> None:
             payload.update(crop_mode="manual", roi=[floor(x), height-ceil(t), ceil(r), height-floor(y)])
         if clean:
             payload.update(prompt=node["prompt"].value(), color_match=bool(node["color_match"].value()))
-        if kind == "minimax_inpaint":
-            method = node.knob("minimax_method")
-            payload.update(mask_pattern=str(mask_pattern(node)), prompt=node["prompt"].value(),
-                           guide_padding=round(node["guide_padding"].value()), steps=int(node["sampling_steps"].value()),
-                           edit_method=EDIT_METHODS[method.value()] if method is not None else "fun_controlnet")
         host._start_progress(name, label, "Starting Kyven Server")
         if nuke.GUI:
             threading.Thread(target=_submit, args=(name, payload, kind), name="kyven-ltx", daemon=True).start()

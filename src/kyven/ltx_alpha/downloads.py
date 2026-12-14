@@ -35,7 +35,7 @@ def store_verified(response, destination, size, digest, cancelled, progress, *, 
             raise KyvenError(ErrorCode.MODEL_NOT_FOUND, f"Size or SHA-256 mismatch for {destination.name}.")
         check_cancelled(cancelled)
         if replace:
-            replace_with_retry(temporary, destination)
+            replace_with_retry(temporary, destination, expected=digest)
         else:
             try:
                 if os.name == "nt":

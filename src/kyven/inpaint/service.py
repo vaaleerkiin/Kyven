@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -11,37 +10,18 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from PIL import Image, ImageFilter
 
-from kyven.atomic_io import replace_with_retry
 from kyven.cache_layout import scratch_root
-from kyven.cache_manifest import read_valid_manifest, write_manifest_atomic
+from kyven.cache_manifest import read_valid_manifest, staged_result
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.inpaint.masks import expand_binary_mask, mask_filter_size, prepare_inpaint_masks
 from kyven.inpaint.models import InpaintRequest, InpaintResult
+from kyven.media import open_image
 from kyven.segment.providers.registry import ProviderRegistry
 from kyven.segment.roi import ResolvedRegion, resolve_region
 
 if TYPE_CHECKING:
     from kyven.generative_fill.models import EnhancePromptRequest, GenerativeFillRequest
-
-
-def _write_image_atomic(path: Path, image: Image.Image) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary: Path | None = None
-    try:
-        descriptor, name = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=path.suffix, dir=path.parent)
-        os.close(descriptor)
-        temporary = Path(name)
-        image.save(temporary)
-        replace_with_retry(temporary, path)
-    except Exception as exc:
-        if temporary:
-            temporary.unlink(missing_ok=True)
-        raise KyvenError(
-            ErrorCode.OUTPUT_FAILED, f"Could not write inpaint output: {path}",
-            technical_detail=str(exc), recoverable=True,
-            suggested_action="Check available RAM and disk space, then retry.",
-        ) from exc
 
 
 def _read_mask(image: Image.Image, channel: str) -> Image.Image:
@@ -55,20 +35,25 @@ def _write_empty_result(
     source: Image.Image,
     lab_output: Path | None,
     cache_key: str,
+    token: CancellationToken,
 ) -> InpaintResult:
-    if request.patch_output is not None:
-        patch = source
-        if lab_output is not None:
-            # With no generated pixels, the native compositor must see zero coverage.
-            patch = source.copy()
-            patch.putalpha(0)
-            _write_image_atomic(lab_output, patch)
-        _write_image_atomic(request.patch_output, patch)
-    if request.mask_output is not None:
-        _write_image_atomic(request.mask_output, Image.new("L", source.size))
-    _write_image_atomic(request.output, source)
+    metadata = {"empty_mask": True}
+    required = (request.output, request.mask_output, request.patch_output, lab_output)
+    with staged_result(request.output, cache_key, metadata, required,
+                       check_cancelled=token.raise_if_cancelled) as files:
+        if request.patch_output is not None:
+            patch = source
+            if lab_output is not None:
+                # With no generated pixels, the native compositor must see zero coverage.
+                patch = source.copy()
+                patch.putalpha(0)
+                patch.save(files[lab_output])
+            patch.save(files[request.patch_output])
+        if request.mask_output is not None:
+            Image.new("L", source.size).save(files[request.mask_output])
+        source.save(files[request.output])
     return InpaintResult(
-        request.output, request.mask_output, request.patch_output, cache_key, {"empty_mask": True},
+        request.output, request.mask_output, request.patch_output, cache_key, metadata,
     )
 
 
@@ -211,7 +196,7 @@ def _prepare_inputs(
     from kyven.generative_fill.models import NATIVE_FILL_PROVIDERS
 
     token.report_progress(0.03, "Reading Source and mask")
-    with Image.open(request.source) as source_file:
+    with open_image(request.source) as source_file:
         width, height = source_file.size
         source = source_file.convert("RGB") if load_source else None
         if getattr(request, "preserve_input_mask", False) and request.fill.mask_mode == "full_frame":
@@ -219,7 +204,7 @@ def _prepare_inputs(
             return source, ResolvedRegion(0, 0, width, height, width, height), alpha, alpha, False
         mask = _read_mask(source_file, request.mask_channel) if request.mask == request.source else None
     if mask is None:
-        with Image.open(request.mask) as mask_file:
+        with open_image(request.mask) as mask_file:
             mask = _read_mask(mask_file, request.mask_channel)
     if (width, height) != mask.size:
         raise KyvenError(ErrorCode.INVALID_REQUEST, "Source and inpaint mask dimensions must match.")
@@ -229,7 +214,7 @@ def _prepare_inputs(
     direct_mask = soft_sampling or (native_post and request.provider_id in NATIVE_FILL_PROVIDERS)
     model_mask = None
     if request.model_mask is not None:
-        with Image.open(request.model_mask) as model_mask_file:
+        with open_image(request.model_mask) as model_mask_file:
             model_mask = model_mask_file.convert("L")
         if model_mask.size != (width, height):
             raise KyvenError(
@@ -399,7 +384,7 @@ def _prompt_context_preview(
     _, region, selection, _, _ = _prepare_inputs(context, cancellation, load_source=False)
     if region is None or selection is None:
         return None
-    with Image.open(context.source) as source:
+    with open_image(context.source) as source:
         preview = source.crop((region.x0, region.y0, region.x1, region.y1)).convert("RGB")
     preview.thumbnail((512, 512), Image.Resampling.LANCZOS)
     scaled = resize_mask_coverage(Image.fromarray(selection), preview.size)
@@ -480,7 +465,8 @@ class InpaintService:
         if region is None or inference_mask is None:
             token.raise_if_cancelled()
             empty_reason = "empty-mask" if region is None else "empty-roi-mask"
-            result = _write_empty_result(request, source, lab_output, empty_reason)
+            cache_key = request.cache_key(empty_reason, "no-model")
+            result = _write_empty_result(request, source, lab_output, cache_key, token)
             token.report_progress(1.0, "Mask is empty in the processing region; Source copied unchanged")
             return result
         assert inference_mask is not None and merge_crop_pixels is not None
@@ -494,6 +480,7 @@ class InpaintService:
             request.output,
             cache_key,
             required_outputs,
+            check_cancelled=token.raise_if_cancelled,
         )
         if cached is not None:
             metadata = dict(cached.get("metadata") or {})
@@ -602,42 +589,6 @@ class InpaintService:
         else:
             alpha = _inward_feather_alpha(merge_crop_pixels, request.edge_softness)
         token.raise_if_cancelled()
-        token.report_progress(0.95, "Writing inpaint result")
-        origin = crop_box[:2]
-        if request.mask_output is not None:
-            merge_mask = Image.new("L", source.size)
-            merge_mask.paste(Image.fromarray((alpha[..., 0] * 255).astype(np.uint8)), origin)
-            _write_image_atomic(request.mask_output, merge_mask)
-            merge_mask.close()
-        if request.patch_output is not None:
-            if native_post:
-                # FLUX decodes the whole crop, including pixels it was asked
-                # to preserve. Only its sampled region is eligible for blending.
-                coverage = (None if full_edit or request.provider_id in NATIVE_FILL_PROVIDERS
-                            else Image.fromarray(inference_mask))
-                with source.copy() as patch:
-                    patch.putalpha(0)
-                    for path, pixels in ((lab_output, predicted), (request.patch_output, raw_prediction)):
-                        decoded = Image.fromarray(pixels).convert("RGBA")
-                        if coverage is not None:
-                            decoded.putalpha(coverage)
-                        patch.paste(decoded, origin)
-                        _write_image_atomic(path, patch)
-            else:
-                # The public patch exposes generated RGB only within the mask.
-                selected = merge_crop_pixels > 0 if strict_mask else inference_mask >= 128
-                source.paste(Image.fromarray(predicted), origin, Image.fromarray(selected))
-                _write_image_atomic(request.patch_output, source)
-        for top in range(0, region.height, 256):
-            token.raise_if_cancelled()
-            strip = slice(top, top + 256)
-            weight = alpha[strip]
-            merged = np.clip(
-                original_crop[strip] * (1.0 - weight) + predicted[strip] * weight, 0, 255,
-            ).astype(np.uint8)
-            source.paste(Image.fromarray(merged), (region.x0, region.y0 + top))
-        _write_image_atomic(request.output, source)
-        token.report_progress(1.0, "Inpaint complete")
         metadata = dict(prediction.metadata)
         if focused:
             metadata["focused_addition"] = True
@@ -657,8 +608,44 @@ class InpaintService:
             "patch_source_preserved_outside_model_mask": not native_post,
             "cache_hit": False,
         })
-        write_manifest_atomic(request.output, cache_key, metadata,
-                              required_outputs=required_outputs)
+        token.report_progress(0.95, "Writing inpaint result")
+        with staged_result(request.output, cache_key, metadata, required_outputs,
+                           check_cancelled=token.raise_if_cancelled) as files:
+            origin = crop_box[:2]
+            if request.mask_output is not None:
+                merge_mask = Image.new("L", source.size)
+                merge_mask.paste(Image.fromarray((alpha[..., 0] * 255).astype(np.uint8)), origin)
+                merge_mask.save(files[request.mask_output])
+                merge_mask.close()
+            if request.patch_output is not None:
+                if native_post:
+                    # FLUX decodes the whole crop, including pixels it was asked
+                    # to preserve. Only its sampled region is eligible for blending.
+                    coverage = (None if full_edit or request.provider_id in NATIVE_FILL_PROVIDERS
+                                else Image.fromarray(inference_mask))
+                    with source.copy() as patch:
+                        patch.putalpha(0)
+                        for path, pixels in ((lab_output, predicted), (request.patch_output, raw_prediction)):
+                            decoded = Image.fromarray(pixels).convert("RGBA")
+                            if coverage is not None:
+                                decoded.putalpha(coverage)
+                            patch.paste(decoded, origin)
+                            patch.save(files[path])
+                else:
+                    # The public patch exposes generated RGB only within the mask.
+                    selected = merge_crop_pixels > 0 if strict_mask else inference_mask >= 128
+                    source.paste(Image.fromarray(predicted), origin, Image.fromarray(selected))
+                    source.save(files[request.patch_output])
+            for top in range(0, region.height, 256):
+                token.raise_if_cancelled()
+                strip = slice(top, top + 256)
+                weight = alpha[strip]
+                merged = np.clip(
+                    original_crop[strip] * (1.0 - weight) + predicted[strip] * weight, 0, 255,
+                ).astype(np.uint8)
+                source.paste(Image.fromarray(merged), (region.x0, region.y0 + top))
+            source.save(files[request.output])
+        token.report_progress(1.0, "Inpaint complete")
         return InpaintResult(
             request.output,
             request.mask_output,

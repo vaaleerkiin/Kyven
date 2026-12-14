@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 
 from PIL import Image
 
+from kyven.atomic_io import ensure_directory, error_detail, retry_share_io
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
+from kyven.ltx_alpha.network_cache import snapshot
 from kyven.ltx_alpha.provider import WORKER
 from kyven.ltx_alpha.request import AlphaRequest
 from kyven.ltx_alpha.runtime import (
@@ -22,7 +23,7 @@ from kyven.ltx_alpha.runtime import (
     directory,
     weight_paths,
 )
-from kyven.ltx_alpha.sequence_cache import SequenceCache
+from kyven.ltx_alpha.sequence_cache import SequenceCache, validate_sequence_outputs
 from kyven.refine.regions import full_region, with_context
 from kyven.segment.providers.registry import ProviderRegistry
 from kyven.segment.roi import ResolvedRegion
@@ -42,7 +43,7 @@ def _input_hashes(request: AlphaRequest, token: CancellationToken) -> list[str]:
             hashes.append(cached_file_sha256(path))
         except OSError as exc:
             raise KyvenError(ErrorCode.INVALID_REQUEST, f"Could not read {request.task_name} input {path.name}.",
-                             str(exc), True, "Refresh the source frames and check their format.") from exc
+                             error_detail(exc), True, "Refresh the source frames and check their format.") from exc
     return hashes
 
 
@@ -121,7 +122,7 @@ def _outputs(folder: Path, request: AlphaRequest, token: CancellationToken) -> l
     for frame in range(request.first_frame, request.last_frame + 1):
         token.raise_if_cancelled()
         path = folder / (PATTERN % frame)
-        if not path.stat().st_size:
+        if not retry_share_io(path.stat).st_size:
             raise ValueError(f"Empty matte at frame {frame}")
         hashes.append(cached_file_sha256(path))
     return hashes
@@ -133,6 +134,12 @@ class AlphaService:
         self.models_dir = models_dir
 
     def run(self, request: AlphaRequest, token: CancellationToken) -> dict:
+        with token.cache_io():
+            return self._run(request, token)
+
+    def _run(self, request: AlphaRequest, token: CancellationToken) -> dict:
+        token.raise_if_cancelled()
+        validate_sequence_outputs(request, PATTERN)
         token.report_progress(0.01, "Checking local LTX assets and source frames")
         config = configuration(self.models_dir)
         hashes = _input_hashes(request, token)
@@ -158,7 +165,6 @@ class AlphaService:
             key_parts.append(["temporal_windows", windows])
         key = _digest(key_parts)
         cache = SequenceCache(request, key)
-        root = cache.root
         result = {"cache_key": key, "first_frame": request.first_frame, "last_frame": request.last_frame,
                   "output_count": request.last_frame - request.first_frame + 1, "temporal_windows": windows}
         try:
@@ -171,26 +177,30 @@ class AlphaService:
                     and _outputs(destination, request, token) == manifest["hashes"]):
                 token.report_progress(1, "Reused the complete cached matte")
                 return {**result, **manifest["geometry"], "output_pattern": str(destination / PATTERN), "cached": True}
-        except (OSError, ValueError, KeyError, TypeError):
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
             pass
-        geometry = _geometry(request, token)
-        width, height = geometry["content_size"]
-        canvas_width, canvas_height = geometry["canvas"]
-        token.report_progress(0.05, f"Preparing {width}×{height} image on {canvas_width}×{canvas_height} model canvas"
-                              f" ({windows} temporal window{'s' if windows != 1 else ''})")
-        cache.prepare()
-        with tempfile.TemporaryDirectory(dir=root, prefix=".job-") as work:
-            stage = Path(work) / "matte"
-            stage.mkdir()
-            job = {"source_pattern": str(request.source_pattern), "first_frame": request.first_frame,
+        with cache.workspace() as work:
+            inputs = snapshot(request, work, hashes, token)
+            geometry = _geometry(inputs, token)
+            width, height = geometry["content_size"]
+            canvas_width, canvas_height = geometry["canvas"]
+            token.report_progress(0.05, f"Preparing {width}×{height} image on {canvas_width}×{canvas_height} model canvas"
+                                  f" ({windows} temporal window{'s' if windows != 1 else ''})")
+            destination = cache.resume([PATTERN], token, geometry=geometry, conditioning_sha256=prompt_hash)
+            if destination is not None:
+                token.report_progress(1, "Recovered and published the complete matte")
+                return {**result, **geometry, "output_pattern": str(destination / PATTERN), "cached": True}
+            stage = work / "matte"
+            ensure_directory(stage)
+            job = {"source_pattern": str(inputs.source_pattern), "first_frame": request.first_frame,
                    "last_frame": request.last_frame, "window": request.window, "seed": request.seed,
                    "temporal_overlap": overlap, "frame_hold": request.frame_hold,
                    "fps": request.fps, **geometry, "core": config["core"],
                    "bytecode": str(bytecode_directory(folder, config)) if "conditioning_key" in config else None,
                    "models": {k: str(path) for k, path in weight_paths(config).items()},
-                   "scratch": work, "stage": str(stage)}
+                   "scratch": str(work), "stage": str(stage)}
             provider = self.registry.activate(PROVIDER_ID)
-            prompt = cache.conditioning_path(prompt)
+            prompt = cache.conditioning_path(prompt, work)
             with conditioning_target(prompt, prompt_hash) as target:
                 job["conditioning_cache"] = str(target)
                 metrics = provider.generate(config["python"], job, token)
@@ -200,13 +210,16 @@ class AlphaService:
             except (OSError, ValueError) as exc:
                 raise KyvenError(ErrorCode.OUTPUT_FAILED, "The worker returned an incomplete matte.",
                                  str(exc), True, "Check the cache folder and retry the range.") from exc
-            if hashes != _input_hashes(request, token):
-                raise KyvenError(ErrorCode.INVALID_REQUEST, "Input frames changed during Alpha Gen.",
-                                 recoverable=True, suggested_action="Run the shot again with stable inputs.")
-            if configuration(self.models_dir) != config:
-                raise KyvenError(ErrorCode.INVALID_REQUEST, "LTX assets changed during Alpha Gen.",
-                                 recoverable=True, suggested_action="Retry with the linked runtime and weights.")
-            destination = cache.publish(stage, [PATTERN], output_hashes, token, geometry=geometry,
+
+            def validate() -> None:
+                if hashes != _input_hashes(request, token):
+                    raise KyvenError(ErrorCode.INVALID_REQUEST, "Input frames changed during Alpha Gen.",
+                                     recoverable=True, suggested_action="Run the shot again with stable inputs.")
+                if configuration(self.models_dir) != config:
+                    raise KyvenError(ErrorCode.INVALID_REQUEST, "LTX assets changed during Alpha Gen.",
+                                     recoverable=True, suggested_action="Retry with the linked runtime and weights.")
+
+            destination = cache.publish(stage, [PATTERN], output_hashes, token, validate=validate, geometry=geometry,
                                         conditioning_sha256=cached_file_sha256(prompt) if prompt_hash else None)
         token.report_progress(1, "Alpha Gen matte ready")
         return {**result, **geometry, "output_pattern": str(destination / PATTERN), "cached": False, **metrics}

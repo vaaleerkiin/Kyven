@@ -4,17 +4,38 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import os
-import shutil
-import tempfile
-import time
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
-from kyven.atomic_io import replace_with_retry, retry_share_io
-from kyven.hashing import cached_file_sha256, file_sha256
+from kyven.atomic_io import (
+    check_cancelled as check_io,
+)
+from kyven.atomic_io import (
+    cleanup,
+    copy_verified,
+    ensure_directory,
+    file_exists,
+    io_context,
+    is_windows_share,
+    local_temp,
+    native_path,
+    remove_file,
+    replace_with_retry,
+    retry_share_io,
+    sibling,
+    temporary_directory,
+    transient_error,
+    write_atomic,
+)
+from kyven.hashing import file_sha256
 
 WAITING_FOR_READ = "Waiting for Nuke to release the cached frame: "
+_LOG = logging.getLogger(__name__)
 
 
 def work_root(output: Path) -> Path:
@@ -25,9 +46,11 @@ def work_root(output: Path) -> Path:
 
 
 def scratch_root(output: Path) -> Path:
-    """Place temporary render files inside the selected cache, even on a share."""
+    """Only for disposable worker files. Published data always uses the selected volume."""
     root = work_root(output)
-    root.mkdir(parents=True, exist_ok=True)
+    if is_windows_share(root):
+        root = local_temp() / "kyven-work" / hashlib.sha256(str(root).encode()).hexdigest()[:24]
+    ensure_directory(root)
     return root
 
 
@@ -35,161 +58,258 @@ def manifest_path(output: Path) -> Path:
     return work_root(output) / "manifests" / f"{output.name}.kyven.json"
 
 
-
 def revision_path(output: Path, cache_key: str) -> Path:
-    identity = hashlib.sha256((str(output.resolve()) + "\0" + cache_key).encode()).hexdigest()
+    identity = hashlib.sha256((str(retry_share_io(output.resolve)) + "\0" + cache_key).encode()).hexdigest()
     return work_root(output) / "manifests" / "revisions" / (identity + ".json")
 
 
 def copy_if_changed(source: Path, target: Path) -> bool:
-    """Publish bytes only when different; preserve durable staging results."""
-    if target.is_file() and cached_file_sha256(source) == cached_file_sha256(target):
+    """Publish bytes only when different, preserving durable staging results."""
+    digest = file_sha256(source)
+    if file_exists(target) and digest == file_sha256(target):
         return False
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(prefix=".publish-", suffix=target.suffix, dir=target.parent)
-    os.close(descriptor)
-    temporary = Path(name)
-    try:
-        shutil.copyfile(source, temporary)
-        replace_with_retry(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    copy_atomic(source, target, digest)
     return True
 
 
 def publish_cached_output(source: Path, target: Path) -> None:
     """Copy an accepted result and remap its manifest without moving private data."""
     origin = manifest_path(source)
-    if not origin.is_file():
+    if not file_exists(origin):
         origin = source.with_suffix(source.suffix + ".kyven.json")
-    if not origin.is_file():
+    if not file_exists(origin):
         copy_if_changed(source, target)
         return
-    payload = json.loads(origin.read_text(encoding="utf-8"))
+    payload = json.loads(retry_share_io(origin.read_text, encoding="utf-8"))
     if not isinstance(payload, dict):
         raise TypeError("Invalid cache manifest")
     artifacts = payload.get("artifacts", {})
     if not isinstance(artifacts, dict):
         raise TypeError("Invalid cache artifact index")
-    record = artifacts.pop(str(source.resolve()), None)
+    record = artifacts.pop(str(retry_share_io(source.resolve)), None)
+    digest = file_sha256(source)
     if record is not None:
-        if not isinstance(record, dict) or record.get("sha256") != cached_file_sha256(source):
+        if not isinstance(record, dict) or record.get("sha256") != digest:
             raise ValueError("Result does not match its cache manifest")
-        artifacts[str(target.resolve())] = record
-        # The normal DLSS paths share a work root; support external staging too.
-        digest = record["sha256"]
-        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
-            raise ValueError("Invalid artifact digest")
+        artifacts[str(retry_share_io(target.resolve))] = record
         artifact = work_root(target) / "artifacts" / digest[:2] / (digest + target.suffix)
         copy_if_changed(source, artifact)
-    copy_if_changed(source, target)
     destination = manifest_path(target)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    if destination.is_file() and destination.read_bytes() == encoded:
+    if (file_exists(destination) and retry_share_io(destination.read_bytes) == encoded
+            and file_exists(target) and file_sha256(target) == digest):
         return
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(prefix=".manifest-", dir=destination.parent)
-    os.close(descriptor)
-    temporary = Path(name)
+    pending = scratch_root(target) / sibling(destination).name
     try:
-        temporary.write_bytes(encoded)
-        replace_with_retry(temporary, destination)
+        write_atomic(pending, encoded)
+        publish_files([(source, target), (pending, destination)], checksums={source: digest})
     finally:
-        temporary.unlink(missing_ok=True)
+        cleanup(pending)
 
 
 @contextmanager
-def _publication_lock(root: Path, check_cancelled):
-    """Serialize writers sharing a version, including writers on another SMB client."""
-    with (root / "publish.lock").open("a+b") as lock:
-        if os.name == "nt":
-            import msvcrt
+def _publication_lock(root: Path) -> Iterator[None]:
+    """Serialize writers across SMB clients. Reopen stale handles on acquisition failure."""
+    path = root / "publish.lock"
 
-            def acquire():
+    def acquire() -> BinaryIO:
+        lock = native_path(path).open("a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
                 lock.seek(0)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
+            else:
+                import fcntl
 
-            def acquire():
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        while True:
-            if check_cancelled is not None:
-                check_cancelled()
-            try:
-                acquire()
-                break
-            except OSError as exc:
-                if exc.errno not in (errno.EAGAIN, errno.EACCES):
-                    raise
-                time.sleep(0.1)
-        yield  # Closing the descriptor releases the lock, also after a process exit.
-
-
-def publish_files(copies: list[tuple[Path, Path]], *, check_cancelled=None, checksums=None, on_locked=None) -> None:
-    """Stage the whole revision and roll back earlier replacements on a write failure."""
-    if not copies:
-        return
-    if len(copies) == 1 and not checksums and on_locked is None:
-        copy_atomic(*copies[0])
-        return
-    with ExitStack() as cleanup:
-        root = scratch_root(copies[0][1])
-        cleanup.enter_context(_publication_lock(root, check_cancelled))
-        folders: dict[Path, Path] = {}
-        staged = []
-        for index, (source, target) in enumerate(copies):
-            if check_cancelled is not None:
-                check_cancelled()
-            parent = target.parent
-            if parent not in folders:
-                parent.mkdir(parents=True, exist_ok=True)
-                folders[parent] = Path(cleanup.enter_context(
-                    tempfile.TemporaryDirectory(prefix=".publish-", dir=scratch_root(target))
-                ))
-            folder = folders[parent]
-            incoming = folder / f"{index}.new"
-            retry_share_io(shutil.copyfile, source, incoming)
-            if checksums and source in checksums and retry_share_io(file_sha256, incoming) != checksums[source]:
-                raise OSError(f"Checksum mismatch while publishing {target}")
-            backup = None
-            if target.is_file():
-                backup = folder / f"{index}.old"
-                try:
-                    os.link(target, backup)
-                except OSError:
-                    shutil.copy2(target, backup)
-            staged.append((incoming, target, backup))
-        applied = []
-        try:
-            if check_cancelled is not None:
-                check_cancelled()
-            for incoming, target, backup in staged:
-                try:
-                    replace_with_retry(incoming, target)
-                except PermissionError:
-                    if on_locked is None:
-                        raise
-                    on_locked(target)
-                    replace_with_retry(incoming, target, attempts=100)
-                applied.append((target, backup))
+            return lock
         except BaseException:
-            for target, backup in reversed(applied):
-                if backup is None:
-                    target.unlink(missing_ok=True)
-                else:
-                    replace_with_retry(backup, target)
+            lock.close()
             raise
 
-
-def copy_atomic(source: Path, destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(prefix=".cache-", suffix=destination.suffix,
-                                       dir=destination.parent)
-    os.close(descriptor)
-    temporary = Path(name)
+    lock = retry_share_io(acquire, action="lock publication", path=path, attempts=300,
+                          lock_error=lambda exc: getattr(exc, "winerror", None) is None
+                          and exc.errno in (errno.EAGAIN, errno.EACCES))
     try:
-        shutil.copyfile(source, temporary)
-        replace_with_retry(temporary, destination)
+        yield
     finally:
-        temporary.unlink(missing_ok=True)
+        try:
+            lock.close()
+        except OSError:
+            _LOG.warning("Could not close publication lock at %s", path, exc_info=True)
+
+
+@dataclass
+class _Change:
+    incoming: Path
+    target: Path
+    digest: str
+    backup: Path | None = None
+    original: str | None = None
+    committed: bool = False
+
+
+def _backup(change: _Change) -> None:
+    target = change.target
+    if not file_exists(target):
+        return
+    change.original = file_sha256(target)
+    backup = sibling(target)
+    change.backup = backup
+
+    def link() -> bool:
+        try:
+            os.link(native_path(target), backup)
+        except FileExistsError:
+            # Acknowledgement lost. Never truncate what could be a hard link.
+            if file_sha256(backup) != change.original:
+                raise
+        except OSError as exc:
+            if transient_error(exc) or getattr(exc, "winerror", None) in (32, 33):
+                raise
+            return False  # Not every share allows hard links.
+        return True
+
+    if not retry_share_io(link, action="back up", path=target):
+        # A previous link could have succeeded before the connection dropped.
+        if file_exists(backup):
+            if file_sha256(backup) != change.original:
+                raise OSError(f"Could not verify backup of {target}")
+        else:
+            copy_verified(target, backup, change.original, allow_empty=True)
+
+
+def _rollback(applied: list[_Change]) -> None:
+    """Never let cancellation interrupt restoration, or delete an unrestored backup."""
+    with io_context():
+        for change in reversed(applied):
+            try:
+                if change.backup is None:
+                    remove_file(change.target)
+                else:
+                    replace_with_retry(change.backup, change.target, expected=change.original)
+            except OSError as exc:
+                _LOG.exception("Rollback failed for %s. Retained backup %s", change.target, change.backup)
+                change.backup = None
+                if transient_error(exc):
+                    # An offline share cannot be rolled back right now. Preserve
+                    # remaining originals instead of spending a retry budget per frame.
+                    for pending in applied:
+                        if pending.backup:
+                            _LOG.warning("Rollback backup for %s: %s", pending.target, pending.backup)
+                            pending.backup = None
+                    break
+            else:
+                change.backup = None
+
+
+def _commit(staged: list[_Change], on_locked: Callable[[Path], None] | None) -> None:
+    for change in staged:
+        check_io()
+        _backup(change)
+    applied = []
+    try:
+        for change in staged:
+            check_io()
+            try:
+                replace_with_retry(change.incoming, change.target, expected=change.digest,
+                                   attempts=100 if on_locked else 20, on_locked=on_locked)
+            except BaseException:
+                # A failed verification can follow a successful server-side rename.
+                with io_context():
+                    try:
+                        if not file_exists(change.incoming):
+                            applied.append(change)
+                    except OSError:
+                        _LOG.exception("Unconfirmed rename of %s. Retaining %s",
+                                       change.target, change.backup)
+                        change.backup = None
+                raise
+            change.committed = True
+            applied.append(change)
+    except BaseException:
+        _rollback(applied)
+        raise
+
+
+def publish_files(copies: list[tuple[Path, Path]], *,
+                  check_cancelled: Callable[[], None] | None = None,
+                  checksums: dict[Path, str] | None = None,
+                  on_locked: Callable[[Path], None] | None = None) -> None:
+    """Verify all sibling transfers first. Commit the manifest last under the writer lock."""
+    if not copies:
+        return
+    root = work_root(copies[0][1])
+    staged: list[_Change] = []
+    # Inherit the job's progress reporter even when the caller provides its own check.
+    with (io_context(check_cancelled=check_cancelled) if check_cancelled else nullcontext()):
+        check_io()
+        parents = set()
+        try:
+            for source, target in copies:
+                check_io()
+                if target.parent not in parents:
+                    ensure_directory(target.parent)
+                    parents.add(target.parent)
+                digest = (checksums or {}).get(source) or file_sha256(source)
+                change = _Change(sibling(target), target, digest)
+                staged.append(change)
+                copy_verified(source, change.incoming, digest)
+            ensure_directory(root)
+            with _publication_lock(root):
+                _commit(staged, on_locked)
+        finally:
+            # Bound cleanup even for a disconnected share with thousands of frames.
+            for change in staged:
+                if not change.committed and not cleanup(change.incoming):
+                    break
+                if change.backup is not None and not cleanup(change.backup):
+                    break
+
+
+def copy_atomic(source: Path, destination: Path, expected: str | None = None) -> None:
+    if is_windows_share(destination) and file_exists(destination):
+        publish_files([(source, destination)], checksums={source: expected} if expected else None)
+        return
+    ensure_directory(destination.parent)
+    temporary = sibling(destination)
+    try:
+        digest = copy_verified(source, temporary, expected)
+        check_io()
+        replace_with_retry(temporary, destination, expected=digest)
+    except BaseException:
+        cleanup(temporary)
+        raise
+
+
+@contextmanager
+def local_input(path: Path, expected: str | None = None) -> Iterator[Path]:
+    """Isolate native image libraries which often swallow the underlying WinError."""
+    if not is_windows_share(path):
+        yield path
+        return
+    with temporary_directory(local_temp(), ".kyven-read-") as work:
+        source = work / path.name
+        copy_verified(path, source, expected)
+        yield source
+
+
+@contextmanager
+def encoded_output(path: Path) -> Iterator[Path]:
+    """Preserve the codec suffix, then commit only a completed encoding."""
+    remote = is_windows_share(path)
+    parent = local_temp() if remote else path.parent
+    ensure_directory(parent)
+    temporary = parent / (sibling(path).stem + path.suffix)
+    try:
+        yield temporary
+        if not retry_share_io(temporary.stat).st_size:
+            raise OSError(f"Encoder returned an empty file for {path}")
+        if remote:
+            copy_atomic(temporary, path)
+        else:
+            replace_with_retry(temporary, path)
+    finally:
+        cleanup(temporary)

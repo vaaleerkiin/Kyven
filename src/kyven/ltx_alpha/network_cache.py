@@ -1,62 +1,100 @@
-"""Publish verified Alpha Gen frames to a Windows file share."""
+"""Network boundaries for LTX inputs and immutable API generations."""
 from __future__ import annotations
 
-import shutil
-from contextlib import suppress
+import logging
+from dataclasses import replace
 from pathlib import Path
 
-from kyven.atomic_io import replace_with_retry, retry_share_io
+from kyven.atomic_io import (
+    cleanup,
+    copy_verified,
+    ensure_directory,
+    error_detail,
+    file_exists,
+    is_windows_share,
+    retry_share_io,
+    transient_error,
+    write_atomic,
+)
+from kyven.cache_layout import copy_atomic, copy_if_changed
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
-from kyven.hashing import file_sha256
+from kyven.ltx_alpha.request import AlphaRequest
 
 
-def _cache_error(root: Path, exc: OSError) -> KyvenError:
-    return KyvenError(ErrorCode.OUTPUT_FAILED, f"Could not write the network cache at {root}.",
-                      str(exc), True, "Check the SMB connection and Kyven Server's write access, then retry.")
+def cache_error(root: Path, exc: OSError) -> KyvenError:
+    return KyvenError(ErrorCode.OUTPUT_FAILED, f"Could not publish the sequence at {root}.",
+                      error_detail(exc), True,
+                      "Check the cache connection, free space and write access. Retry the same range.")
 
 
 def prepare_share(root: Path) -> None:
     try:
-        retry_share_io(root.mkdir, parents=True, exist_ok=True)
+        ensure_directory(root)
     except OSError as exc:
-        raise _cache_error(root, exc) from exc
+        raise cache_error(root, exc) from exc
 
 
-def _commit_manifest(pending: Path, current: Path, manifest: str) -> None:
-    try:
-        replace_with_retry(pending, current)
-    except FileNotFoundError:
-        # A previous attempt may have completed before the SMB response was lost.
-        if current.read_text(encoding="utf-8") != manifest:
-            raise
+def snapshot(request: AlphaRequest, work: Path, hashes: list[str], token: CancellationToken) -> AlphaRequest:
+    """Give native decoders and worker processes stable, byte-identical SMB inputs."""
+    offset = 0
+    updates = {}
+    for field in ("source_pattern", "mask_pattern"):
+        pattern = getattr(request, field)
+        if pattern is None or offset == len(hashes):
+            break
+        if is_windows_share(pattern):
+            local = work / (field + ".%04d" + pattern.suffix)
+            updates[field] = local
+            for number, source in enumerate(request.sources(pattern), request.first_frame):
+                token.raise_if_cancelled()
+                copy_verified(source, Path(str(local) % number), hashes[offset])
+                offset += 1
+        else:
+            offset += request.last_frame - request.first_frame + 1
+    return replace(request, **updates) if updates else request
 
 
 def publish_frames(stage: Path, destination: Path, patterns: list[str], first: int, hashes: list[str],
                    manifest: str, token: CancellationToken) -> None:
+    """Only current.json exposes this new UUID directory. Never reuse an old generation."""
     root = destination.parent
-    pending = root / f".current-{destination.name}.tmp"
-    committing = False
+    created = committing = uncertain = False
     try:
-        retry_share_io(destination.mkdir, exist_ok=True)
+        # A fresh UUID directory is private until current.json has been committed.
+        # An empty directory after a lost acknowledgement is safe to continue.
+        def create() -> None:
+            nonlocal uncertain
+            try:
+                destination.mkdir()
+            except FileExistsError:
+                if not uncertain or any(destination.iterdir()):
+                    raise
+            except OSError as exc:
+                uncertain = transient_error(exc)
+                raise
+
+        retry_share_io(create, action="create generation", path=destination)
+        created = True
         for index, digest in enumerate(hashes):
             token.raise_if_cancelled()
             offset, channel = divmod(index, len(patterns))
             name = patterns[channel] % (first + offset)
-            target = destination / name
-            retry_share_io(shutil.copyfile, stage / name, target)
-            if retry_share_io(file_sha256, target) != digest:
-                raise OSError(f"Checksum mismatch after copying {target}")
-        retry_share_io(pending.write_text, manifest, encoding="utf-8")
+            copy_atomic(stage / name, destination / name, digest)
         token.raise_if_cancelled()
-        # A lost acknowledgement can mean the server already committed the rename.
-        # Keep the verified version once we attempt to make it visible to readers.
         committing = True
-        retry_share_io(_commit_manifest, pending, root / "current.json", manifest)
+        write_atomic(root / "current.json", manifest.encode())
     except OSError as exc:
-        raise _cache_error(root, exc) from exc
+        raise cache_error(root, exc) from exc
     finally:
-        if not committing:
-            shutil.rmtree(destination, ignore_errors=True)
-        with suppress(OSError):
-            pending.unlink(missing_ok=True)
+        if created and not committing:
+            cleanup(destination, tree=True)
+
+
+def sync_conditioning(source: Path, target: Path) -> None:
+    """A missing reusable embedding must not invalidate successfully generated frames."""
+    try:
+        if file_exists(source):
+            copy_if_changed(source, target)
+    except OSError:
+        logging.getLogger(__name__).exception("Could not save conditioning at %s", target)
