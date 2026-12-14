@@ -141,6 +141,18 @@ def _configure_mask_controls(node: Any) -> None:
             _place_knob_after(node, name, anchor)
 
 
+def _update_addition_control(node: Any) -> None:
+    if "mage_focus_small_additions" not in node.knobs():
+        return
+    model = _model_id(node)
+    can_add = model == MAGE_PROVIDER_ID or (
+        model == ANYPAINT_PROVIDER_ID and "fill_operation" in node.knobs()
+        and node["fill_operation"].value() in {"Auto", "Add"}
+    )
+    node["mage_focus_small_additions"].setVisible(
+        can_add and not inpaint_node.full_frame_selected(node) and node["crop_mode"].value() == "auto")
+
+
 def _ensure_model_control(node: Any) -> None:
     if "model" not in node.knobs():
         return
@@ -190,8 +202,7 @@ def _ensure_model_control(node: Any) -> None:
     masked = not inpaint_node.full_frame_selected(node)
     node["crop_mode"].setEnabled(masked)
     node["invert_mask"].setEnabled(masked)
-    if "mage_focus_small_additions" in node.knobs():
-        node["mage_focus_small_additions"].setVisible(mage and masked and node["crop_mode"].value() == "auto")
+    _update_addition_control(node)
     if "flux_background_guide" not in node.knobs():
         background = _nuke().Boolean_Knob("flux_background_guide", "Reconstruct Background First")
         node.addKnob(background)
@@ -456,6 +467,7 @@ def _payload(node: Any, *args: Any, frame: int | None = None) -> dict[str, Any]:
         # cached sampling mask may belong to a previous binary provider.
         payload.pop("model_mask", None)
         payload["fill"]["operation"] = str(value("fill_operation", "Auto")).lower()
+        payload["fill"]["focus_small_additions"] = bool(value("mage_focus_small_additions", True))
     elif value("fill_edit_area") == "Full Frame":
         payload["fill"]["mask_mode"] = "full_frame"
         payload["fill"].pop("mage_focus_small_additions", None)
@@ -637,7 +649,8 @@ def knob_changed() -> None:
     if knob == "show_fill_context":
         context.toggle_preview()
         return
-    if knob in {"context_padding", "mage_focus_small_additions", "fill_mage_detail_pass", "fill_edit_area", "prompt"}:
+    if knob in {"context_padding", "mage_focus_small_additions", "fill_mage_detail_pass", "fill_edit_area",
+                "fill_operation", "prompt"}:
         context.request_refresh(node)
     elif knob in context.SETTINGS:
         context.hide_preview(node)
@@ -673,9 +686,8 @@ def knob_changed() -> None:
     masked = not inpaint_node.full_frame_selected(node)
     node["processing_roi"].setVisible(masked and node["crop_mode"].value() == "manual")
     node["context_padding"].setVisible(masked and node["crop_mode"].value() == "auto")
-    if knob == "crop_mode" and "mage_focus_small_additions" in node.knobs():
-        node["mage_focus_small_additions"].setVisible(masked and _model_id(node) == MAGE_PROVIDER_ID
-                                                     and node["crop_mode"].value() == "auto")
+    if knob in {"crop_mode", "fill_operation"}:
+        _update_addition_control(node)
     if knob == "fill_color_mode":
         node["fill_color_match"].setEnabled(node["fill_color_mode"].value() != "Off")
         if "fill_color_radius" in node.knobs():

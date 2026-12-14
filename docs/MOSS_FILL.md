@@ -29,6 +29,12 @@ converts Russian prompts and editing instructions to English captions locally.
 For modifications, include the appearance you want to keep. The masked subject
 is hidden from the reference, so identity and shape can change.
 
+For small objects, select **Add** and keep **Auto Crop Small Additions** on.
+The worker can enlarge the area around the matte to 512 px before generation.
+**Show Model Context** displays that crop. Switch the option off if the object
+needs more surrounding context, or use a manual ROI. The original Roto matte
+still controls the composite at the plate resolution.
+
 ## Mask and cache
 
 The worker receives the original matte after optional inversion. Nonzero alpha
@@ -55,6 +61,9 @@ final composite and preserves Source alpha, extra channels and RGB outside the
 result mask. Full Frame is available on Mage and FLUX. Empty mattes skip generation.
 Frames are generated independently. Existing renders stay on disk when switching
 models. A different operation or provider changes the generation cache key.
+On Windows, Kyven temporarily releases the Nuke Reads for the target frame
+when restoring a cached version or writing a result. The previous patch stays
+visible during sampling. Reads reconnect when the job finishes or is cancelled.
 
 ## Local installation and memory
 

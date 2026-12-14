@@ -113,6 +113,15 @@ reference attention, both adapter precisions and restoration of known latents.
 Run `python -m pytest tests/test_anypaint.py tests/test_generative_fill.py -q`.
 The Nuke tests below also check retired model migration and input alignment.
 
+With Nuke and MOSS installed, set `KYVEN_NUKE_EXECUTABLE` to the Nuke executable
+and `KYVEN_TEST_ANYPAINT=1`. Run
+`python -m pytest tests/test_nuke_runtime.py -k anypaint -q` for a real
+promptless removal. Nuke exports the street plate and matte, the CLI runs
+AnyPaint, and Nuke loads the result and compares protected samples and Source
+alpha. The regular Nuke test checks the preset without running the model. On
+Windows it also checks that open patch files can be replaced and that Read
+paths are restored after an interruption.
+
 Native Mage postprocessing checks use synthetic raw/matched cached patches and
 verify independent Lab luminance/chroma control, exact outside-mask float Source,
 Source alpha, signed grow/erode, ordinary Gaussian Blur and mask preview, unchanged

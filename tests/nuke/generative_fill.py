@@ -41,6 +41,8 @@ try:
           and not node["thinking_steps"].visible() and not node["fill_mage_detail_pass"].visible())
     check("Only MOSS, Mage and FLUX are active", tuple(node["model"].values()) == fill.MODEL_LABELS
           and len(fill.MODEL_IDS) == 3)
+    check("AnyPaint Auto shows the shared small addition control",
+          node["mage_focus_small_additions"].visible() and node["mage_focus_small_additions"].value())
     node["model"].setValue(fill.MODEL_LABELS[1])
     focus = node["mage_focus_small_additions"]
     check("Mage Auto enables the small addition crop by default", focus.visible() and focus.value())
@@ -70,6 +72,7 @@ try:
           sampling.sample("red", 3.5, 6.5) == .75 and sampling.sample("red", 12.5, 6.5) == .25)
     node["fill_operation"].setValue("Remove")
     check("AnyPaint permits promptless removal", not fill._needs_prompt(node))
+    check("Remove hides small addition cropping", not focus.visible())
     paths = [destination.with_name(f"{name}.png") for name in
              ("source", "mask", "model-mask", "out", "processed", "patch")]
     payload = fill._payload(node, source, *paths, "alpha")
@@ -77,6 +80,13 @@ try:
           payload["model_id"] == fill.ANYPAINT_PROVIDER_ID and payload["fill"]["operation"] == "remove"
           and payload["mask"] == str(paths[1]) and "model_mask" not in payload
           and payload["fill"]["mask_mode"] == "alpha" and payload["invert_mask"])
+    node["fill_operation"].setValue("Add")
+    check("AnyPaint Add supports small object crops",
+          focus.visible() and fill._payload(node, source, *paths, "alpha")["fill"]["focus_small_additions"])
+    focus.setValue(False)
+    check("AnyPaint Add can use full context padding",
+          not fill._payload(node, source, *paths, "alpha")["fill"]["focus_small_additions"])
+    focus.setValue(True)
     node["fill_operation"].setValue("Modify")
     check("AnyPaint requires a modification prompt", fill._needs_prompt(node))
     node.setInput(0, None)

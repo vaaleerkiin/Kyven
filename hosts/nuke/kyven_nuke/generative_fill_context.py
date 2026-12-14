@@ -17,7 +17,7 @@ from kyven_nuke.node import (
     _set_status,
 )
 
-SETTINGS = ("inputChange", "model", "profile", "fill_edit_area", "crop_mode", "processing_roi", "context_padding",
+SETTINGS = ("inputChange", "model", "profile", "fill_edit_area", "fill_operation", "crop_mode", "processing_roi", "context_padding",
             "invert_mask", "mask_grow", "mask_threshold", "fill_mask_overlap", "fill_expand_sampling", "working_size",
             "working_resolution", "mage_focus_small_additions", "fill_mage_detail_pass", "in_colorspace", "prompt")
 
@@ -53,11 +53,11 @@ def ensure_controls(node: Any) -> None:
     if "mage_focus_small_additions" not in node.knobs():
         focus = nuke.Boolean_Knob("mage_focus_small_additions", "Auto Crop Small Additions")
         focus.setValue(True)
-        focus.setTooltip("For an explicit addition with a small mask, give Mage a closer view of the "
-                         "surrounding plate. Turn off to use all of Context Padding.")
         node.addKnob(focus)
         focus.setFlag(nuke.STARTLINE)
         _place_knob_after(node, "mage_focus_small_additions", "context_padding")
+    node["mage_focus_small_additions"].setTooltip(
+        "Give the model a closer view when adding a small object. Turn off to use all of Context Padding.")
 
 
 def ensure_graph(nuke: Any) -> None:

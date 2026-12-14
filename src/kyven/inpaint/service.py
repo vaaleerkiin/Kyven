@@ -464,7 +464,11 @@ class InpaintService:
             ) from exc
 
     def _run(self, request: InpaintRequest, token: CancellationToken) -> InpaintResult:
-        from kyven.generative_fill.models import NATIVE_FILL_PROVIDERS
+        from kyven.generative_fill.models import (
+            ANYPAINT_PROVIDER_ID,
+            MAGE_PROVIDER_ID,
+            NATIVE_FILL_PROVIDERS,
+        )
 
         request.validate()
         token.raise_if_cancelled()
@@ -517,8 +521,10 @@ class InpaintService:
             source_crop.save(crop_source_path)
             Image.fromarray(inference_mask, mode="L").save(crop_mask_path)
             cropped = replace(request, source=crop_source_path, mask=crop_mask_path, roi=None, crop_mode="full")
-            if strict_mask and request.fill.mage_focus_small_additions:
-                # The worker sees only this crop. Enable upsampling only if Auto actually focused it.
+            # Only enlarge the crop if Auto actually focused a small addition.
+            if strict_mask and request.provider_id == ANYPAINT_PROVIDER_ID:
+                cropped = replace(cropped, fill=replace(request.fill, focus_small_additions=focused))
+            elif strict_mask and request.fill.mage_focus_small_additions:
                 cropped = replace(cropped, fill=replace(request.fill, mage_focus_small_additions=focused))
             prediction = provider.predict(cropped, token)
         predicted = np.asarray(prediction.rgb)
@@ -553,7 +559,8 @@ class InpaintService:
                     predicted, original_crop, merge_crop_pixels, boundary_mask,
                 )
                 color_matching["local_boundary"] = local_boundary
-                if request.provider_id not in NATIVE_FILL_PROVIDERS:
+                # Anchor the inward removal seam before either Nuke color option.
+                if request.provider_id != MAGE_PROVIDER_ID:
                     predicted, seamless = stitch_removal_edge(predicted, original_crop, merge_crop_pixels)
                     if seamless["applied"]:
                         raw_prediction, _ = stitch_removal_edge(raw_prediction, original_crop, merge_crop_pixels)

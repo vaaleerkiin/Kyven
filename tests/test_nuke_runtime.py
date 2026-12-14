@@ -106,6 +106,26 @@ def test_real_nuke_generative_fill_mask_cache_and_reopen(tmp_path):
     assert payload.get('ok'), json.dumps(payload, indent=2) + result.stderr
 
 
+def test_real_nuke_anypaint_preset_and_optional_render(tmp_path):
+    executable = os.environ.get("KYVEN_NUKE_EXECUTABLE")
+    if not executable:
+        pytest.skip("Set KYVEN_NUKE_EXECUTABLE for licensed Nuke integration checks")
+    report = tmp_path / "moss.json"
+    script = Path(__file__).parent / "nuke/moss_fill.py"
+    render = os.environ.get("KYVEN_TEST_ANYPAINT") == "1"
+    result = subprocess.run(
+        [executable, "--nukex", "-i", "-t", str(script)],
+        env={**os.environ, "KYVEN_MOSS_NUKE_REPORT": str(report)},
+        capture_output=True, text=True, errors="replace", timeout=2000 if render else 90, check=False,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
+    assert result.returncode == 0 and report.is_file(), result.stdout + result.stderr
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data.get("ok"), data
+    if render:
+        assert data["metadata"]["sampling_mask"] == "nonzero_alpha" and (tmp_path / "result.png").is_file()
+
+
 def test_real_nuke_mage_live_color_edges_resolution_and_reopen(tmp_path):
     executable = os.environ.get('KYVEN_NUKE_EXECUTABLE')
     if not executable:

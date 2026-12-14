@@ -175,6 +175,7 @@ Inputs: `0` Mask, `1` Source.
 | **Match Chroma** (`fill_match_chroma`) | 1.0 | 0 preserves the generated value; 1 applies the fitted Lab match. Updates cached pixels in Nuke without generation. |
 | **Crop Mode** (`crop_mode`) | auto | Auto finds the useful mask area and adds Context Padding. Manual uses your Manual ROI rectangle. Full processes the entire source. A tighter crop can save work, but keep enough surrounding image for the model. Choices: auto; manual; full. |
 | **Context Padding (px)** (`context_padding`) | 256.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
+| **Auto Crop Small Additions** (`mage_focus_small_additions`) | True | Give the model a closer view when adding a small object. Turn off to use all of Context Padding. |
 | **Show Model Context** (`show_fill_context`) | False | Show the model crop in the Viewer. Green outlines context and orange outlines local detail. |
 | **Reset ROI to Source** (`reset_roi`) | Action | Resets the manual processing rectangle to the full Source image. Use if the crop is misplaced or too small. |
 | **Frame Scope** (`input_cache_scope`) | Current Frame | Current Frame is the default: only the current-frame action is shown. Select Frame Range explicitly to reveal range processing and range bounds. Cache Frames and Refresh Frames use the same scope. Choices: Current Frame; Frame Range. |
@@ -239,7 +240,7 @@ Inputs: `0` Mask, `1` Source.
 | **Match Chroma** (`fill_match_chroma`) | 1.0 | 0 preserves the generated value; 1 applies the fitted Lab match. Updates cached pixels in Nuke without generation. |
 | **Crop Mode** (`crop_mode`) | auto | Auto finds the useful mask area and adds Context Padding. Manual uses your Manual ROI rectangle. Full processes the entire source. A tighter crop can save work, but keep enough surrounding image for the model. Choices: auto; manual; full. |
 | **Context Padding (px)** (`context_padding`) | 256.0 | Extra source pixels around the mask bounds in Auto crop. Increase it when the model needs more surrounding detail. |
-| **Auto Crop Small Additions** (`mage_focus_small_additions`) | True | For an explicit addition with a small mask, give Mage a closer view of the surrounding plate. Turn off to use all of Context Padding. |
+| **Auto Crop Small Additions** (`mage_focus_small_additions`) | True | Give the model a closer view when adding a small object. Turn off to use all of Context Padding. |
 | **Show Model Context** (`show_fill_context`) | False | Show the model crop in the Viewer. Green outlines context and orange outlines local detail. |
 | **Auto High-Res Detail Pass** (`fill_mage_detail_pass`) | True | Broad removals use a 768 px draft and a detail pass above 1024 px for Mage or above 768 px for FLUX. Other edits use the selected size directly. If refinement runs out of memory, Retry Smaller keeps the draft. |
 | **Detail Strength** (`fill_mage_detail_strength`) | 0.35 | Controls how strongly Mage can change the draft in the second pass. Lower values hold the draft more closely. |

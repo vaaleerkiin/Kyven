@@ -326,7 +326,10 @@ class Runtime:
             mask = matte.convert("L")
         low_memory = payload.get("low_memory", False)
         maximum = min(512 if low_memory else 1024, settings["working_size"])
-        attempts = list(fill_canvases(source.size, maximum, settings["oom_retry"]))
+        attempts = list(fill_canvases(
+            source.size, maximum, settings["oom_retry"],
+            focused_addition=operation == "add" and settings.get("focus_small_additions", False),
+        ))
         try:
             caption, text = self.encode_text(settings, operation)
         finally:

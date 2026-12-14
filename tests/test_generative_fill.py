@@ -358,6 +358,33 @@ def test_context_preview_uses_generation_region_without_loading_model(case):
     assert list(provider.calls[0][1].shape[::-1]) == preview["content_size"]
 
 
+@pytest.mark.parametrize(("operation", "prompt"), [
+    ("auto", "Добавь медную табличку"), ("add", "A small copper plaque on a brick wall."),
+])
+def test_anypaint_focus_uses_the_same_roto_for_preview_and_generation(case, operation, prompt):
+    source, _, request, provider, registry = case
+    registry.register(ANYPAINT_PROVIDER_ID, lambda: provider)
+    matte = np.zeros(source.shape[:2], np.uint8)
+    matte[25:37, 46:58] = 128
+    matte[37, 58] = 1
+    Image.fromarray(matte).save(request.mask)
+    settings = FillSettings.from_payload({"operation": operation, "prompt": prompt}, provider_id=ANYPAINT_PROVIDER_ID)
+    request = replace(request, provider_id=ANYPAINT_PROVIDER_ID, fill=settings, context_padding=256)
+    preview = preview_fill_context(request)
+    assert preview["focused_addition"] and preview["working_size"] == [512, 512]
+    result = InpaintService(registry).run(request)
+    roi = result.metadata["processing_roi"]
+    assert roi == preview["processing_roi"] and roi["width"] == roi["height"] == 64
+    cropped, selection = provider.calls[0]
+    assert cropped.fill.focus_small_additions
+    np.testing.assert_array_equal(selection, matte[roi["y0"]:roi["y1"], roi["x0"]:roi["x1"]])
+    wide = replace(request, fill=replace(settings, focus_small_additions=False))
+    assert request.canonical() != wide.canonical()
+    assert not preview_fill_context(wide).get("focused_addition")
+    assert not replace(request, fill=replace(settings, operation="modify")).can_focus_addition
+    assert not replace(request, crop_mode="full").can_focus_addition
+
+
 def test_small_addition_uses_real_edge_crop_for_preview_worker_and_native_patches(case, tmp_path):
     source, _, request, provider, registry = case
     registry.register(MAGE_PROVIDER_ID, lambda: provider)
@@ -474,7 +501,8 @@ def test_native_result_mask_controls_reuse_the_same_generation(case, provider_id
         assert wider.canonical() != request.canonical()
 
 
-def test_flux_native_removal_stitches_the_patch_on_the_server(case):
+@pytest.mark.parametrize("model_id", [PROVIDER_ID, ANYPAINT_PROVIDER_ID])
+def test_native_removal_stitches_the_patch_on_the_server(case, model_id):
     source, mask, request, _, registry = case
     mask[15:65, 20:80] = 255
     Image.fromarray(mask).save(request.mask)
@@ -485,8 +513,9 @@ def test_flux_native_removal_stitches_the_patch_on_the_server(case):
             prediction.metadata["edit_operation"] = "remove"
             return prediction
 
-    registry.register(PROVIDER_ID, RemovalProvider)
-    request = replace(request, fill=replace(request.fill, prompt="Remove the object.", native_postprocess=True))
+    registry.register(model_id, RemovalProvider)
+    request = replace(request, provider_id=model_id, fill=FillSettings.from_payload(
+        {"prompt": "Remove the object.", "native_postprocess": True}, provider_id=model_id))
     result = InpaintService(registry).run(request)
     assert result.metadata["seamless_blend"]["applied"]
     assert result.metadata["seamless_blend"]["method"] == "screened-boundary-band"

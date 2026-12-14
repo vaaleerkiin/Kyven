@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kyven_nuke import frame_range
+from kyven_nuke import cache_reads, frame_range
 from kyven_nuke.branding import add_node_branding, title_markup
 from kyven_nuke.client import NukeKyvenClientError
 from kyven_nuke.color_management import configure_ocio, ocio_bridge, project_rgb, set_data_io
@@ -645,6 +647,55 @@ def _prepare_input_export_graph(node: Any) -> None:
     _configure_color_io(node)
 
 
+@contextmanager
+def _writable_fill_outputs(nuke, payload):
+    """Keep the previous patch visible during inference and unlock it for publication."""
+    if os.name != "nt" or not payload.get("fill"):
+        yield lambda job: None
+        return
+
+    def main_thread(function, *args):
+        if nuke.GUI and threading.current_thread() is not threading.main_thread():
+            return nuke.executeInMainThreadWithResult(function, args=args)
+        return function(*args)
+
+    saved = []
+    targets = [Path(payload[key]) for key in ("output", "mask_output", "patch_output") if payload.get(key)]
+    if payload.get("patch_output"):
+        targets.append(Path(payload["patch_output"]).with_suffix(".lab.png"))
+
+    def release():
+        for path in targets:
+            cache_reads.release(nuke, path, saved)
+
+    def restore():
+        if saved:
+            main_thread(cache_reads.restore, saved)
+            saved.clear()
+
+    writable = False
+
+    def update(job):
+        nonlocal writable
+        if job["status"] != "running":
+            return
+        # A cache lookup can restore an archived revision. After a miss the
+        # server won't replace any files until the final processing stage.
+        progress = float(job.get("progress") or 0)
+        publishing = 0 < progress < 0.12 or progress >= 0.9
+        if publishing != writable:
+            writable = publishing
+            if publishing:
+                main_thread(release)
+            else:
+                restore()
+
+    try:
+        yield update
+    finally:
+        restore()
+
+
 def process_current_frame_for_node(
     node: Any,
     live: bool = False,
@@ -728,34 +779,36 @@ def process_current_frame_for_node(
             _nuke().executeInMainThread(_set_node_job_id, args=(node_name, job_id))
             started = time.monotonic()
             last_contact = time.monotonic()
-            while True:
-                try:
-                    job = client.job(job_id)
-                    last_contact = time.monotonic()
-                except NukeKyvenClientError:
-                    if time.monotonic() - last_contact > 120.0:
-                        raise
+            with _writable_fill_outputs(nuke, payload) as update_reads:
+                while True:
+                    try:
+                        job = client.job(job_id)
+                        last_contact = time.monotonic()
+                    except NukeKyvenClientError:
+                        if time.monotonic() - last_contact > 120.0:
+                            raise
+                        if show_progress:
+                            _nuke().executeInMainThread(
+                                _update_progress,
+                                args=(node_name, 0, "Server busy; reconnecting..."),
+                            )
+                        time.sleep(0.5)
+                        continue
+                    if job["status"] in ("succeeded", "failed", "cancelled"): break
+                    update_reads(job)
+                    if submit_method != "submit_generative_fill" and time.monotonic() - started > 1800.0:
+                        raise RuntimeError(f"Timed out waiting for {display_name.lower()}.")
+                    progress = float(job.get("progress") or 0.0)
+                    message = str(job.get("progress_message") or "Inpainting")
                     if show_progress:
-                        _nuke().executeInMainThread(
-                            _update_progress,
-                            args=(node_name, 0, "Server busy; reconnecting..."),
+                        _nuke().executeInMainThread(_update_progress, args=(node_name, int(progress * 100), message))
+                        cancelled = _nuke().executeInMainThreadWithResult(
+                            _progress_cancelled,
+                            args=(node_name,),
                         )
-                    time.sleep(0.5)
-                    continue
-                if job["status"] in ("succeeded", "failed", "cancelled"): break
-                if submit_method != "submit_generative_fill" and time.monotonic() - started > 1800.0:
-                    raise RuntimeError(f"Timed out waiting for {display_name.lower()}.")
-                progress = float(job.get("progress") or 0.0)
-                message = str(job.get("progress_message") or "Inpainting")
-                if show_progress:
-                    _nuke().executeInMainThread(_update_progress, args=(node_name, int(progress * 100), message))
-                    cancelled = _nuke().executeInMainThreadWithResult(
-                        _progress_cancelled,
-                        args=(node_name,),
-                    )
-                    if cancelled:
-                        client.cancel(job_id)
-                time.sleep(0.15)
+                        if cancelled:
+                            client.cancel(job_id)
+                    time.sleep(0.15)
             _nuke().executeInMainThread(
                 _apply,
                 args=(node_name, job, output_path, processed_mask_path, patch_path, display_name, job_id),
@@ -874,14 +927,16 @@ def process_frame_range_for_node(
                     break
                 job_id = getattr(client, submit_method)(payload)
                 _nuke().executeInMainThread(_set_node_job_id, args=(node_name, job_id))
-                job = client.wait(
-                    job_id,
-                    timeout_seconds=None if submit_method == "submit_generative_fill" else 600.0,
-                    cancel_requested=lambda: _nuke().executeInMainThreadWithResult(
-                        _progress_cancelled,
-                        args=(node_name,),
-                    ),
-                )
+                with _writable_fill_outputs(nuke, payload) as update_reads:
+                    job = client.wait(
+                        job_id,
+                        progress_callback=update_reads,
+                        timeout_seconds=None if submit_method == "submit_generative_fill" else 600.0,
+                        cancel_requested=lambda: _nuke().executeInMainThreadWithResult(
+                            _progress_cancelled,
+                            args=(node_name,),
+                        ),
+                    )
                 if job["status"] == "cancelled":
                     _nuke().executeInMainThread(
                         _set_status,

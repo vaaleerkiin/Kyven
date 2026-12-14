@@ -134,6 +134,26 @@ def test_removal_guide_only_replaces_selected_context_and_changes_cache(tmp_path
     assert provider.capabilities.provider_version != standalone
 
 
+def test_border_removal_reflects_the_matte_and_crops_the_draft_back(tmp_path, monkeypatch):
+    from kyven.generative_fill import anypaint_provider, background
+
+    source = Image.new("RGB", (192, 210), "red")
+    matte = Image.new("L", source.size)
+    matte.paste(1, (80, 175, 120, 210))
+
+    def estimate(plate, selected, *args):
+        assert plate.size == (192, 274)
+        assert selected[210, 80] and not selected[210, 79]
+        assert not selected[-1].any()
+        return plate, None, None
+
+    monkeypatch.setattr(anypaint_provider, "removal_guide_available", lambda _: True)
+    monkeypatch.setattr(background, "background_guide", estimate)
+    guide = worker.removal_guide(source, matte, tmp_path, tmp_path)
+    assert guide.size == source.size
+    assert worker.removal_guide(source, Image.new("L", source.size, 255), tmp_path, tmp_path) is None
+
+
 def test_caption_handles_empty_removal_and_does_not_discard_background_directions():
     runtime = worker.Runtime.__new__(worker.Runtime)
     assert runtime.caption("", "remove", 42) == worker.EMPTY_BACKGROUND

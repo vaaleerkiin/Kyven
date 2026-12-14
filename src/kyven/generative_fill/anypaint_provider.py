@@ -39,7 +39,7 @@ class MossAnyPaintProvider(KleinLanPaintProvider):
     @property
     def capabilities(self) -> InpaintCapabilities:
         # A change in the available background estimator invalidates old renders.
-        version = "1.1.1+lama" if removal_guide_available(self.models.parent) else "1.1.1"
+        version = "1.2.0+lama" if removal_guide_available(self.models.parent) else "1.2.0"
         return InpaintCapabilities(
             ANYPAINT_PROVIDER_ID, "MOSS AnyPaint INT8", version,
             manifest_checksum(ANYPAINT_PROVIDER_ID), "Apache-2.0 weights, GPL-3.0 standalone worker",

@@ -60,6 +60,7 @@ class FillSettings:
     flux_detail_strength: float = .35
     flux_background_guide: bool = False
     mage_focus_small_additions: bool = False
+    focus_small_additions: bool = True
     mask_mode: str = "binary"
     operation: str = "auto"
 
@@ -102,6 +103,8 @@ class FillSettings:
             _invalid("Mage detail pass must be a boolean.")
         if type(self.mage_focus_small_additions) is not bool:
             _invalid("Mage small addition crop must be a boolean.")
+        if type(self.focus_small_additions) is not bool:
+            _invalid("Auto Crop Small Additions must be a boolean.")
         if self.mask_mode not in ("binary", "alpha", "full_frame"):
             _invalid("Sampling mask must be binary, alpha or full_frame.")
         if type(self.flux_detail_pass) is not bool:
@@ -176,8 +179,15 @@ class GenerativeFillRequest(InpaintRequest):
 
     @property
     def can_focus_addition(self) -> bool:
+        if self.crop_mode != "auto" or self.fill.mask_mode == "full_frame":
+            return False
+        if self.provider_id == ANYPAINT_PROVIDER_ID:
+            return self.fill.focus_small_additions and (
+                self.fill.operation == "add"
+                or (self.fill.operation == "auto" and is_standalone_addition(self.fill.prompt))
+            )
         return (self.fill.mage_focus_small_additions and self.provider_id == MAGE_PROVIDER_ID
-                and self.crop_mode == "auto" and is_standalone_addition(self.fill.prompt))
+                and is_standalone_addition(self.fill.prompt))
 
     def canonical(self) -> dict[str, Any]:
         common = InpaintRequest.canonical(self)
@@ -193,7 +203,9 @@ class GenerativeFillRequest(InpaintRequest):
         elif self.fill.mask_mode == "alpha":
             common.update(mask_grow=0, mask_threshold=0)
             settings["mask_overlap"] = 0
-        if not self.can_focus_addition:
+        if self.provider_id != ANYPAINT_PROVIDER_ID or not self.can_focus_addition:
+            settings.pop("focus_small_additions")
+        if self.provider_id != MAGE_PROVIDER_ID or not self.can_focus_addition:
             settings.pop("mage_focus_small_additions")
         if removal_with_addition(self.fill.prompt):
             common["fill_compound_edit_version"] = 1

@@ -88,10 +88,11 @@ Nuke aligns a smaller mask format to Source coordinates without rescaling it.
 padding. Downsampling keeps single-pixel mask details selected for inference.
 The patch is scaled back to its original position in the full Source format.
 
-Mage enables **Auto Crop Small Additions** in **auto** mode. For an explicit
-addition such as “Add a small key”, it compares the longest side of the
+AnyPaint and Mage enable **Auto Crop Small Additions** in **auto** crop mode.
+Choose **Add** in AnyPaint or start a prompt with “Add a small key” in **Auto**.
+The node compares the longest side of the
 selection with the longest side of the padded crop. At one quarter or less,
-Mage centers a crop about 2.1 times the selection's longest side, keeps at least
+it centers a crop about 2.1 times the selection's longest side, keeps at least
 64 source pixels of scene where available, and shifts the crop inside the image
 at frame edges. Small crops can be enlarged to 512
 model pixels, within the selected Processing Resolution. The artist alpha
@@ -99,7 +100,7 @@ still controls the composite. Turn the option off to give a small object
 more scene context, for example when it needs a distant reflection.
 
 **Show Model Context** outlines the crop on Source in the Nuke Viewer and shows its dimensions,
-the planned model canvas and, for Mage, the reference limit. It outlines a distinct
+the planned model canvas and the AnyPaint or Mage reference limit. It outlines a distinct
 detail crop in orange when one is planned. It uses the same cached
 inputs as Generate and runs without loading a model. Refresh Frames after
 upstream edits, then run the preview again. Turn the checkbox off to restore
@@ -337,8 +338,9 @@ paths, crop/mask settings, a model ID and a `fill` settings object:
 }
 ```
 
-Existing API requests use their original crop. Set `fill.mage_focus_small_additions`
-to `true` for the Nuke Auto Crop Small Additions behavior.
+For Mage set `fill.mage_focus_small_additions` to `true` to enable the smaller crop.
+AnyPaint enables it by default. Set `fill.focus_small_additions` to `false` to
+keep the full padded crop when adding a small object.
 
 Request/API model fallback remains distilled FLUX if no model is specified; it
 does not read Nuke's saved model default. HTTP routes are
