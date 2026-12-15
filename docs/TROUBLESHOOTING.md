@@ -84,6 +84,29 @@ Restart Nuke after installation so it starts the newly installed API revision.
 
 ## Server does not become ready
 
+**Windows exit code 103** with `did not find executable` or `No Python at` means the
+launcher in `.venv` cannot find its underlying Python. A running server can hide
+this problem until the next restart. Pulling code leaves the local environment intact.
+
+After updating Kyven, restart Nuke and click **Start Server**. Accept the repair
+offer to install the base server dependencies and retry startup once. Processing a
+shot will never initiate this installation on its own. If you set
+`KYVEN_PYTHON_EXECUTABLE`, correct that path or remove the override first.
+
+You can also close Nuke and run this command from the affected Kyven folder in PowerShell.
+
+```powershell
+.\install.cmd -RepairServer
+```
+
+The installer saves an unusable environment as `.venv.backup-*` before creating a
+new one. It can download a verified Python and base dependencies. It leaves model
+weights, LTX worker files and cached frames in place. If you also use tools with
+optional packages in the old environment, select those tools in Model Manager and
+use **Install Required Components**. Keep the backup until you have verified your tools.
+
+For other startup problems, check the following.
+
 1. Close Nuke completely and start it again.
 2. Check `D:/Kyven/.runtime/server.log`.
 3. Confirm that `D:/Kyven/.venv/Scripts/python.exe` exists.

@@ -2148,6 +2148,17 @@ def _apply_model_labels(node_name: str, labels: list[str]) -> None:
     node["kyven_status"].setValue("Model list refreshed.")
 
 
+def _confirm_server_repair(nuke, reason: str) -> bool:
+    prompt = (
+        "Repair Kyven Server and start it again?\n\n"
+        "Kyven will back up the broken .venv and install the base server dependencies. "
+        "Internet access may be required. Models and cached frames stay in place. "
+        "Other tools may need their optional components reinstalled in Model Manager.\n\n"
+        f"{reason}"
+    )
+    return bool(nuke.executeInMainThreadWithResult(nuke.ask, args=(prompt,)))
+
+
 def start_server() -> None:
     nuke = _nuke()
     reports = [_server_control_progress(node) for node in nuke.selectedNodes()
@@ -2161,7 +2172,7 @@ def start_server() -> None:
 
     def start() -> None:
         try:
-            ensure_server(progress_callback=report)
+            ensure_server(progress_callback=report, confirm_repair=lambda msg: _confirm_server_repair(nuke, msg))
             report("Kyven Server is ready.")
             nuke.executeInMainThread(nuke.message, args=("Kyven Server is ready.",))
         except ServerStartCancelled as exc:
@@ -2203,7 +2214,7 @@ def start_server_for_node() -> None:
 
     def start() -> None:
         try:
-            ensure_server(progress_callback=report)
+            ensure_server(progress_callback=report, confirm_repair=lambda msg: _confirm_server_repair(nuke, msg))
             report("Kyven Server is ready.")
         except ServerStartCancelled as exc:
             report(str(exc))

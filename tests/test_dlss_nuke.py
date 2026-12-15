@@ -1099,7 +1099,8 @@ def test_idle_node_server_start_reports_progress_and_errors_without_processing(g
         original(value)
     monkeypatch.setattr(group['kyven_status'], 'setValue', status)
     monkeypatch.setattr(adapter.threading, 'Thread', lambda target, **kwargs: SimpleNamespace(start=target))
-    def start(progress_callback):
+    def start(progress_callback, *, confirm_repair):
+        assert callable(confirm_repair)
         progress_callback('Cold start: importing backend')
         if failure:
             raise RuntimeError('backend could not import')
@@ -1124,6 +1125,21 @@ def test_server_status_callback_does_not_update_replacement_node(graph):
     nuke.top[group.fullName()] = replacement
     report('late old server update')
     assert replacement['kyven_status'].value() == 'new node'
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+def test_server_repair_prompt_runs_on_host_thread(graph, monkeypatch, accepted):
+    from kyven_nuke import node as adapter
+
+    nuke, _group = graph
+    ask = Mock(return_value=accepted)
+    dispatch = Mock(side_effect=lambda callback, args: callback(*args))
+    monkeypatch.setattr(nuke, "ask", ask, raising=False)
+    monkeypatch.setattr(nuke, "executeInMainThreadWithResult", dispatch, raising=False)
+    assert adapter._confirm_server_repair(nuke, "Exit code 103") is accepted
+    dispatch.assert_called_once()
+    ask.assert_called_once()
+    assert "Exit code 103" in ask.call_args.args[0]
 
 
 def test_tab_stop_reports_on_selected_idle_node(graph, monkeypatch):

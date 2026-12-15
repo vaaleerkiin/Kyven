@@ -1,4 +1,5 @@
 """Cold starts, retries and cancellation without a real listener or GPU."""
+import os
 import runpy
 import subprocess
 import sys
@@ -122,6 +123,55 @@ def test_parallel_requests_share_one_launch(launch):
         results = list(pool.map(lambda _: runtime.ensure_server(), range(2)))
     assert results == [current, current]
     popen.assert_called_once()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows venv launcher")
+@pytest.mark.parametrize("message", [
+    "did not find executable at 'C:/Python313/python.exe': The system cannot find the file specified.",
+    "No Python at 'C:/Python313/python.exe'",
+])
+def test_missing_base_python_repairs_once_only_after_confirmation(launch, tmp_path, monkeypatch, message):
+    _, current, _, _ = launch
+    monkeypatch.delenv("KYVEN_PYTHON_EXECUTABLE", raising=False)
+    python = tmp_path / ".venv/Scripts/python.exe"
+    monkeypatch.setattr(runtime.config, "python_executable", lambda: python)
+    (tmp_path / "install.ps1").touch()
+    log = tmp_path / "server.log"
+    log.write_text(message)
+    error = runtime._startup_failure(log, 103)
+    assert isinstance(error, runtime.ServerPythonMissing)
+    assert "install.cmd -RepairServer" in str(error) and message in str(error)
+    current.health.side_effect = unavailable
+    start = Mock(side_effect=error)
+    install = Mock()
+    monkeypatch.setattr(runtime, "_launch_server", start)
+    monkeypatch.setattr(runtime, "_run_runtime_installer", install)
+    for confirmation in (None, lambda _: False):
+        with pytest.raises(runtime.ServerPythonMissing):
+            runtime.ensure_server(confirm_repair=confirmation)
+    install.assert_not_called()
+    confirm = Mock(return_value=True)
+    start.side_effect = [error, current]
+    assert runtime.ensure_server(confirm_repair=confirm) is current
+    confirm.assert_called_once_with(error.detail)
+    install.assert_called_once()
+    assert install.call_args.args[0][-2:] == [str(tmp_path / "install.ps1"), "-RepairServer"]
+    start.side_effect = [error, error]
+    with pytest.raises(runtime.ServerPythonMissing):
+        runtime.ensure_server(confirm_repair=confirm)
+    assert install.call_count == confirm.call_count == 2
+
+
+def test_no_environment_repair_for_custom_python_or_other_exit_errors(launch, tmp_path, monkeypatch):
+    log = tmp_path / "server.log"
+    log.write_text("No Python at 'C:/Python313/python.exe'")
+    monkeypatch.setenv("KYVEN_PYTHON_EXECUTABLE", "D:/Custom/python.exe")
+    error = runtime._startup_failure(log, 103)
+    assert not isinstance(error, runtime.ServerPythonMissing)
+    assert "KYVEN_PYTHON_EXECUTABLE" in str(error)
+    assert "exited with code 1." in str(runtime._startup_failure(log, 1))
+    log.write_text("Backend import failed")
+    assert "exited with code 103." in str(runtime._startup_failure(log, 103))
 
 
 def test_stop_also_cancels_a_start_waiting_for_the_start_lock(launch):

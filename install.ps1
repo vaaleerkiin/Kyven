@@ -4,6 +4,8 @@ param(
 
     [string]$PythonExe = "",
 
+    [switch]$RepairServer,
+
     [ValidateSet("auto", "base", "full")]
     [string]$RuntimeProfile = "auto",
 
@@ -216,11 +218,35 @@ function Stop-LocalKyvenLaunchers {
     $Launchers | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
 }
 
+function Save-KyvenEnvironment {
+    # Keep the original in place until a usable bootstrap interpreter is available.
+    # Rename within this checkout. Never follow a junction to another installation.
+    $Directory = Get-Item -LiteralPath $VenvRoot -Force
+    $BackupName = ".venv.backup-" + [guid]::NewGuid().ToString("N")
+    $Backup = [IO.Path]::GetFullPath((Join-Path $KyvenRoot $BackupName))
+    if (-not $Directory.PSIsContainer -or $Directory.FullName -ne $VenvRoot -or
+        $Directory.Parent.FullName -ne $KyvenRoot -or $Directory.Name -ne ".venv" -or
+        ($Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        [IO.Path]::GetDirectoryName($Backup) -ne $KyvenRoot) {
+        throw "Cannot safely back up the Python environment at $VenvRoot"
+    }
+    Rename-Item -LiteralPath $VenvRoot -NewName $BackupName -ErrorAction Stop
+    Write-Host "Previous Python environment saved at $Backup"
+    return $Backup
+}
+
 Write-Host "Kyven portable installer" -ForegroundColor White
 Write-Host "Repository: $KyvenRoot"
 Write-Host "Nothing will be installed outside this repository."
 Write-Host "Nuke init.py will not be modified."
 
+if ($RepairServer) {
+    if ($Model.Count -or $LtxModels -or $RuntimeProfile -eq "full") {
+        throw "Use -RepairServer separately from model or full runtime installation."
+    }
+    $Model = @("none")
+    $RuntimeProfile = "base"
+}
 $SelectedModels = @(Resolve-RequestedModels $Model)
 $Lightweight = $RuntimeProfile -eq "base" -or (
     $RuntimeProfile -eq "auto" -and $SelectedModels.Count -gt 0 -and
@@ -244,23 +270,30 @@ $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $env:PIP_DISABLE_PIP_VERSION_CHECK = "1"
 
-if (-not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
-    Write-Step "Creating the private Python environment"
-    $Bootstrap = Find-BootstrapPython
-    Invoke-Native $Bootstrap.Executable ($Bootstrap.Prefix + @("-m", "venv", $VenvRoot))
-}
-else {
-    Write-Step "Reusing the existing private Python environment"
-}
-
-if (-not (Test-Python $VenvPython @())) {
-    throw "The repository .venv is not a supported Python environment: $VenvPython"
-}
-
 $InstallerPath = $env:PATH
+$Backup = $null
 Push-Location $KyvenRoot
 try {
-    Stop-LocalKyvenLaunchers
+    # A Windows venv launcher still exists when its base python.exe is gone (exit 103).
+    if ((Test-Path -LiteralPath $VenvPython -PathType Leaf) -and (Test-Python $VenvPython @())) {
+        Write-Step "Reusing the existing private Python environment"
+    }
+    else {
+        Write-Step "Preparing a working Python interpreter for Kyven"
+        $Bootstrap = Find-BootstrapPython
+        if (Test-Path -LiteralPath $VenvRoot) {
+            if (-not (Test-Path -LiteralPath (Join-Path $VenvRoot "pyvenv.cfg") -PathType Leaf)) {
+                throw "Unrecognized directory at $VenvRoot. Move it aside before installing Kyven."
+            }
+            $Backup = Save-KyvenEnvironment
+        }
+        Invoke-Native $Bootstrap.Executable ($Bootstrap.Prefix + @("-I", "-m", "venv", $VenvRoot))
+        if (-not (Test-Python $VenvPython @())) {
+            throw "Could not start the new Kyven Python environment: $VenvPython"
+        }
+    }
+
+    if (-not $RepairServer) { Stop-LocalKyvenLaunchers }
 
     Write-Step "Updating packaging tools inside .venv"
     Invoke-Native $VenvPython @("-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel")
@@ -273,7 +306,7 @@ try {
     if ($LtxModels) {
         Write-Step "Preparing LTX $LtxVariant from the local model library"
         Invoke-Native $VenvPython @("-I", $LtxSetup, "--models", $LtxModels, "--models-dir", $ModelsRoot, "--variant", $LtxVariant)
-    } else {
+    } elseif (-not $RepairServer) {
         Invoke-Native $VenvPython @("-I", $LtxSetup, "--if-installed", "--models-dir", $ModelsRoot)
     }
 
@@ -310,7 +343,8 @@ try {
     # Match the external server's DLL search path once dependency installation is complete.
     $env:PATH = "$VenvRoot\Scripts;$env:SystemRoot\System32;$env:SystemRoot"
     if ($Lightweight) {
-        Invoke-Native $VenvPython @("-I", "-c", "import numpy, PIL, onnxruntime, cv2, OpenEXR; from scipy.sparse.linalg import splu; import kyven.server.app; print('Kyven lightweight base ready')")
+        # A PowerShell child launched by Nuke also inherits its Win32 DLL directory.
+        Invoke-Native $VenvPython @("-I", "-c", "from kyven.server.bootstrap import reset_inherited_dll_directory; reset_inherited_dll_directory(); import numpy, PIL, onnxruntime, cv2, OpenEXR; from scipy.sparse.linalg import splu; import kyven.server.app; print('Kyven lightweight base ready')")
     }
     else {
       Invoke-Native $VenvPython @(
@@ -321,9 +355,24 @@ try {
     if (-not $Lightweight) {
         Invoke-Native $VenvPython @("-m", "pip", "check")
     }
-    Invoke-Native $VenvPython @(
-        "-m", "kyven.cli", "models", "list", "--models-dir", $ModelsRoot
-    )
+    if ($RepairServer) {
+        Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "src\kyven\server\bootstrap.py"), "serve", "--help")
+        Write-Step "Kyven Server environment verified. Restart Nuke and click Start Server."
+        return
+    }
+    Invoke-Native $VenvPython @("-m", "kyven.cli", "models", "list", "--models-dir", $ModelsRoot)
+}
+catch {
+    if ($Backup) {
+        if (Test-Path -LiteralPath $VenvRoot) { Save-KyvenEnvironment | Out-Null }
+        if ([IO.Path]::GetDirectoryName($Backup) -ne $KyvenRoot -or
+            (Get-Item -LiteralPath $Backup -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Could not safely restore $Backup"
+        }
+        Rename-Item -LiteralPath $Backup -NewName ".venv" -ErrorAction Stop
+        Write-Warning "Installation failed. Restored the original .venv."
+    }
+    throw
 }
 finally {
     $env:PATH = $InstallerPath

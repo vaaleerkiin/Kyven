@@ -40,6 +40,17 @@ class ServerStartCancelled(RuntimeError):
     """The artist stopped the server while this start was running or queued."""
 
 
+class ServerPythonMissing(RuntimeError):
+    """A managed Windows venv launcher cannot find its underlying Python."""
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(
+            "Kyven's Python is missing. Click Start Server to repair it or run "
+            f"install.cmd -RepairServer in {config.root()}. {detail}"
+        )
+
+
 def _runtime_probe(runtime_id: str) -> str:
     if runtime_id == "base":
         return ("from kyven.server.bootstrap import reset_inherited_dll_directory; "
@@ -85,7 +96,7 @@ def _runtime_install_command(runtime_id: str, executable: Path) -> list[str]:
         return [str(executable), str(config.root() / "scripts/setup_mage_fill.py")]
     if runtime_id == "moss-fill":
         return [str(executable), str(config.root() / "scripts/setup_moss_fill.py")]
-    if runtime_id in {"core", "base"}:
+    if runtime_id in {"core", "base", "server-repair"}:
         if os.name != "nt":
             raise RuntimeError("Automatic base runtime installation currently supports Windows only.")
         managed = config.root() / ".venv/Scripts/python.exe"
@@ -93,7 +104,10 @@ def _runtime_install_command(runtime_id: str, executable: Path) -> list[str]:
             raise RuntimeError("Automatic setup manages the repository .venv. Remove the KYVEN_PYTHON_EXECUTABLE override before installing it.")
         shell = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         command = [str(shell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                   str(config.root() / "install.ps1"), "-Model", "none"]
+                   str(config.root() / "install.ps1")]
+        if runtime_id == "server-repair":
+            return command + ["-RepairServer"]
+        command += ["-Model", "none"]
         return command + (["-RuntimeProfile", "base"] if runtime_id == "base" else [])
     if runtime_id == "generative-fill":
         return [str(executable), str(config.root() / "scripts/setup_generative_fill.py")]
@@ -321,7 +335,35 @@ def _startup_failure(log_path: Path, return_code: int) -> RuntimeError:
         detail = log_path.read_text(encoding="utf-8", errors="replace")[-4000:].strip()
     except OSError:
         detail = "Server log could not be read."
+    if return_code == 103 and any(marker in detail.lower() for marker in (
+        "did not find executable", "no python at",
+    )):
+        return _missing_python(f"Exit code 103. {detail}")
     return RuntimeError(f"Kyven server exited with code {return_code}. {detail}")
+
+
+def _missing_python(detail: str) -> RuntimeError:
+    if os.environ.get("KYVEN_PYTHON_EXECUTABLE"):
+        return RuntimeError(f"Check or remove KYVEN_PYTHON_EXECUTABLE. {detail}")
+    if (os.name == "nt" and config.python_executable() == config.root() / ".venv/Scripts/python.exe"
+            and (config.root() / "install.ps1").is_file()):
+        return ServerPythonMissing(detail)
+    return RuntimeError(detail)
+
+
+def _repair_server(progress_callback, cancelled: threading.Event) -> None:
+    command = _runtime_install_command("server-repair", config.python_executable())
+    if not _runtime_install_lock.acquire(blocking=False):
+        raise RuntimeError("Wait for the current Kyven installation to finish, then click Start Server.")
+    try:
+        _update_server_state("starting", "Repairing Kyven Server's Python environment...")
+        _report_progress(progress_callback, "Repairing Kyven Server's Python environment...")
+        _cancel_install(cancelled.is_set)
+        _run_runtime_installer(command, progress_callback, cancelled.is_set)
+    except RuntimeInstallCancelled as exc:
+        raise ServerStartCancelled("Kyven Server repair cancelled.") from exc
+    finally:
+        _runtime_install_lock.release()
 
 
 def _server_entrypoint(executable: Path) -> list[str]:
@@ -481,7 +523,7 @@ def _launch_server(timeout_seconds: float, progress_callback, cancelled: threadi
     _unload_legacy_servers()
     executable = config.python_executable()
     if not executable.is_file():
-        raise RuntimeError(f"Kyven Python executable was not found: {executable}")
+        raise _missing_python(f"Kyven Python executable was not found: {executable}")
     log_path = config.runtime_dir() / "server.log"
     config.runtime_dir().mkdir(parents=True, exist_ok=True)
     if cancelled.is_set():
@@ -534,7 +576,8 @@ def _launch_server(timeout_seconds: float, progress_callback, cancelled: threadi
         raise
 
 
-def ensure_server(timeout_seconds: float = 120.0, progress_callback=None) -> NukeKyvenClient:
+def ensure_server(timeout_seconds: float = 120.0, progress_callback=None, *,
+                  confirm_repair=None) -> NukeKyvenClient:
     """Serialize starts/restarts, report progress, and clean up failed child processes."""
     global _startup_cancel
     with _server_state_lock:
@@ -571,7 +614,15 @@ def ensure_server(timeout_seconds: float = 120.0, progress_callback=None) -> Nuk
                 raise ServerStartCancelled("Kyven Server startup cancelled.")
             _startup_cancel = cancellation
         try:
-            return _launch_server(timeout_seconds, progress_callback, cancellation)
+            try:
+                return _launch_server(timeout_seconds, progress_callback, cancellation)
+            except ServerPythonMissing as exc:
+                # Only the explicit Start Server actions can offer a repair.
+                # Never install software from a background job or loop on failure.
+                if confirm_repair is None or not confirm_repair(exc.detail):
+                    raise
+                _repair_server(progress_callback, cancellation)
+                return _launch_server(timeout_seconds, progress_callback, cancellation)
         except Exception as exc:
             status = "stopped" if cancellation.is_set() else "failed"
             _update_server_state(status, str(exc))

@@ -3,7 +3,9 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -11,6 +13,39 @@ import pytest
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows Python bootstrap")
 ROOT = Path(__file__).parents[1]
+
+
+def test_missing_base_interpreter_is_replaced_and_failed_install_rolls_back(tmp_path):
+    root = tmp_path / "Kyven with spaces"
+    (root / "scripts").mkdir(parents=True)
+    (root / "requirements").mkdir()
+    for file in ("install.ps1", "scripts/bootstrap_python.ps1", "requirements/runtime-cu128.txt"):
+        shutil.copyfile(ROOT / file, root / file)
+    venv = root / ".venv"
+    subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", venv], check=True, timeout=30)
+    cfg = venv / "pyvenv.cfg"
+    cfg.write_text(f"home = {root / 'removed-Python313'}\nversion = 3.13.4\n", encoding="utf-8")
+    original = cfg.read_bytes()
+    broken = subprocess.run([venv / "Scripts/python.exe", "-I", "-V"], capture_output=True,
+                            timeout=10, check=False)
+    assert broken.returncode == 103, broken.stderr
+    files = [root / "models/ltx/keep", root / ".runtime/nuke_cache/keep"]
+    for path in files:
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"untouched")
+    # Force pip to fail after creating and checking a genuine replacement venv.
+    env = dict(os.environ, PIP_NO_INDEX="1", PIP_CONFIG_FILE=os.devnull, PIP_FIND_LINKS="")
+    cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+           str(root / "install.ps1"), "-RepairServer", "-PythonExe", sys._base_executable]
+    result = subprocess.run(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=90, check=False)
+    assert result.returncode != 0
+    assert b"Updating packaging tools" in result.stdout, result.stdout + result.stderr
+    assert b"Restored the original .venv" in result.stdout, result.stdout + result.stderr
+    assert cfg.read_bytes() == original
+    assert all(path.read_bytes() == b"untouched" for path in files)
+    backup, = root.glob(".venv.backup-*/pyvenv.cfg")
+    assert backup.read_bytes() != original
 
 
 @pytest.mark.parametrize("mode", ["download", "cached", "corrupt", "interrupted", "store-aliases"])
