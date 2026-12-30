@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +25,27 @@ class ProviderRegistry:
     def __init__(self) -> None:
         self._registrations: dict[str, _Registration] = {}
         self._instances: dict[str, Any] = {}
+        self._updating: set[str] = set()
+        self._lock = threading.RLock()
+
+    def _check_ready(self, provider_id: str) -> None:
+        if provider_id in self._updating:
+            raise KyvenError(
+                ErrorCode.PROVIDER_UNAVAILABLE, f"Model files are being updated: {provider_id}",
+                recoverable=True, suggested_action="Wait for Model Manager to finish, then retry.",
+            )
+
+    @contextmanager
+    def updating(self, provider_id: str) -> Iterator[None]:
+        """Stop new activations before queuing unload. Never hold the lock across queue waits or I/O."""
+        with self._lock:
+            self._check_ready(provider_id)
+            self._updating.add(provider_id)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._updating.remove(provider_id)
 
     def register(self, provider_id: str, factory: ProviderFactory, *,
                  available: Callable[[], bool] | None = None) -> None:
@@ -32,6 +55,9 @@ class ProviderRegistry:
 
     def is_available(self, provider_id: str) -> bool:
         """Check whether an optional provider can be selected without evicting the active one."""
+        with self._lock:
+            if provider_id in self._updating:
+                return False
         registration = self._registrations.get(provider_id)
         return registration is not None and (
             registration.available is None or registration.available()
@@ -49,21 +75,27 @@ class ProviderRegistry:
 
     def capabilities(self, provider_id: str) -> Any:
         """Read model identity without changing which providers are resident."""
-        provider = self._instances.get(provider_id)
+        with self._lock:
+            self._check_ready(provider_id)
+            provider = self._instances.get(provider_id)
         if provider is None:
             provider = self._create(provider_id)
         return provider.capabilities
 
     def get(self, provider_id: str) -> Any:
         """Construct a provider only when it is first selected."""
-        if provider_id not in self._instances:
-            self._instances[provider_id] = self._create(provider_id)
-        return self._instances[provider_id]
+        with self._lock:
+            self._check_ready(provider_id)
+            if provider_id not in self._instances:
+                self._instances[provider_id] = self._create(provider_id)
+            return self._instances[provider_id]
 
     def activate(self, provider_id: str) -> Any:
         """Keep only the selected provider resident before returning it."""
 
-        for loaded_id in tuple(self._instances):
+        with self._lock:
+            self._check_ready(provider_id)
+        for loaded_id in self.loaded_ids:
             if loaded_id != provider_id:
                 self.unload(loaded_id)
         return self.get(provider_id)
@@ -71,14 +103,15 @@ class ProviderRegistry:
     def unload(self, provider_id: str) -> None:
         """Unload and forget one constructed provider."""
 
-        provider = self._instances.pop(provider_id, None)
+        with self._lock:
+            provider = self._instances.pop(provider_id, None)
         if provider is not None:
             provider.unload()
 
     def unload_all(self) -> None:
         """Unload every constructed provider."""
 
-        for provider_id in tuple(self._instances):
+        for provider_id in self.loaded_ids:
             self.unload(provider_id)
 
     @property
@@ -87,7 +120,8 @@ class ProviderRegistry:
 
     @property
     def loaded_ids(self) -> tuple[str, ...]:
-        return tuple(sorted(self._instances))
+        with self._lock:
+            return tuple(sorted(self._instances))
 
 
 def default_registry(

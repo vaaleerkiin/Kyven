@@ -122,8 +122,10 @@ class Sam2Provider(SegmentationProvider):
             return self._checkpoint_checksum
         if not self._checkpoint.is_file():
             return "missing"
-        self._checkpoint_checksum = cached_file_sha256(self._checkpoint)
-        return self._checkpoint_checksum
+        digest = cached_file_sha256(self._checkpoint)
+        if not self._expected_checksum or digest.lower() == self._expected_checksum.lower():
+            self._checkpoint_checksum = digest
+        return digest
 
     def _select_resolution(self, size: int) -> None:
         if size == self._process_resolution:
@@ -527,4 +529,7 @@ class Sam2Provider(SegmentationProvider):
     def unload(self) -> None:
         """Drop model references and release cached CUDA allocations when possible."""
 
-        self._release_models()
+        self._checkpoint_checksum = None
+        # A failed checkpoint check has no model or CUDA allocations to release.
+        if self._predictor is not None or self._video_predictor is not None or self._resolved_device != "unresolved":
+            self._release_models()

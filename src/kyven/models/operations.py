@@ -164,21 +164,11 @@ class ModelOperationManager:
             operation.status = "running"
             operation.message = "Preparing model operation"
         try:
-            if operation.action == "download" and operation.model_id in ltx_assets.IDS:
-                def report(fraction, message):
-                    with self._lock:
-                        operation.progress, operation.message = fraction, message
-
-                ltx_assets.install_bundle(
-                    self._models_dir, operation.model_id,
-                    operation.source or ltx_assets.preferred_source(self._models_dir, operation.model_id),
-                    download_missing=operation.download_missing, token=hf_token, report=report,
-                    cancelled=operation.cancelled.is_set, precision=operation.precision,
-                )
-            elif operation.action == "download":
-                self._download(operation)
-            else:
-                self._remove(operation)
+            with self._registry.updating(operation.model_id):
+                if operation.action == "download":
+                    self._download(operation, hf_token)
+                else:
+                    self._remove(operation)
             with self._lock:
                 operation.status = "succeeded"
                 operation.progress = 1.0
@@ -212,9 +202,25 @@ class ModelOperationManager:
                 if self._active.get(key) == operation.operation_id:
                     self._active.pop(key, None)
 
-    def _download(self, operation: ModelOperation) -> None:
+    def _download(self, operation: ModelOperation, hf_token: str | None = None) -> None:
+        # A failed load can leave a provider holding a checksum for the broken file.
+        if operation.model_id == MODEL_ID or operation.model_id in self._registry.loaded_ids:
+            self._unload_provider(operation.model_id)
+        if operation.cancelled.is_set():
+            raise KyvenError(ErrorCode.CANCELLED, "Model installation cancelled.")
+        if operation.model_id in ltx_assets.IDS:
+            def report_bundle(fraction, message):
+                with self._lock:
+                    operation.progress, operation.message = fraction, message
+
+            ltx_assets.install_bundle(
+                self._models_dir, operation.model_id,
+                operation.source or ltx_assets.preferred_source(self._models_dir, operation.model_id),
+                download_missing=operation.download_missing, token=hf_token, report=report_bundle,
+                cancelled=operation.cancelled.is_set, precision=operation.precision,
+            )
+            return
         if operation.model_id == MODEL_ID:
-            self._unload_provider(MODEL_ID)
             bind_runtime(runtime_root(self._models_dir),
                          Path(operation.source) if operation.source else None,
                          cancelled=operation.cancelled.is_set,

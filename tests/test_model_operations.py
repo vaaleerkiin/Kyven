@@ -5,14 +5,67 @@ import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
+from kyven.errors import ErrorCode, KyvenError
 from kyven.models.catalog import ModelCatalog, ModelSpec
 from kyven.models.operations import ModelOperationManager
 from kyven.segment.providers.registry import ProviderRegistry
 
 
 class ModelOperationTests(unittest.TestCase):
+    def test_removal_blocks_reactivation_only_for_the_affected_model(self) -> None:
+        started, release = threading.Event(), threading.Event()
+        catalog = ModelCatalog.builtin()
+        registry = ProviderRegistry()
+        registry.register("sam2.1-small", object)
+        registry.register("other", object)
+
+        def delayed_remove(model_id, folder):
+            started.set()
+            return release.wait(5)
+
+        catalog.remove = delayed_remove
+        operations = ModelOperationManager(catalog, Path("unused"), registry)
+        try:
+            op = operations.submit("remove", "sam2.1-small")
+            self.assertTrue(started.wait(5))
+            with self.assertRaises(KyvenError) as error:
+                registry.activate("sam2.1-small")
+            self.assertEqual(error.exception.code, ErrorCode.PROVIDER_UNAVAILABLE)
+            self.assertIsNotNone(registry.get("other"))
+            release.set()
+            self.assertEqual(self._wait(operations, op)["status"], "succeeded")
+            self.assertIsNotNone(registry.get("sam2.1-small"))
+        finally:
+            release.set()
+            operations.shutdown()
+
+    def test_repair_discards_provider_with_failed_checksum(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = root / "synthetic.bin"
+            good.write_bytes(b"synthetic new model")
+            digest = hashlib.sha256(good.read_bytes()).hexdigest()
+            spec = replace(ModelCatalog.builtin().get("sam2.1-small"), source=good.as_uri(),
+                           sha256=digest, size_bytes=good.stat().st_size)
+            catalog = ModelCatalog((spec,))
+            spec.path(root).write_bytes(b"broken weights")
+            registry = catalog.registry(root, "cpu")
+            provider = registry.activate(spec.model_id)
+            with self.assertRaises(KyvenError) as error:
+                provider._load()
+            self.assertEqual(error.exception.code, ErrorCode.MODEL_NOT_FOUND)
+            operations = ModelOperationManager(catalog, root, registry)
+            try:
+                op = operations.submit("download", spec.model_id)
+                self.assertEqual(self._wait(operations, op)["status"], "succeeded")
+                self.assertNotIn(spec.model_id, registry.loaded_ids)
+                self.assertEqual(registry.capabilities(spec.model_id).model_checksum, digest)
+            finally:
+                operations.shutdown()
+
     def test_cancel_during_unload_keeps_installed_weights(self) -> None:
         entered, release = threading.Event(), threading.Event()
 
