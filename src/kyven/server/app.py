@@ -27,7 +27,7 @@ from kyven.segment.providers.registry import ProviderRegistry
 from kyven.server.jobs import JobManager
 
 MAX_REQUEST_BYTES = 1024 * 1024
-SERVER_API_VERSION = 66
+SERVER_API_VERSION = 68
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +204,10 @@ def _handler_type(
                         HTTPStatus.ACCEPTED,
                         {"job_id": job_id, "status": manager.get(job_id)["status"]},
                     )
+                    return
+                if path == "/v1/jobs/edge-extend":
+                    job_id = manager.submit_edge_extend(payload)
+                    self._send(HTTPStatus.ACCEPTED, {"job_id": job_id, "status": manager.get(job_id)["status"]})
                     return
                 if path == "/v1/jobs/refine":
                     model_id = str(payload.get("model_id", "vitmatte-small-composition-1k"))

@@ -124,6 +124,9 @@ class KyvenClient:
         response = self._request("POST", "/v1/jobs/segment-video", payload)
         return str(response["job_id"])
 
+    def submit_edge_extend(self, payload: dict[str, Any]) -> str:
+        return str(self._request("POST", "/v1/jobs/edge-extend", payload)["job_id"])
+
     def submit_refine(self, payload: dict[str, Any]) -> str:
         response = self._request("POST", "/v1/jobs/refine", payload)
         return str(response["job_id"])

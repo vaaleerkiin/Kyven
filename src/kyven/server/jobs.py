@@ -26,12 +26,13 @@ from kyven.generative_fill.models import (
     GenerativeFillRequest,
 )
 from kyven.hashing import file_sha256, file_version
-from kyven.inpaint.models import InpaintRequest
+from kyven.inpaint.models import DEFAULT_MASK_GROW, DEFAULT_MASK_THRESHOLD, InpaintRequest
 from kyven.inpaint.service import InpaintService
 from kyven.ltx_alpha.request import AlphaRequest
 from kyven.ltx_alpha.service import AlphaService
 from kyven.ltx_clean_plate.request import CleanPlateRequest
 from kyven.ltx_clean_plate.service import CleanPlateService
+from kyven.refine.edge_service import EdgeRequest, EdgeService
 from kyven.refine.models import RefineRequest
 from kyven.refine.service import RefineService
 from kyven.segment.models import (
@@ -67,7 +68,7 @@ class JobStatus(str, Enum):
 @dataclass(slots=True)
 class JobRecord:
     job_id: str
-    request: SegmentRequest | VideoSegmentRequest | RefineRequest | InpaintRequest | DlssRequest | EnhancePromptRequest | AlphaRequest
+    request: SegmentRequest | VideoSegmentRequest | RefineRequest | InpaintRequest | DlssRequest | EnhancePromptRequest | AlphaRequest | EdgeRequest
     cancellation: CancellationToken = field(default_factory=CancellationToken)
     status: JobStatus = JobStatus.QUEUED
     created_at: float = field(default_factory=time.time)
@@ -113,6 +114,7 @@ class JobManager:
         dlss_service: DlssService | None = None,
         alpha_service: AlphaService | None = None,
         clean_plate_service: CleanPlateService | None = None,
+        edge_service: EdgeService | None = None,
     ) -> None:
         self._service = service
         self._video_service = video_service
@@ -121,6 +123,7 @@ class JobManager:
         self._dlss_service = dlss_service
         self._alpha_service = alpha_service
         self._clean_plate_service = clean_plate_service
+        self._edge_service = edge_service
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyven-gpu")
         self._jobs: dict[str, JobRecord] = {}
         self._active_fingerprints: dict[str, str] = {}
@@ -146,15 +149,16 @@ class JobManager:
     @staticmethod
     def _payload_fingerprint(kind: str, payload: dict[str, Any]) -> str:
         input_state: dict[str, Any] = {}
-        for input_field in ("source", "mask", "model_mask", "motion", "depth", "worker"):
-            value = payload.get(input_field)
-            if not value:
-                continue
-            path = Path(str(value))
-            try:
-                input_state[input_field] = _input_version(path)
-            except OSError:
-                input_state[input_field] = None
+        inputs = [("", payload)]
+        if kind == "prompt_enhance" and isinstance(payload.get("context"), dict):
+            inputs.append(("context.", payload["context"]))
+        for prefix, fields in inputs:
+            for name in ("source", "mask", "background", "model_mask", "motion", "depth", "worker"):
+                if value := fields.get(name):
+                    try:
+                        input_state[prefix + name] = _input_version(Path(str(value)))
+                    except OSError:
+                        input_state[prefix + name] = None
         frames_value = payload.get("frames_dir")
         if frames_value:
             frames_dir = Path(str(frames_value))
@@ -479,10 +483,10 @@ class JobManager:
             crop_mode=str(payload.get("crop_mode", "auto")),
             roi=JobManager._box_from_payload(payload, "roi"),
             context_padding=int(payload.get("context_padding", 128)),
-            mask_grow=int(payload.get("mask_grow", 0)),
+            mask_grow=int(payload.get("mask_grow", DEFAULT_MASK_GROW)),
             edge_color_match=float(payload.get("edge_color_match", 0.0)),
             edge_softness=float(payload.get("edge_softness", 0.0)),
-            mask_threshold=float(payload.get("mask_threshold", 0.0)),
+            mask_threshold=float(payload.get("mask_threshold", DEFAULT_MASK_THRESHOLD)),
             invert_mask=bool(payload.get("invert_mask", False)),
             mask_channel=str(payload.get("mask_channel", "luminance")),
             processing_size=int(payload.get("processing_size", 0)),
@@ -578,6 +582,11 @@ class JobManager:
                 record.finished_at = time.time()
                 self._release_fingerprint(record)
 
+    def submit_edge_extend(self, payload: dict[str, Any]) -> str:
+        if self._edge_service is None:
+            raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "Smart Edge Extend is unavailable.")
+        return self._enqueue("edge_extend", payload, EdgeRequest.from_payload(payload), self._run_external)
+
     def submit_dlss(self, payload: dict[str, Any]) -> str:
         if self._dlss_service is None:
             raise KyvenError(ErrorCode.PROVIDER_UNAVAILABLE, "DLSS service is unavailable.")
@@ -603,7 +612,9 @@ class JobManager:
         return self._enqueue(kind, {**payload, "source_revision": revision}, request, self._run_external)
 
     def _run_external(self, record: JobRecord) -> None:
-        if isinstance(record.request, CleanPlateRequest):
+        if isinstance(record.request, EdgeRequest):
+            service, label = self._edge_service, "Smart Edge Extend"
+        elif isinstance(record.request, CleanPlateRequest):
             service, label = self._clean_plate_service, "Clean Plate"
         elif isinstance(record.request, AlphaRequest):
             service, label = self._alpha_service, "Alpha Gen"

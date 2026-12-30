@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import threading
 import time
@@ -51,7 +52,8 @@ class ServerSyntheticProvider(SegmentationProvider):
         )
 
     def predict(self, request: SegmentRequest, cancellation: CancellationToken) -> SegmentPrediction:
-        return SegmentPrediction(np.ones((2, 2), dtype=np.bool_), 0.75)
+        with Image.open(request.source) as image:
+            return SegmentPrediction(np.ones((image.height, image.width), dtype=np.bool_), 0.75)
 
     def unload(self) -> None:
         return
@@ -98,6 +100,22 @@ class ServerRefineProvider(RefinementProvider):
 
 
 class ServerTests(unittest.TestCase):
+    def test_prompt_fingerprint_tracks_replaced_context_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "plate.bmp"
+            Image.new("RGB", (32, 32), "black").save(image)
+            original = image.stat()
+            for name in ("source", "mask", "model_mask"):
+                with self.subTest(field=name):
+                    payload = {"prompt": "remove", "context": {name: str(image)}}
+                    before = JobManager._payload_fingerprint("prompt_enhance", payload)
+                    self.assertEqual(before, JobManager._payload_fingerprint("prompt_enhance", payload))
+                    other = Path(directory) / "new.bmp"
+                    Image.new("RGB", (32, 32), (100, 100, len(name))).save(other)
+                    os.utime(other, ns=(original.st_atime_ns, original.st_mtime_ns))
+                    other.replace(image)
+                    self.assertNotEqual(before, JobManager._payload_fingerprint("prompt_enhance", payload))
+
     def test_identical_active_jobs_are_single_flight(self) -> None:
         started = threading.Event()
         release = threading.Event()
@@ -172,7 +190,7 @@ class ServerTests(unittest.TestCase):
                 client = KyvenClient(f"http://127.0.0.1:{server.port}", token)
                 health = client.health()
                 self.assertEqual(health["status"], "ok")
-                self.assertEqual(health["api_version"], 66)
+                self.assertEqual(health["api_version"], 68)
                 self.assertEqual(health["loaded_providers"], [])
                 self.assertIn("counts", health["jobs"])
                 models = client.models()

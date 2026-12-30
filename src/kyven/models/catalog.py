@@ -137,6 +137,7 @@ class ModelCatalog:
     def registry(self, models_dir: Path, device: str) -> ProviderRegistry:
         from kyven.inpaint.providers.big_lama import BigLamaProvider
         from kyven.inpaint.providers.lama import LamaOnnxProvider
+        from kyven.refine.providers.background_matting import BackgroundMattingProvider
         from kyven.refine.providers.mematte import MEMatteProvider
         from kyven.refine.providers.vitmatte import VitMatteProvider
         from kyven.segment.providers.sam2 import Sam2Provider
@@ -158,6 +159,10 @@ class ModelCatalog:
                 ),
             )
         resources = Path(__file__).parents[1] / "resources" / "models"
+        for spec in self.list("edge_extend"):
+            registry.register(spec.model_id, lambda spec=spec: BackgroundMattingProvider(
+                spec.path(models_dir), spec.sha256, device,
+            ))
         for spec in self.list("refine"):
             if spec.provider == "mematte":
                 registry.register(
@@ -236,6 +241,14 @@ class ModelCatalog:
 
         registry.register(MAGE_PROVIDER_ID, mage_provider,
                           available=lambda: mage_provider().is_installed())
+        from kyven.generative_fill.models import QWEN_PROVIDER_ID
+        from kyven.generative_fill.qwen_provider import QwenImageProvider
+
+        def qwen_provider() -> QwenImageProvider:
+            return QwenImageProvider(models_dir, device=device)
+
+        registry.register(QWEN_PROVIDER_ID, qwen_provider,
+                          available=lambda: qwen_provider().is_installed())
         from kyven.ltx_alpha.provider import AlphaProvider
         from kyven.ltx_alpha.runtime import PROVIDER_ID as ALPHA_ID
         from kyven.ltx_alpha.runtime import directory as alpha_directory

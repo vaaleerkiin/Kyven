@@ -40,6 +40,7 @@ it must not be committed or logged.
 | `POST` | `/v1/jobs/segment` | Queue a segmentation job |
 | `POST` | `/v1/jobs/segment-video` | Queue SAM 2 temporal mask propagation |
 | `POST` | `/v1/jobs/refine` | Queue ViTMatte alpha refinement |
+| `POST` | `/v1/jobs/edge-extend` | Recover straight RGB using the supplied matte and optional temporal vectors. [Request and colour contract](SMART_EDGE_EXTEND.md) |
 | `POST` | `/v1/jobs/inpaint` | Queue LaMa Source + Mask object removal |
 | `POST` | `/v1/jobs/generative-fill` | Queue local masked MOSS AnyPaint edits or masked and full-frame Mage or FLUX edits |
 | `POST` | `/v1/jobs/prompt-enhance` | Improve a prompt with the shared Qwen3-4B weights |
@@ -100,7 +101,7 @@ optional private runtime; inference remains outside Nuke and does not use ComfyU
 | `box` | Optional model prompt box |
 | `roi` | Optional preprocessing crop, separate from the model prompt |
 | `multimask_output` | Ask the provider for candidate masks and select the best score |
-| `fill_holes` | Enable enclosed-hole post-processing; defaults to `true` |
+| `fill_holes` | Enable enclosed-hole post-processing (default `false`) |
 | `max_hole_area` | Largest filled component in pixels; `0` means unlimited |
 | `logits_output` | Optional internal compressed float16 SAM-logit cache path |
 | `trimap_output` | Optional exact black / gray / white confidence-trimap PNG path |
@@ -182,7 +183,7 @@ It contains the deterministic cache key and result metadata. A repeated request 
 manifest and every required image/NPZ before returning a cache hit; missing or corrupt media forces
 a safe recalculation.
 
-The Nuke adapter and server use API version 66. `GET /v1/jobs/{id}` returns `progress`
+The Nuke adapter and server use API version 68. `GET /v1/jobs/{id}` returns `progress`
 (0.0-1.0) and `progress_message`. Segment video requests may include `rois`, with exactly one
 `{frame, x0, y0, x1, y1}` entry per range frame. The server crops inference inputs and restores
 returned masks to the original dimensions. Restart Nuke after updating Kyven so the adapter does not

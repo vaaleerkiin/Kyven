@@ -133,6 +133,25 @@
       "runtime": "core"
     },
     {
+      "model_id": "background-matting-v2",
+      "task": "edge_extend",
+      "display_name": "BackgroundMattingV2 MobileNetV2 (Smart Edge Extend)",
+      "provider": "background-matting-v2",
+      "config": "",
+      "filename": "background-matting-v2-mobilenet-fp32.pth",
+      "source": "https://github.com/PeterL1n/BackgroundMattingV2/releases/download/v1.0.0/torchscript_mobilenetv2_fp32.pth",
+      "sha256": "6d449e8a0445438491cf07c03a6e86f21df2b3aa2dc630d9430347fcb807aae4",
+      "size_bytes": 20489263,
+      "parameters_millions": 5.01,
+      "recommended_vram_mb": 2048,
+      "supports_cpu": true,
+      "license": "MIT",
+      "license_url": "https://github.com/PeterL1n/BackgroundMattingV2/blob/master/LICENSE",
+      "commercial_use": true,
+      "redistribution": true,
+      "runtime": "core"
+    },
+    {
       "model_id": "vitmatte-small-composition-1k",
       "task": "refine",
       "display_name": "ViTMatte Small (Composition-1k)",

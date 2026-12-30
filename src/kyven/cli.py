@@ -17,6 +17,7 @@ from kyven.inpaint.service import InpaintService
 from kyven.ltx_alpha.service import AlphaService
 from kyven.ltx_clean_plate.service import CleanPlateService
 from kyven.models.catalog import ModelCatalog
+from kyven.refine.edge_service import EdgeRequest, EdgeService
 from kyven.refine.models import RefineRequest
 from kyven.refine.service import RefineService
 from kyven.segment.models import (
@@ -90,6 +91,15 @@ def build_parser() -> argparse.ArgumentParser:
                          help="SAM 2 input size in pixels. The output keeps the source dimensions.")
     segment.add_argument("--box", type=_box)
     segment.add_argument("--single-mask", action="store_true")
+
+    edge = subparsers.add_parser("edge-extend", help="Recover straight foreground colour using an existing matte")
+    edge.add_argument("--input", required=True, type=Path, help="Original linear Rec.709 RGB(A) EXR")
+    edge.add_argument("--mask", type=Path, help="Optional separate alpha EXR or grayscale PNG")
+    edge.add_argument("--background", type=Path, help="Aligned linear Rec.709 clean plate EXR")
+    edge.add_argument("--radius", type=int, default=12)
+    edge.add_argument("--ai-assist", action=argparse.BooleanOptionalAction, default=True)
+    edge.add_argument("--output", required=True, type=Path, help="Straight RGBA EXR")
+    _add_runtime_options(edge)
 
     refine = subparsers.add_parser("refine", help="Refine a coarse mask or artist trimap")
     refine.add_argument("--input", required=True, type=Path)
@@ -314,6 +324,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             return 0
+        if args.command == "edge-extend":
+            registry = catalog.registry(args.models_dir, args.device)
+            request = EdgeRequest(args.input, args.output, args.mask, args.background,
+                                  args.radius, args.ai_assist)
+            print(json.dumps(EdgeService(registry).run(request), indent=2))
+            return 0
         if args.command == "refine":
             registry = catalog.registry(args.models_dir, args.device)
             request = RefineRequest(
@@ -368,6 +384,7 @@ def main(argv: list[str] | None = None) -> int:
                     DlssService(registry),
                     AlphaService(registry, models_dir),
                     CleanPlateService(registry, models_dir),
+                    edge_service=EdgeService(registry),
                 ),
                 registry,
                 catalog,

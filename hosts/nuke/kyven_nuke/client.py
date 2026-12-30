@@ -105,6 +105,9 @@ class NukeKyvenClient:
     def submit_video(self, payload):
         return str(self._request("POST", "/v1/jobs/segment-video", payload)["job_id"])
 
+    def submit_edge_extend(self, payload):
+        return str(self._request("POST", "/v1/jobs/edge-extend", payload)["job_id"])
+
     def submit_refine(self, payload):
         return str(self._request("POST", "/v1/jobs/refine", payload)["job_id"])
 
