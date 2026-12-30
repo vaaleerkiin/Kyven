@@ -1,4 +1,5 @@
 """Launcher tests avoid opening a browser, a listener or a GPU worker."""
+import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
@@ -11,6 +12,43 @@ from kyven.server.app import SERVER_API_VERSION
 
 WEB_URL = f"http://127.0.0.1:18789/#{'a' * 43}"
 WEB_HEALTH = (200, "", b'{"service":"kyven-alpha-web"}')
+
+
+def test_legacy_checkout_installs_only_ocio_even_when_reopening(monkeypatch, tmp_path):
+    (tmp_path / "alpha-web.url").write_text(WEB_URL)
+    monkeypatch.setenv("KYVEN_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(launch, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / ".venv"))
+    monkeypatch.setattr(launch, "_probe", Mock(return_value=WEB_HEALTH))
+    missing = ModuleNotFoundError("missing", name="PyOpenColorIO")
+    load = Mock(side_effect=[missing, object(), object()])
+    monkeypatch.setattr(launch, "importlib", SimpleNamespace(import_module=load, invalidate_caches=Mock()))
+    install = Mock()
+    monkeypatch.setattr(subprocess, "run", install)
+    for _ in range(2):
+        assert launch.main(["--ensure-ocio", "--no-browser"]) == 0
+    install.assert_called_once()
+    command = install.call_args.args[0]
+    assert command[:5] == [sys.executable, "-I", "-m", "pip", "install"]
+    assert "--no-deps" in command and "--only-binary=:all:" in command
+    assert command[-1] == "opencolorio==2.4.2"
+    assert (tmp_path / "alpha-web.url").read_text() == WEB_URL
+
+
+def test_missing_ocio_never_installs_outside_checkout_and_tolerates_offline(
+    monkeypatch, tmp_path, capsys,
+):
+    monkeypatch.setattr(launch, "ROOT", tmp_path)
+    missing = ModuleNotFoundError("missing", name="PyOpenColorIO")
+    monkeypatch.setattr(launch, "importlib", SimpleNamespace(import_module=Mock(side_effect=missing)))
+    install = Mock(side_effect=subprocess.CalledProcessError(1, ["pip"]))
+    monkeypatch.setattr(subprocess, "run", install)
+    launch._ensure_ocio()
+    install.assert_not_called()
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / ".venv"))
+    launch._ensure_ocio()
+    install.assert_called_once()
+    assert "Only sRGB and Linear Rec.709" in capsys.readouterr().err
 
 
 def test_reuses_compatible_kyven(monkeypatch, tmp_path):

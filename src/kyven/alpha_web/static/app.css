@@ -147,6 +147,9 @@ fieldset { padding: 0; border: 0; min-width: 0 }
 }
 #colorResults button:is(:hover, :focus-visible) { background: #283e4f; color: var(--blue) }
 #colorResults small, #config small { padding: 5px }
+#colorWarning { border-left: 2px solid #edbd76; padding-left: 10px }
+#colorWarning small { color: #edce9c }
+#reloadColors { min-height: 28px; font-size: 13px; padding: 0 }
 h3 { font-size: 11.5px; color: var(--blue); text-transform: uppercase; letter-spacing: .1em; font-weight: 650 }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
 .grid.three { grid-template-columns: repeat(3,minmax(0,1fr)) }

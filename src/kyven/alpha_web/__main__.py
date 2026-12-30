@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import re
@@ -19,6 +20,35 @@ from kyven.client import KyvenClient
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND_PORT = 18788
 WEB_PORT = 18789
+OCIO_PACKAGE = "opencolorio==2.4.2"
+
+
+def _ensure_ocio() -> None:
+    """Upgrade pre-Alpha Web checkouts without reinstalling Kyven or its workers."""
+    try:
+        importlib.import_module("PyOpenColorIO")
+        return
+    except ImportError as exc:
+        if exc.name != "PyOpenColorIO":
+            print(f"Could not load OpenColorIO. {exc}", file=sys.stderr)
+            return
+    if sys.prefix == sys.base_prefix or Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
+        print(f"Install {OCIO_PACKAGE} in this environment for camera profiles.", file=sys.stderr)
+        return
+    print(f"Installing {OCIO_PACKAGE} in Kyven's .venv for camera color spaces...", flush=True)
+    try:
+        subprocess.run(
+            [sys.executable, "-I", "-m", "pip", "install", "--no-input",
+             "--disable-pip-version-check", "--only-binary=:all:", "--no-deps",
+             "--retries", "1", "--timeout", "15", OCIO_PACKAGE],
+            check=True,
+        )
+        importlib.invalidate_caches()
+        importlib.import_module("PyOpenColorIO")
+    except (OSError, ImportError, subprocess.CalledProcessError) as exc:
+        print(f"OpenColorIO unavailable. {exc}\n"
+              "Only sRGB and Linear Rec.709 are available. Retry with alpha-web.cmd.",
+              file=sys.stderr)
 
 
 def _probe(port: int, path: str) -> tuple[int, str, bytes] | None:
@@ -119,6 +149,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=WEB_PORT, help="Local web interface port")
     parser.add_argument("--no-browser", action="store_true", help="Save the private link locally")
+    parser.add_argument("--ensure-ocio", action="store_true",
+                        help="Install missing OpenColorIO in this checkout's .venv")
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535 or args.port == BACKEND_PORT:
         parser.error(f"Choose a port between 0 and 65535 other than {BACKEND_PORT}.")
@@ -127,6 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     link = runtime / ("alpha-web.url" if args.port == WEB_PORT else f"alpha-web-{args.port}.url")
     try:
         existing = _existing_web(args.port, link)
+        if args.ensure_ocio:
+            _ensure_ocio()
         if existing:
             _show_url(existing, link, args.no_browser)
             return 0

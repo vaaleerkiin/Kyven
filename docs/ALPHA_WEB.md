@@ -8,6 +8,8 @@ Run several image sequences through [LTX Alpha Gen](LTX_ALPHA.md) without openin
 2. Double-click `alpha-web.cmd` in the Kyven folder. The launcher connects to the managed server on `127.0.0.1:18788` or starts it locally. It opens the browser on port `18789` with a private session link. Running the launcher again opens the current session.
 3. Keep the launcher window running. You can close the browser while jobs run. **Ctrl+C** in the launcher cancels its pending and running jobs and closes the web adapter. The shared Kyven Server remains available to Nuke. Restarting the adapter clears its in-memory queue. Completed EXRs stay on disk.
 
+After updating an existing installation with `git pull`, run `alpha-web.cmd` again. On older installations it installs the missing OpenColorIO 2.4.2 wheel in Kyven's private `.venv`. It leaves the model workers and their dependencies alone. If a browser tab already contains your shots, keep it open and refresh it with **Ctrl+F5**. If the **OpenColorIO is unavailable** warning remains, check the launcher window for installation errors. Offline machines can install the matching wheel into `.venv` manually and click **Reload Profiles**. Until then only sRGB and Linear Rec.709 are available.
+
 Use `alpha-web.cmd --port 18790` if another application occupies the web port. With `--no-browser`, copy the private link from the file named in the console into a browser on the same machine. The link gives access to the local adapter, so keep it private. The Kyven Server bearer token stays in Python.
 
 ## Add shots

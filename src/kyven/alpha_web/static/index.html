@@ -113,9 +113,13 @@
               <div class="entry">
                 <select id="space" name="color_space" required></select>
                 <input id="colorQuery" type="search" aria-label="Filter color spaces" placeholder="Search Sony, LogC, ACES…" spellcheck="false" hidden>
-                <button id="findColor" type="button" aria-label="Search color spaces" title="Search color spaces" aria-expanded="false" aria-controls="colorResults"><svg><use href="#search"/></svg></button>
+                <button id="findColor" type="button" aria-label="Search color spaces" title="Search color spaces" aria-expanded="false" aria-controls="colorResults" disabled><svg><use href="#search"/></svg></button>
               </div>
               <div id="colorResults" hidden></div>
+            </div>
+            <div id="colorWarning" role="status" hidden>
+              <small>OpenColorIO is unavailable. Run alpha-web.cmd in the updated Kyven folder to enable S-Log3 and other camera profiles.</small>
+              <button id="reloadColors" type="button" class="text">Reload Profiles</button>
             </div>
             <details id="config"><summary>OCIO Configuration</summary>
               <label>Path to .ocio file<input type="text" name="ocio_config" placeholder="Built-in ACES 1.3 Studio" spellcheck="false"></label>

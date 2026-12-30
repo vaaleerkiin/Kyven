@@ -120,6 +120,8 @@ function options(control, choices) {
 }
 
 const spaceSelect = field("color_space"), query = $("colorQuery"), results = $("colorResults");
+// Older adapters also return just the two native spaces if the OCIO import fails.
+const missingOcio = () => spaces.length === 2 && spaces.includes("sRGB") && spaces.includes("Linear Rec.709");
 const normalize = text => text.toLowerCase().replace(/[-._/()\s]/g, "");
 function searchColors() {
   const words = query.value.trim().split(/\s+/).map(normalize);
@@ -138,7 +140,9 @@ function searchColors() {
     };
     items.push(button);
   }
-  results.replaceChildren(...(items.length ? items : [label("small", "No matches in this OCIO configuration.")]));
+  const empty = missingOcio() ? "Only sRGB and Linear Rec.709 are available."
+                              : "No matches in this OCIO configuration.";
+  results.replaceChildren(...(items.length ? items : [label("small", empty)]));
   results.scrollTop = 0;
 }
 function toggleSearch(open) {
@@ -175,6 +179,7 @@ async function setColors(spec) {
   const id = ++colorId;
   const config = spec.ocio_config;
   const space = spec.color_space;
+  $("colorWarning").hidden = !missingOcio();
   toggleSearch(false);
   // Keep the new shot's value while its project configuration loads.
   options(spaceSelect, [space]);
@@ -192,7 +197,10 @@ async function setColors(spec) {
       groups.get(group).push(name);
     }
     spaceSelect.replaceChildren();
-    if (!choices.includes(space)) {
+    if (missingOcio() && space && !choices.includes(space)) {
+      // Preserve the artist's saved profile until the dependency is available again.
+      spaceSelect.append(new Option(space + " (unavailable)", space));
+    } else if (!choices.includes(space)) {
       spaceSelect.append(new Option("Select a color space", ""));
       spec.color_space = "";
       drawRows();
@@ -214,6 +222,23 @@ async function setColors(spec) {
     if (id === colorId) alertUser(error.message);
   }
 }
+$("reloadColors").onclick = async () => {
+  $("reloadColors").disabled = true;
+  try {
+    spaces = (await api("colors", {config:""})).spaces;
+    if (missingOcio()) {
+      alertUser("OpenColorIO is still unavailable. Check the alpha-web.cmd window for installation errors.");
+      return;
+    }
+    alertUser();
+    await setColors(selected?.spec || defaults);
+    viewer.update(selected, active(selected));
+  } catch (error) {
+    alertUser(error.message);
+  } finally {
+    $("reloadColors").disabled = false;
+  }
+};
 function select(row) {
   selected = row;
   const spec = row?.spec || defaults;
