@@ -122,10 +122,13 @@ class LamaOnnxProvider(InpaintProvider):
         }
         cancellation.report_progress(0.45, "LaMa inpainting")
         result = np.asarray(session.run(None, feed)[0])
-        if result.ndim == 4:
+        if result.ndim == 4 and result.shape[0] == 1:
             result = result[0]
-        if result.shape[0] == 3:
+        if result.shape == (3, *image.shape[:2]):
             result = np.transpose(result, (1, 2, 0))
+        if result.shape != image.shape or not np.isfinite(result).all():
+            raise KyvenError(ErrorCode.INFERENCE_FAILED, "LaMa returned an invalid RGB tensor.",
+                             technical_detail=f"Expected finite RGB {image.shape}, received {result.shape}.")
         if result.max(initial=0) <= 1.5:
             result = result * 255.0
         rgb = np.clip(result, 0, 255).astype(np.uint8)

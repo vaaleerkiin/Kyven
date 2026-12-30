@@ -80,6 +80,8 @@ class SegmentService:
         token.report_progress(0.90, "Post-processing matte")
 
         mask = np.asarray(prediction.mask)
+        if not np.isfinite(mask).all() or not np.isfinite(prediction.score):
+            raise KyvenError(ErrorCode.INFERENCE_FAILED, "The provider returned a nonfinite mask or score.")
         logits = None if prediction.logits is None else np.asarray(prediction.logits, dtype=np.float32)
         confidence_requested = request.logits_output is not None or request.trimap_output is not None
         if confidence_requested and (logits is None or logits.ndim != 2 or not logits.size
@@ -127,7 +129,16 @@ class SegmentService:
     @staticmethod
     def _predict(provider, request: SegmentRequest, token: CancellationToken) -> SegmentPrediction:
         if request.roi is None:
-            return provider.predict(request, token)
+            with Image.open(request.source) as source:
+                expected = (source.height, source.width)
+            prediction = provider.predict(request, token)
+            token.raise_if_cancelled()
+            if np.shape(prediction.mask) != expected:
+                raise KyvenError(
+                    ErrorCode.INFERENCE_FAILED, "The provider returned a mask with the wrong dimensions.",
+                    technical_detail=f"Expected {expected}, received {np.shape(prediction.mask)}.",
+                )
+            return prediction
 
         with Image.open(request.source) as source_image:
             image = source_image.convert("RGB")
@@ -150,6 +161,7 @@ class SegmentService:
                     )
                     prediction = provider.predict(prepared, token)
 
+        token.raise_if_cancelled()
         metadata = dict(prediction.metadata)
         metadata["processing_roi"] = region.metadata()
         return SegmentPrediction(

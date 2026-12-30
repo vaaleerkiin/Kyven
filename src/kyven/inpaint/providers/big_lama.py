@@ -152,6 +152,8 @@ class BigLamaProvider(InpaintProvider):
                 technical_detail=str(exc),
                 suggested_action="Retry with Standard quality or a smaller Auto ROI.",
             ) from exc
+        if tuple(result.shape) != (1, 3, padded_height, padded_width):
+            raise KyvenError(ErrorCode.INFERENCE_FAILED, "Big-LaMa returned an invalid image size.")
         rgb = (
             result[0, :, top : top + height, left : left + width]
             .permute(1, 2, 0)
@@ -160,6 +162,8 @@ class BigLamaProvider(InpaintProvider):
             .cpu()
             .numpy()
         )
+        if not np.isfinite(rgb).all():
+            raise KyvenError(ErrorCode.INFERENCE_FAILED, "Big-LaMa returned nonfinite RGB values.")
         return InpaintPrediction(
             rgb=np.clip(rgb * 255.0, 0, 255).astype(np.uint8),
             metadata={

@@ -16,6 +16,9 @@ from kyven.hashing import cached_file_sha256 as file_sha256
 from kyven.media import validate_image_file, validate_output_paths
 from kyven.segment.models import BoxPrompt, ExecutionProfile
 
+DEFAULT_MASK_GROW = 0
+DEFAULT_MASK_THRESHOLD = 0.0
+
 
 @dataclass(frozen=True, slots=True)
 class InpaintRequest:
@@ -30,10 +33,10 @@ class InpaintRequest:
     crop_mode: str = "auto"
     roi: BoxPrompt | None = None
     context_padding: int = 128
-    mask_grow: int = 0
+    mask_grow: int = DEFAULT_MASK_GROW
     edge_color_match: float = 0.0
     edge_softness: float = 0.0
-    mask_threshold: float = 0.0
+    mask_threshold: float = DEFAULT_MASK_THRESHOLD
     invert_mask: bool = False
     mask_channel: str = "luminance"
     processing_size: int = 0

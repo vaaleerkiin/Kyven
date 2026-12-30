@@ -10,7 +10,8 @@ import numpy as np
 from kyven.atomic_io import file_exists
 from kyven.errors import ErrorCode, KyvenError
 from kyven.inpaint.masks import prepare_inpaint_masks
-from kyven.media import open_image
+from kyven.inpaint.models import DEFAULT_MASK_GROW, DEFAULT_MASK_THRESHOLD
+from kyven.media import open_image, validate_output_paths
 from kyven.refine.models import RefineRequest
 from kyven.refine.tile_preview import draw_tile_preview
 from kyven.refine.trimap import generate_trimap, normalize_trimap
@@ -66,6 +67,7 @@ def prepare_trimap_preview(payload: dict[str, Any]) -> dict[str, Any]:
 
     mask_path = _absolute_file(payload, "mask", must_exist=True)
     output_path = _absolute_file(payload, "output", must_exist=False)
+    validate_output_paths((mask_path,), (output_path,))
     try:
         foreground_radius = int(payload.get("foreground_radius", 10))
         background_radius = int(payload.get("background_radius", 15))
@@ -125,6 +127,7 @@ def prepare_refine_tiles_preview(payload: dict[str, Any]) -> dict[str, Any]:
 
     mask = _absolute_file(payload, 'mask', must_exist=True)
     output = _absolute_file(payload, 'output', must_exist=False)
+    validate_output_paths((mask,), (output,))
     try:
         profile = ExecutionProfile(str(payload.get('profile', 'balanced')))
         default_tile = {'low_memory': 512, 'balanced': 1024, 'quality': 0}[profile.value]
@@ -154,6 +157,7 @@ def postprocess_mask_preview(payload: dict[str, Any]) -> dict[str, Any]:
 
     source_path = _absolute_file(payload, "source", must_exist=True)
     output_path = _absolute_file(payload, "output", must_exist=False)
+    validate_output_paths((source_path,), (output_path,))
     try:
         max_hole_area = int(payload.get("max_hole_area", 2_048))
     except (TypeError, ValueError) as exc:
@@ -209,6 +213,7 @@ def confidence_trimap_preview(payload: dict[str, Any]) -> dict[str, Any]:
 
     logits_path = _absolute_file(payload, "logits", must_exist=True)
     output_path = _absolute_file(payload, "output", must_exist=False)
+    validate_output_paths((logits_path,), (output_path,))
     try:
         width = float(payload.get("confidence_width", 1.0))
     except (TypeError, ValueError) as exc:
@@ -223,9 +228,10 @@ def prepare_inpaint_mask_preview(payload: dict[str, Any]) -> dict[str, Any]:
 
     mask_path = _absolute_file(payload, "mask", must_exist=True)
     output_path = _absolute_file(payload, "output", must_exist=False)
+    validate_output_paths((mask_path,), (output_path,))
     try:
-        threshold = float(payload.get("mask_threshold", 0.5))
-        model_grow = int(payload.get("mask_grow", 12))
+        threshold = float(payload.get("mask_threshold", DEFAULT_MASK_THRESHOLD))
+        model_grow = int(payload.get("mask_grow", DEFAULT_MASK_GROW))
     except (TypeError, ValueError) as exc:
         raise KyvenError(
             ErrorCode.INVALID_REQUEST,

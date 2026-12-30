@@ -60,10 +60,19 @@ def _inspect(path: Path) -> bool:
     if not file_exists(path) or path.stat().st_size <= 0:
         return False
     if path.suffix.lower() == ".exr":
-        from kyven.dlss.images import read_channels
+        from kyven.cache_layout import local_input
+        from kyven.ltx_clean_plate.images import read_exr
+
         try:
-            return bool(read_channels(path))
-        except KyvenError:
+            # A complete result can include overscan. The stricter DLSS input
+            # requirement of equal windows does not apply to cached output.
+            with local_input(path) as source:
+                header, planes = read_exr(source, allow_data_window=True)
+            lo, hi = header["dataWindow"]
+            start, end = header["displayWindow"]
+            return (bool(planes) and bool(np.all(lo <= start)) and bool(np.all(hi >= end))
+                    and all(np.isfinite(v).all() for v in planes.values()))
+        except (ImportError, RuntimeError):
             return False
     if path.suffix.lower() == ".npz":
         with np.load(path, allow_pickle=False) as archive:

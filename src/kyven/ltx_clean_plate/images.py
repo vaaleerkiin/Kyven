@@ -7,13 +7,14 @@ import numpy as np
 from PIL import Image
 
 
-def read_exr(path):
+def read_exr(path, *, allow_data_window=False):
     import OpenEXR
 
     with OpenEXR.File(str(path), separate_channels=True) as image:
         header = dict(image.header())
-        if (len(image.parts) != 1 or header["type"] not in (OpenEXR.scanlineimage, OpenEXR.tiledimage)
-                or not np.array_equal(header["dataWindow"], header["displayWindow"])):
+        if len(image.parts) != 1 or header["type"] not in (OpenEXR.scanlineimage, OpenEXR.tiledimage):
+            raise ValueError(f"{Path(path).name}: export a flat, single-part EXR")
+        if not allow_data_window and not np.array_equal(header["dataWindow"], header["displayWindow"]):
             raise ValueError(f"{path}: export a flat, full-frame EXR")
         if any(c.xSampling != 1 or c.ySampling != 1 for c in image.channels().values()):
             raise ValueError(f"{path}: export full-resolution channels")
