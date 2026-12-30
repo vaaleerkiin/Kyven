@@ -106,6 +106,17 @@ def ensure_controls(node: Any) -> None:
                         "The matte keeps the source timing.")
         host._add_knob(nuke, node, hold)
         host._place_knob_after(node, "frame_hold", "temporal_overlap")
+    if node.knob("create_keymix_mask") is None:
+        nuke = host._nuke()
+        button = nuke.PyScript_Knob(
+            "create_keymix_mask", "Create Keymix Mask",
+            "from kyven_nuke.ltx_keymix_mask import create_mask\ncreate_mask()",
+        )
+        button.setTooltip("Create a solid mask linked to Manual ROI without Context Padding. "
+                          "Adjust Softness and Erode on the new node.")
+        button.clearFlag(nuke.STARTLINE)
+        node.addKnob(button)
+        host._place_knob_after(node, button.name(), "create_read")
     ltx_controls.ensure(node)
 
 

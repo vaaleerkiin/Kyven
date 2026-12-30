@@ -212,6 +212,9 @@ def update_crop(node, key):
             box.setFlag(_NEVER_DRAW_HANDLES)
         if box.visible() != manual:
             box.setVisible(manual)
+        export = node.knob("create_keymix_mask")
+        if export is not None and export.visible() != manual:
+            export.setVisible(manual)
         padding = padding_knob(node)
         cropped = mode.value() != "Full Frame"
         if padding.visible() != cropped:

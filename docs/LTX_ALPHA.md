@@ -36,6 +36,16 @@ Set **Crop Mode** to **Auto Crop by Alpha** to spend inference time on the area 
 
 The line beside **Show Area** gives the current frame number and source resolution. Turn on **Show Area** with the node panel open and Viewer overlays enabled (Q). The rectangle covers the selected range. You can read its size with context and the model image size before grid padding. If the current frame has a smaller crop, the panel shows that size too. Set **Range** to **Custom** with the same **First** and **Last** to see a single frame's rectangle.
 
+## Repair part of a matte with Keymix
+
+If a hand flickers in an otherwise good matte, draw a **Manual ROI** around the hand and process the range in Alpha Gen. Leave room inside the rectangle for the transition.
+
+1. In **Output**, click **Create Keymix Mask**. The new **KyvenKeymixMask** node fills the drawn rectangle with white and stays black outside it. **Context Padding** gives the model extra pixels without expanding this mask.
+2. In a Nuke **Keymix**, connect the existing matte to **B**, Alpha Gen to **A**, and **KyvenKeymixMask** to **mask**. Set **channels** to **alpha** and the mask channel to **rgba.alpha**. This keeps RGB from B and replaces only the selected part of its alpha.
+3. On the mask node, increase **Erode (px)** to pull all four edges inward. Increase **Softness (px)** to fade inward from those edges. Both start at zero. You can adjust them during playback without processing again.
+
+Each mask follows **Manual ROI** on its Alpha Gen node. Moving the rectangle updates the mask immediately. Process the range again if the new area needs a new prediction. The mask uses the Source format at creation, so create a new mask if you switch to a different source resolution.
+
 ## Temporal Fusion settings
 
 The initial settings follow the 57-frame Alpha Gen Beta reference. The worker uses one full spatial tile, a shared noise field, Euler with eight fixed sigma steps, CFG 1, seed 42 and adapter strength 1. It encodes a fresh guide for each temporal window. It requests a full video VAE decode and reads the red channel as coverage, with white for foreground.
