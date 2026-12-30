@@ -20,6 +20,7 @@ PROVIDER_ID = "flux2-klein-4b-q4-lanpaint"
 MOSS_PROVIDER_ID = "moss-sft-int8-edit-lanpaint"
 BASE_PROVIDER_ID = "flux2-klein-base-4b-q4-lanpaint"
 MAGE_PROVIDER_ID = "mage-flow-edit-turbo-q6"
+QWEN_PROVIDER_ID = "qwen-image-2512-q4"
 ANYPAINT_PROVIDER_ID = "moss-anypaint-int8"
 NATIVE_FILL_PROVIDERS = (MAGE_PROVIDER_ID, ANYPAINT_PROVIDER_ID)
 FILL_PROVIDERS = (PROVIDER_ID, MOSS_PROVIDER_ID, BASE_PROVIDER_ID, *NATIVE_FILL_PROVIDERS)
@@ -123,7 +124,7 @@ class FillSettings:
         if provider_id == ANYPAINT_PROVIDER_ID:
             payload = {"steps": 8, "mask_mode": "alpha", "mask_overlap": 0,
                        "working_size": 512, "seamless_blend": "off", **payload}
-        elif provider_id in (MOSS_PROVIDER_ID, BASE_PROVIDER_ID):
+        elif provider_id in (MOSS_PROVIDER_ID, BASE_PROVIDER_ID, QWEN_PROVIDER_ID):
             payload = {"steps": 20, **payload}
         allowed = cls.__dataclass_fields__
         unknown = set(payload) - set(allowed)
@@ -155,7 +156,7 @@ class GenerativeFillRequest(InpaintRequest):
             _invalid("Mask alpha requires MOSS AnyPaint or Mage-Flow Edit Turbo.")
         if self.provider_id != MAGE_PROVIDER_ID and self.fill.working_size > 1024:
             _invalid("Processing resolutions above 1024 are currently supported only for Mage.")
-        if self.provider_id not in FILL_PROVIDERS or not self.preserve_input_mask:
+        if self.provider_id not in (*FILL_PROVIDERS, QWEN_PROVIDER_ID) or not self.preserve_input_mask:
             _invalid("Generative Fill requires a supported fill model and strict mask preservation.")
         if self.quality_mode != "standard":
             _invalid("LaMa refinement is not available for Generative Fill.")
