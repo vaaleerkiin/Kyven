@@ -1,0 +1,41 @@
+# Alpha Gen in a browser
+
+Run several image sequences through [LTX Alpha Gen](LTX_ALPHA.md) without opening Nuke. The browser is a local client. Each shot runs as one temporal job on the usual Kyven Server.
+
+## Start
+
+1. Install Kyven and the [LTX Alpha Gen worker and weights](LTX_ALPHA.md#local-worker-setup). Existing installations can add the web dependencies from the checkout with `.\.venv\Scripts\python.exe -m pip install ".[alpha-web]"`.
+2. Double-click `alpha-web.cmd` in the Kyven folder. The launcher connects to the managed server on `127.0.0.1:18788` or starts it locally. It opens the browser on port `18789` with a private session link. Running the launcher again opens the current session.
+3. Keep the launcher window running. You can close the browser while jobs run. **Ctrl+C** in the launcher cancels its pending and running jobs and closes the web adapter. The shared Kyven Server remains available to Nuke. Restarting the adapter clears its in-memory queue. Completed EXRs stay on disk.
+
+Use `alpha-web.cmd --port 18790` if another application occupies the web port. With `--no-browser`, copy the private link from the file named in the console into a browser on the same machine. The link gives access to the local adapter, so keep it private. The Kyven Server bearer token stays in Python.
+
+## Add shots
+
+Paste absolute source paths into **Sequence Paths**, one per line, and click **Add Shots** or press **Ctrl+Enter**.
+
+```text
+D:\shots\sh010\plate.####.exr
+D:\shots\sh020\beauty.%04d.png
+D:\shots\sh030\camera.1001.tif
+```
+
+A folder adds its numbered image sequences without descending into subfolders. A numbered frame finds its sequence. An unnumbered image added by file path is a still. Paths must be accessible to the local processes, including mapped drives and UNC shares. No media is uploaded to an external service.
+
+Select a row to edit it. Check the first and last frames, FPS and input space. The range is inclusive. A gap fails that shot and the queue continues. Narrow the range or supply the missing files before retrying.
+
+* **Color Space** controls the input interpretation. The initial format preset assumes Linear Rec.709 for EXR and sRGB for PNG, JPEG and TIFF. Choose ACEScg or the actual camera space when appropriate. You can choose a shared input space before adding shots and change it per row afterward.
+* **OCIO Configuration** accepts an absolute local path to a trusted project `.ocio` file. The default is the built-in ACES 1.3 Studio configuration. Active scene spaces are converted to linear Rec.709, then encoded with the sRGB transfer for model PNGs. The native sRGB option passes through already encoded RGB. Viewer looks are excluded. Masks and matte values receive no color transform.
+* Source EXRs require a flat, full-frame, single part with full-resolution HALF or FLOAT R, G and B channels. Export multilayer plates to a compatible RGB pass first if the channels are named differently. All frames in the shot must have the same size.
+* **Manual ROI** supports drawing on the source or entering left, top, right and bottom in pixels from the top left. Right and bottom are exclusive. **Auto Crop by Alpha** uses a separate guide or the embedded alpha. A mask template such as `mask.####.exr` follows source numbering. A literal mask file applies to every frame. Positive alpha defines crop support. An empty guide uses the full frame. **Show Area** previews the current frame until a range is prepared, then shows the union over the range.
+* **Apply to All** copies FPS, Working Long Edge, Temporal Window, Temporal Overlap, Frame Hold and Seed to the other pending shots. Each keeps its own path, color, range, crop and output. See [Temporal Fusion settings](LTX_ALPHA.md#temporal-fusion-settings) for the workload calculation and defaults.
+
+## Render and review
+
+Set **Output Folder** for the batch. The selected shot can override this folder, name and version under **Output**. With root `D:\mattes`, shot `sh010` and version `v001`, the first output is `D:\mattes\sh010\v001\alpha.1001.exr`. The output is a single raw half-float A channel with the original frame size and numbering.
+
+**Run Queue** runs pending shots, including retries. **Render Shot** runs only the selection. **Render Frame** writes the displayed frame to the same sequence. A single-frame render lacks the surrounding temporal context. Use a new version or enable **Overwrite Existing EXRs** before rendering over existing frames. Use the stop button beside a job to cancel it, or **Cancel All** to cancel the batch.
+
+**Cache Frames** prepares and verifies model inputs without inference. **Refresh Frames** forces a rebuild. Rendering prepares inputs automatically. The adapter writes its input PNGs and receipts in `_kyven_work/alpha_web` under the version. Custom OCIO configurations may reference external LUTs, so the adapter rebuilds those inputs on each run. Allow room for the input cache and the usual LTX worker scratch.
+
+Scrub a frame and switch between **Source**, **Alpha**, **Source + Alpha** over a checkerboard and **Cutout** over black. These are scaled browser previews. Use the copy button beside the output path to paste the sequence into a Nuke Read set to raw. Creating Read or Keymix nodes and installing models through Model Manager remain Nuke operations.

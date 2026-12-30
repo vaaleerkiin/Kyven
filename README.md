@@ -18,6 +18,8 @@ Follow the same runner through 49 frames of an ActionVFX parking-lot chase. Each
 
 ### LTX Alpha Gen
 
+For several shots on disk, open `alpha-web.cmd` to [queue sequences from a local browser](docs/ALPHA_WEB.md). Each shot has its own input color space, frame range, crop, sampling settings and output version. The browser uses the same Kyven Server as Nuke.
+
 <a href="docs/images/demos/ltx-pf0061/alpha.mp4"><img src="docs/images/demos/ltx-pf0061/alpha.jpg" alt="Play LTX Alpha Gen showing the source, matte and runner over a checkerboard"></a>
 
 Generate a first roto pass from the RGB clip. A rough mask can guide the crop. Watch the gap between the runner’s legs and check the blurred hand before using the matte. [Play Alpha Gen](docs/images/demos/ltx-pf0061/alpha.mp4) · [Alpha Gen guide](docs/LTX_ALPHA.md)

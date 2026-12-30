@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kyven · LTX Alpha Gen</title>
+  <link rel="icon" href="/kyven.png">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M2 19V5a1 1 0 0 1 1-1h6l2 3h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Zm0-9h20"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8Z"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="compare" viewBox="0 0 24 24"><path d="M12 2v20M8 5H3v14h5m8-14h5v14h-5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+  </svg>
+  <header>
+    <div class="brand"><img src="/kyven.png" alt=""><b>KYVEN</b><span>/</span><h1>LTX Alpha Gen</h1></div>
+    <div class="spacer"></div>
+    <div id="connection" role="status">Connecting…</div>
+    <button class="primary" id="start" disabled><svg><use href="#play"/></svg><span>Run Queue</span></button>
+  </header>
+  <div id="alert" role="alert" hidden><span></span><button aria-label="Dismiss message">×</button></div>
+  <main>
+    <div class="workspace">
+      <section class="queue">
+        <div class="bar">
+          <h2><svg><use href="#stack"/></svg>Shots</h2><span id="total" class="count">0</span>
+          <span id="summary" class="muted"></span><div class="spacer"></div>
+          <button id="stop" class="text danger" hidden>Cancel All</button>
+          <button id="more" class="text" hidden><svg><use href="#plus"/></svg>Add Shots</button>
+        </div>
+        <div id="rows"></div>
+        <div id="importer">
+          <label for="paths">Sequence Paths <span class="muted">one per line</span></label>
+          <div class="entry">
+            <textarea spellcheck="false" id="paths" rows="2" placeholder="D:\shots\sh010\plate.####.exr&#10;D:\shots\sh020\plate.1001.png"></textarea>
+            <button id="add" disabled><svg><use href="#plus"/></svg>Add Shots</button>
+          </div>
+          <small>Enter a folder, a frame or a pattern with #### or %04d. Supported formats include EXR, PNG, TIFF and JPEG.</small>
+        </div>
+        <div class="destination">
+          <svg><use href="#folder"/></svg>
+          <label for="root">Output Folder</label>
+          <input id="root" type="text" spellcheck="false" placeholder="D:\renders\mattes">
+          <span class="format">EXR · A · 16F</span>
+        </div>
+      </section>
+
+      <section class="viewer">
+        <div class="bar">
+          <h2><svg><use href="#compare"/></svg>Viewer</h2><div class="spacer"></div>
+          <div id="modes" role="group" aria-label="View mode">
+            <button aria-pressed="true" data-mode="source">Source</button>
+            <button aria-pressed="false" data-mode="alpha">Alpha</button>
+            <button aria-pressed="false" data-mode="rgba">Source + Alpha</button>
+            <button aria-pressed="false" data-mode="cutout">Cutout</button>
+          </div>
+        </div>
+        <div id="screen">
+          <div id="empty">
+            <svg viewBox="0 0 140 92" aria-hidden="true">
+              <g transform="skewY(-7)" fill="#172430" stroke="#56758b">
+                <rect x="19" y="20" width="76" height="50" rx="4"/>
+                <rect x="32" y="30" width="76" height="50" rx="4" fill="#203849" stroke="#739ab6"/>
+                <rect x="45" y="40" width="76" height="50" rx="4" fill="#101c27" stroke="#aad8ee"/>
+                <path d="M83 47a18 18 0 0 0 0 36Z" fill="#acd7ed" stroke="none"/>
+                <circle cx="83" cy="65" r="18" stroke="#acd7ed" fill="none"/>
+                <path d="M83 47v36m5-33v30m5-28v26m5-22v18" stroke="#acd7ed"/>
+              </g>
+            </svg>
+            <strong>Select a shot to preview</strong>
+            <span>Enter a path above to check the color and crop.</span>
+          </div>
+          <canvas hidden id="canvas" aria-label="Frame preview and ROI selection"></canvas>
+          <div hidden id="viewError" role="status"></div>
+          <span hidden id="loading">Loading frame…</span>
+        </div>
+        <div id="timeline" class="bar" hidden>
+          <button id="prev" title="Previous frame" aria-label="Previous frame">‹</button>
+          <input id="frame" type="number" aria-label="Frame number">
+          <button id="next" title="Next frame" aria-label="Next frame">›</button>
+          <input id="scrub" type="range" aria-label="Scrub through the sequence">
+          <button id="single">Render Frame</button>
+        </div>
+        <div class="details" id="geometry" hidden></div>
+        <div class="details" id="jobInfo" role="status" hidden></div>
+      </section>
+    </div>
+
+    <section class="inspector">
+      <div class="bar">
+        <h2><svg><use href="#sliders"/></svg><span id="inspectorTitle">Settings</span></h2>
+        <div class="spacer"></div>
+        <button id="apply" class="text" hidden title="Copy Sampling, FPS and Working Long Edge to the other pending shots">Apply to All</button>
+      </div>
+      <form id="controls" autocomplete="off">
+        <fieldset id="settings">
+          <div class="group">
+            <h3>Source</h3>
+            <label id="sourceField" hidden>Source<input name="source_pattern" type="text" spellcheck="false" required></label>
+            <label>Color Space<select name="color_space" required></select></label>
+            <details id="config"><summary>OCIO Configuration</summary>
+              <label>Path to .ocio file<input type="text" name="ocio_config" placeholder="Built-in ACES 1.3 Studio" spellcheck="false"></label>
+            </details>
+            <div class="grid three">
+              <label>First<input type="number" name="first_frame" required disabled></label>
+              <label>Last<input type="number" name="last_frame" required disabled></label>
+              <label>FPS<input type="number" name="fps" min="0.001" max="1000" step="any" value="24" required></label>
+            </div>
+          </div>
+          <div class="group">
+            <h3>Processing Area</h3>
+            <div class="grid area">
+              <label>Working Long Edge<select name="long_edge">
+                <option>384</option><option>640</option><option>960</option><option>1280</option><option selected>1920</option>
+              </select></label>
+              <label>Crop Mode<select name="crop_mode">
+                <option value="full">Full Frame</option><option value="auto">Auto Crop by Alpha</option><option value="manual">Manual ROI</option>
+              </select></label>
+            </div>
+            <label id="maskField" hidden>Mask Path<input name="mask_pattern" type="text" placeholder="Source alpha" spellcheck="false">
+              <small>Use #### for a sequence or a single file for the entire shot.</small>
+            </label>
+            <div id="manual" hidden>
+              <small>Draw a rectangle on the frame or enter pixel coordinates from the top left.</small>
+              <div class="grid four">
+                <label>Left<input name="left" type="number" value="0"></label>
+                <label>Top<input name="top" type="number" value="0"></label>
+                <label>Right<input name="right" type="number"></label>
+                <label>Bottom<input name="bottom" type="number"></label>
+              </div>
+            </div>
+            <div id="padding" class="grid" hidden>
+              <label>Padding (px)<input name="context_padding" type="number" min="0" value="128"></label>
+              <label class="inline"><input id="showArea" type="checkbox" checked>Show Area</label>
+            </div>
+          </div>
+          <div class="group">
+            <h3>Sampling</h3>
+            <div class="grid">
+              <label>Temporal Window<select name="window"></select></label>
+              <label>Temporal Overlap<select name="overlap_percent">
+                <option value="50">50%</option><option value="25">25%</option>
+              </select></label>
+              <label id="customField" hidden>Custom Window<input name="custom" type="number" min="9" max="993" step="8" value="57"></label>
+              <label>Frame Hold<select name="frame_hold"></select></label>
+              <label>Seed<input name="seed" inputmode="numeric" pattern="[0-9]+" type="text" required value="42"></label>
+            </div>
+            <small id="workload">These settings apply to new shots.</small>
+          </div>
+          <div class="group">
+            <h3>Output</h3>
+            <div class="grid names">
+              <label>Shot Name<input name="name" type="text" required placeholder="From path" disabled></label>
+              <label>Version<input name="version" type="text" required value="v001"></label>
+              <button type="button" id="bump" title="Next version" aria-label="Next version"><svg><use href="#plus"/></svg></button>
+            </div>
+            <label id="overrideField" hidden>Shot Output Folder<input type="text" name="override" placeholder="Use batch output folder" spellcheck="false"></label>
+            <label class="inline"><input type="checkbox" name="overwrite">Overwrite Existing EXRs</label>
+            <div class="output"><code id="outPath">… / shot / v001 / alpha.####.exr</code>
+              <button type="button" id="copyPath" aria-label="Copy path for Nuke Read" title="Copy path for Nuke Read" hidden><svg><use href="#copy"/></svg></button>
+            </div>
+          </div>
+        </fieldset>
+        <div id="actions" hidden>
+          <button type="button" id="prepare">Cache Frames</button>
+          <button type="button" id="refresh">Refresh Frames</button>
+          <button type="button" id="render">Render Shot</button>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

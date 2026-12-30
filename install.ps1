@@ -300,7 +300,7 @@ try {
 
     Invoke-Native $VenvPython @("-I", (Join-Path $KyvenRoot "scripts\setup_opencv.py"))
     Write-Step "Installing Kyven inside .venv"
-    Invoke-Native $VenvPython @("-m", "pip", "install", "--upgrade", ".[tracking]")
+    Invoke-Native $VenvPython @("-m", "pip", "install", "--upgrade", ".[tracking,alpha-web]")
 
     $LtxSetup = Join-Path $KyvenRoot "scripts\setup_ltx_alpha.py"
     if ($LtxModels) {

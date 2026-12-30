@@ -1,0 +1,271 @@
+"""Exercise the browser API and its queue with synthetic plates and a stand-in engine."""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import threading
+import time
+from http.client import HTTPConnection
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from kyven.alpha_web.app import WebServer
+from kyven.alpha_web.shots import Shot
+from kyven.cancellation import CancellationToken
+from kyven.errors import KyvenError
+from kyven.ltx_alpha.request import AlphaRequest
+
+
+class FakeClient:
+    def __init__(self):
+        self.payloads = []
+        self.errors = {}
+        self.cancelled = []
+        self.hold = False
+        self.started = threading.Event()
+
+    def health(self):
+        return {"service": "kyven"}
+
+    def submit_ltx_alpha(self, payload):
+        request = AlphaRequest.from_payload(payload)
+        assert all(path.is_file() for path in request.inputs())
+        self.payloads.append(payload)
+        return str(len(self.payloads))
+
+    def job(self, job_id):
+        if job_id in self.cancelled:
+            return {"status": "cancelled"}
+        if job_id in self.errors:
+            return {"status": "failed", "error": self.errors[job_id]}
+        if self.hold:
+            self.started.set()
+            return {"status": "running", "progress": .25, "progress_message": "Sampling"}
+        return {"status": "succeeded", "result": {"cached": False, "id": job_id}}
+
+    def cancel(self, job_id):
+        self.cancelled.append(job_id)
+
+
+@pytest.fixture
+def web():
+    with WebServer(FakeClient(), port=0) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01})
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.fixture
+def shot(tmp_path):
+    def create(name="plate", **settings):
+        for frame, point in [(1001, (1, 2)), (1002, (7, 4))]:
+            image = Image.new("RGBA", (12, 8), (64, 0, 0, 0))
+            image.putpixel(point, (64, 0, 0, 1))
+            image.save(tmp_path / f"{name}.{frame}.png")
+        return {"source_pattern": str(tmp_path / f"{name}.####.png"), "first_frame": 1001,
+                "last_frame": 1002, "color_space": "sRGB", "name": name, "version": "v001",
+                "output_root": str(tmp_path / "out"), **settings}
+    return create
+
+
+def post(web, method, data=None, expected=200, **headers):
+    client = HTTPConnection(*web.server_address, timeout=5)
+    auth = {"Authorization": f"Bearer {web.token}", "Origin": web.origin,
+            "Content-Type": "application/json"}
+    try:
+        client.request("POST", f"/api/{method}", json.dumps({} if data is None else data),
+                       {**auth, **headers})
+        response = client.getresponse()
+        result = json.loads(response.read())
+        assert response.status == expected, result
+        assert response.getheader("Cache-Control") == "no-store"
+        assert web.token not in json.dumps(result)
+        if expected != 200:
+            assert result["error"]
+        return result
+    finally:
+        client.close()
+
+
+def finished(web):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        jobs = post(web, "jobs")["jobs"]
+        if jobs and all(j["status"] in {"succeeded", "cancelled", "failed"} for j in jobs):
+            return jobs
+        time.sleep(.02)
+    pytest.fail(f"Jobs did not finish: {jobs}")
+
+
+def test_english_page_and_assets_are_available_without_exposing_credentials(web):
+    for path, mime in (("/", "text/html"), ("/app.css", "text/css"), ("/kyven.png", "image/png"),
+                       ("/app.js", "text/javascript"), ("/viewer.js", "text/javascript")):
+        client = HTTPConnection(*web.server_address, timeout=5)
+        try:
+            client.request("GET", path)
+            response = client.getresponse()
+            body = response.read()
+            assert response.status == 200 and body
+            assert response.headers.get_content_type() == mime
+            assert web.token.encode() not in body
+            if path == "/":
+                assert b'lang="en"' in body
+                assert b"Run Queue" in body and b"Add Shots" in body
+        finally:
+            client.close()
+
+
+def test_http_session_validation_and_settings(web):
+    assert web.server_address[0] == "127.0.0.1"
+    assert web.url == web.origin + "/#" + web.token
+    post(web, "init", expected=403, Origin="http://example.invalid")
+    post(web, "init", expected=403, Host="example.invalid")
+    post(web, "init", expected=403, Authorization="")
+    post(web, "init", expected=403, Authorization="Bearer other")
+    post(web, "init", expected=400, **{"Content-Type": "text/plain"})
+    post(web, "init", [], expected=400)
+    init = post(web, "init")
+    assert init["health"] == {"service": "kyven"} and not init["jobs"]
+    assert "sRGB" in init["spaces"] and 57 in init["windows"] and init["holds"] == [1, 2, 4, 8]
+    assert post(web, "colors", {"config": ""})["spaces"] == init["spaces"]
+    data = {"count": 49, "window": 57, "hold": 4, "overlap": 25}
+    assert post(web, "workload", data) == {
+        "held": 193, "padded": 193, "windows": 4, "frames_per_step": 228}
+    post(web, "workload", {**data, "window": 10}, expected=400)
+
+
+def test_discover_and_preview_do_not_require_output_or_start_jobs(web, tmp_path, shot):
+    spec = shot(crop_mode="auto", context_padding=1, color_space="Linear Rec.709")
+    del spec["output_root"]
+    row, = post(web, "discover", {"path": str(tmp_path)})["shots"]
+    assert (row["first_frame"], row["last_frame"], row["count"]) == (1001, 1002, 2)
+    data = post(web, "preview", {"spec": spec, "frame": 1001})
+    assert data["source_size"] == [12, 8] and data["processing_roi"] == [0, 1, 3, 4]
+    assert data["content_size"] == [3, 3] and data["canvas"] == [64, 64]
+    with Image.open(io.BytesIO(base64.b64decode(data["image"]))) as image:
+        assert image.getpixel((0, 0)) == (137, 0, 0)
+    post(web, "preview", {"spec": spec, "frame": 1003}, expected=400)
+    assert not web.client.payloads and not (tmp_path / "out").exists()
+
+
+def test_preview_preserves_fractional_exr_coverage_in_each_mode(web, shot):
+    exr = pytest.importorskip("OpenEXR")
+    spec = shot()
+    request = {"spec": spec, "frame": 1001, "mode": "alpha"}
+    post(web, "preview", request, expected=400)
+    target = Shot.parse(spec).request.output_dir / "alpha.1001.exr"
+    target.parent.mkdir(parents=True)
+    exr.File({}, {"A": np.full((8, 12), .5, dtype=np.float16)}).write(str(target))
+    for mode, pixel in [("alpha", 128), ("rgba", (64, 0, 0, 128)), ("cutout", (32, 0, 0))]:
+        data = post(web, "preview", {**request, "mode": mode})
+        with Image.open(io.BytesIO(base64.b64decode(data["image"]))) as image:
+            assert image.getpixel((0, 0)) == pixel
+
+
+def test_render_two_shots_maps_each_request_and_survives_reload(web, tmp_path, shot):
+    mask = tmp_path / "crop.png"
+    Image.new("L", (12, 8), 1).save(mask)
+    first = shot("A", crop_mode="auto", mask_pattern=str(mask), context_padding=3,
+                 long_edge=960, window=97, frame_hold=4, overlap_percent=25, fps=23.976,
+                 seed="9223372036854775807", output_dir="ignored", artist_sequence=False)
+    second = shot("B", crop_mode="manual", roi=[1, 2, 9, 6], color_space="Linear Rec.709")
+    queued = post(web, "submit", {"shots": [first, second]})["jobs"]
+    jobs = finished(web)
+    assert [j["id"] for j in jobs] == [j["id"] for j in queued]
+    assert all(j["status"] == "succeeded" and j["progress"] == 1 for j in jobs)
+    assert [j["spec"] for j in post(web, "init")["jobs"]] == [first, second]
+    assert all("spec" not in job for job in jobs)
+    a, b = [AlphaRequest.from_payload(p) for p in web.client.payloads]
+    assert (a.seed, a.fps, a.long_edge, a.frame_hold, a.window, a.overlap_percent) == (
+        2**63 - 1, 23.976, 960, 4, 97, 25)
+    assert (a.crop_mode, a.context_padding, b.crop_mode, b.roi) == ("auto", 3, "manual", (1, 2, 9, 6))
+    assert a.artist_sequence and b.artist_sequence and b.mask_pattern is None
+    assert a.output_dir == tmp_path / "out" / "A" / "v001"
+    assert b.output_dir == tmp_path / "out" / "B" / "v001"
+    with Image.open(next(a.sources(a.mask_pattern))) as guide:
+        assert guide.getbbox() == (0, 0, 12, 8) and guide.getpixel((0, 0)) == 255
+    for request, red in [(a, 64), (b, 137)]:
+        with Image.open(next(request.sources())) as image:
+            assert image.mode == "RGB" and image.getpixel((0, 0)) == (red, 0, 0)
+
+
+def test_cancel_active_and_queued_and_reject_duplicate_version(web, shot):
+    web.client.hold = True
+    a, b = shot("A"), shot("B")
+    running, pending = post(web, "submit", {"shots": [a, b]})["jobs"]
+    assert web.client.started.wait(5)
+    post(web, "submit", {"shots": [a]}, expected=400)
+    post(web, "cancel", {"id": pending["id"]})
+    post(web, "cancel", {"id": running["id"]})
+    assert [j["status"] for j in finished(web)] == ["cancelled", "cancelled"]
+    assert web.client.cancelled == ["1"] and len(web.client.payloads) == 1
+
+
+def test_preparation_reuses_only_verified_inputs_and_refresh_skips_cache(web, tmp_path, shot):
+    spec = shot(crop_mode="auto", context_padding=0)
+
+    def prepare(action="prepare"):
+        post(web, "submit", {"shots": [spec], "action": action})
+        result = finished(web)[-1]
+        assert result["status"] == "succeeded", result
+        return result["result"]
+
+    first = prepare()
+    assert first["reused"] == 0 and first["processing_roi"] == [1, 2, 8, 5]
+    assert prepare()["reused"] == 2
+    Image.new("RGB", (12, 8), "blue").save(tmp_path / "plate.1002.png")
+    changed = prepare()
+    assert changed["reused"] == 1 and changed["processing_roi"] == [1, 2, 2, 3]
+    cached = next(Shot.parse(spec).request.sources())
+    cached.write_bytes(b"damaged")
+    assert prepare()["reused"] == 1
+    assert prepare("refresh")["reused"] == 0
+    spec["color_space"] = "Linear Rec.709"
+    assert prepare()["reused"] == 0
+    assert not web.client.payloads
+
+
+def test_invalid_specs_and_batch_collisions_are_rejected_before_enqueue(web, shot):
+    a, b = shot("A"), shot("B")
+    for changes in ({"name": "../B"}, {"version": ".."}, {"name": "a/b"},
+                    {"version": "x%04d"}, {"output_root": "relative"}, {"last_frame": 101001},
+                    {"source_pattern": "relative.png"}, {"window": 24}, {"seed": str(2**63)},
+                    {"name": "A"}, {"crop_mode": "auto", "mask_pattern": str(
+                        Shot.parse(a).request.output_dir / "mask.png")}):
+        post(web, "submit", {"shots": [a, {**b, **changes}]}, expected=400)
+    assert not post(web, "jobs")["jobs"] and not web.client.payloads
+
+
+def test_overwrite_requires_opt_in_and_never_allows_source_alias(shot):
+    spec = shot()
+    task = Shot.parse(spec)
+    target = task.request.output_dir / "alpha.1001.exr"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"keep")
+    token = CancellationToken()
+    with pytest.raises(ValueError, match="alpha.1001.exr"):
+        task.validate_paths(token, render=True)
+    Shot.parse({**spec, "overwrite": True}).validate_paths(token, render=True)
+    alias = Shot.parse({**spec, "source_pattern": str(target), "overwrite": True})
+    with pytest.raises(KyvenError):
+        alias.validate_paths(token, render=True)
+    assert target.read_bytes() == b"keep"
+
+
+def test_missing_frame_and_worker_error_do_not_stop_the_batch(web, shot):
+    bad = shot("A", last_frame=1003)
+    web.client.errors["1"] = {"message": "No model.", "technical_detail": "Adapter missing.",
+                              "suggested_action": "Open Model Manager."}
+    post(web, "submit", {"shots": [bad, shot("B"), shot("C")]})
+    first, second, third = finished(web)
+    assert first["status"] == "failed" and "1003" in first["error"]
+    assert second["status"] == "failed"
+    assert second["error"] == "No model. Adapter missing. Open Model Manager."
+    assert third["status"] == "succeeded" and len(web.client.payloads) == 2

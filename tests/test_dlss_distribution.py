@@ -33,6 +33,10 @@ def test_distribution_contains_managed_worker_and_installer_but_no_workstation_s
     with zipfile.ZipFile(output) as archive:
         names = set(archive.namelist())
         assert "Kyven/install.cmd" in names
+        assert "Kyven/alpha-web.cmd" in names
+        assert "Kyven/src/kyven/alpha_web/__main__.py" in names
+        for asset in ("index.html", "app.js", "viewer.js", "app.css", "kyven.png"):
+            assert f"Kyven/src/kyven/alpha_web/static/{asset}" in names
         sam2_wheel, = (root / "requirements/wheels").glob("hq_sam_2-*.whl")
         assert archive.read("Kyven/requirements/wheels/" + sam2_wheel.name) == sam2_wheel.read_bytes()
         assert "Kyven/hosts/nuke/kyven_nuke/dlss_node.py" in names

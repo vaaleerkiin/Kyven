@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 FOLDERS = ("src", "hosts", "native", "docs", "requirements", "scripts", "plugins")
-ROOT_FILES = ("install.cmd", "install.ps1", "pyproject.toml", "README.md", "LICENSE",
+ROOT_FILES = ("install.cmd", "install.ps1", "alpha-web.cmd", "pyproject.toml", "README.md", "LICENSE",
               "THIRD_PARTY_NOTICES.md", "PROJECT_BIBLE.md", "CODEX.md", "OWNER_NOTES.md")
 
 

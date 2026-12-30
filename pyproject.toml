@@ -18,6 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+alpha-web = ["OpenEXR==3.4.14", "opencolorio==2.4.2", "opencv-python>=4.10,<5"]
 dlss = ["OpenEXR==3.4.14"]
 tracking = ["opencv-python>=4.10,<5", "OpenEXR==3.4.14", "packaging>=23"]
 dev = [
@@ -46,6 +47,7 @@ kyven = "kyven.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
+"kyven.alpha_web" = ["static/*"]
 kyven = ["resources/**/*.json", "resources/**/*.yaml", "resources/dlss/**/*", "resources/generative_fill/*"]
 
 [tool.ruff]

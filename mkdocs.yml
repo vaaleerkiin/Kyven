@@ -78,6 +78,7 @@ nav:
       - Refine: REFINE.md
       - LTX video tools:
           - LTX Alpha Gen: LTX_ALPHA.md
+          - Alpha Gen in a browser: ALPHA_WEB.md
           - LTX Clean Plate: LTX_CLEAN_PLATE.md
       - Masked editing:
           - Inpaint: INPAINT.md
