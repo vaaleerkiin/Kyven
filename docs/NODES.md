@@ -15,6 +15,8 @@ The [parking lot chase](EXAMPLES.md#parking-lot-chase) shows a video matte and a
 | A first-pass matte from RGB video | [LTX Alpha Gen](LTX_ALPHA.md) | Soft alpha at source size | Uses neighboring frames |
 | A background behind a moving object | [LTX Clean Plate](LTX_CLEAN_PLATE.md) | Full-frame reconstructed background | Can recover detail visible in other frames |
 | A better soft edge on an existing mask | [Refine](#refine) | Soft refined alpha | Independent frames |
+| Clean colour spill and extend edge RGB while keeping an existing matte | [Foreground Recovery](FOREGROUND_RECOVERY.md) | Straight or premultiplied RGBA with unchanged alpha | Live in Nuke, optional WAFT stabilization |
+| To recover moving edges and extend texture past the matte | [Smart Edge Extend](SMART_EDGE_EXTEND.md) | Straight or premult RGBA with the supplied alpha | Optional WAFT or motion EXR |
 | To recover RGB at the edge of a supplied matte | [FBA Edge Extend — NON-COMMERCIAL TEST](FBA_EDGE_TEST.md) | Straight or premult RGBA with the supplied alpha | Independent frames, commercial use prohibited |
 | To remove an object without a prompt | [Inpaint](#inpaint) | Reconstructed RGB | Independent frames |
 | To add, replace, change or remove content using text | [Generative Fill](#generative-fill) | Generated RGB within the result permission mask | Independent frames |

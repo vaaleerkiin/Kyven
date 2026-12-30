@@ -19,6 +19,8 @@ Segment, Refine, Inpaint, Generative Fill and DLSS process their inputs on the l
 | Generate a full-frame background across a shot | **Kyven → LTX → Clean Plate** | [LTX Clean Plate](LTX_CLEAN_PLATE.md) |
 | Edit a still frame using a text instruction | **Kyven Generative Fill** | [Generative Fill](GENERATIVE_FILL.md) |
 | Apply optional RTX neural reconstruction | **Kyven DLSS** | [DLSS](DLSS.md) |
+| Recover and extend RGBA edge colour with unchanged alpha and optional WAFT vectors | **Foreground Recovery** | [Live RGB recovery](FOREGROUND_RECOVERY.md) |
+| Clean and extend straight RGB under a supplied matte | **Smart Edge Extend** | [Source RGBA and Vectors](SMART_EDGE_EXTEND.md) |
 | Generate motion or smart vectors from a sequence | **WAFT SmartVector** | [WAFT](WAFT.md) |
 
 Typical roto graph:
@@ -56,6 +58,10 @@ setup.
 ## Create and update nodes
 
 Open **Nodes > Kyven** for the image tools and WAFT. Point Tracker and Planar Tracker are under **Kyven > Tracking**.
+
+On Windows with Nuke 16.0, create a fresh [Smart Edge Extend](SMART_EDGE_EXTEND.md)
+for live Viewer updates. Connect one RGBA Source and optional WAFT vectors.
+Existing cached Groups keep their original processing controls.
 
 After updating Kyven, restart Nuke and reopen the script. If a saved Group has an older panel, select it and use the matching **Upgrade Selected … Node** command in the Kyven menu. For a tracker, use **Tracking > Upgrade Selected Tracking UI**. For WAFT, install the complete Cattery folder and create a fresh node. [WAFT installation](WAFT.md)
 

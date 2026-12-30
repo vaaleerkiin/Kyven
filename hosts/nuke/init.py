@@ -19,6 +19,10 @@ if (_waft / "WAFT.gizmo").is_file():
 
 from kyven_nuke.viewer_captions import plugin_directory
 
-_captions = plugin_directory(nuke)
-if _captions:
-    nuke.pluginAddPath(_captions.as_posix())
+_native = (
+    plugin_directory(nuke)
+    or plugin_directory(nuke, "KyvenSmartEdgeExtend")
+    or plugin_directory(nuke, "KyvenForegroundRecovery")
+)
+if _native:
+    nuke.pluginAddPath(_native.as_posix())

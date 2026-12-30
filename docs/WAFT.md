@@ -65,6 +65,10 @@ Section headings each start on their own row. Custom node names are preserved.
 | Control | Behavior |
 | --- | --- |
 | Processing Resolution | Limits the longest working edge to 512, 768, 1024, or Full Source. Smaller images are not enlarged. |
+| Use ROI | Enable a source-space crop before applying Processing Resolution. Off by default. |
+| Processing ROI | Drag the box in the Viewer or keyframe its four edges. Both neighbours use the current frame's box. |
+| Context (px) | Expand the input on each side for tracking, clipped to the source. Default 64 px. |
+| Fit Input | Reset the box to the input dimensions at this frame. |
 | Precision | GPU FP16 selects `WAFT.cat`; FP32 selects `WAFT_FP32.cat`. |
 | Use GPU if available | Turning this off selects the FP32 model for CPU rendering. |
 | Grid Suppression | 0 returns raw flow; 1 is the default vector smoothing strength. Smoothing can remove small real movements. |
@@ -75,6 +79,19 @@ The output format and bounds follow the connected source, including when the
 project format differs. Vector lengths are rescaled independently in X and Y after
 reduced-resolution processing. Start at 512; increase only when detail and available
 memory justify it. These controls do not change the trained model weights.
+
+## Tracking part of the frame
+
+Connect the plate, view it and open the WAFT properties with overlays enabled.
+Check **Use ROI**, then drag **Processing ROI** around the object. Leave enough
+context for its movement between frames. WAFT tracks the padded crop and places
+the vectors back in source coordinates. Both outputs are zero outside the
+unpadded box. To track the entire frame again, clear **Use ROI**.
+
+At Full Source a smaller crop reduces inference work. With a 512 px cap the main
+benefit may be additional object detail at similar GPU cost. When feeding
+[Smart Edge Extend](SMART_EDGE_EXTEND.md), select **Smart Vectors** and connect
+the output to **Vectors**. The native node follows ROI edits in the Viewer.
 
 ## Outputs
 

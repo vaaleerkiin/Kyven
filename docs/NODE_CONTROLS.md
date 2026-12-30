@@ -450,6 +450,7 @@ Inputs: `0` Source, `1` Mask.
 | **Cancel** (`cancel`) | Action | Requests cancellation of the current operation. Already completed cached frames are retained; cancellation may wait for the active processing step. |
 | **Output Mode** (`output_mode`) | Source + Alpha | Choose the result to display or switch to Source to compare with the input. Choices: Source + Alpha; Alpha; Cutout; Source. |
 | **Create Result Read** (`create_read`) | Action | Create a Nuke Read for the cached result at its source frame numbers. |
+| **Create Keymix Mask** (`create_keymix_mask`) | Action in Manual ROI | Create a [linked rectangular mask](LTX_ALPHA.md#repair-part-of-a-matte-with-keymix) without Context Padding. The new node has **Softness (px)** and **Erode (px)**, both initially 0. Both act inward. |
 | **Cache Folder** (`cache_root`) | Empty | Base directory for input snapshots and generated results. Cache files are organized under Folder / Name / Version. Choose a writable location with enough free space. |
 | **Cache Name** (`alpha_name`) | KyvenLTXAlphaGen | Name of this cache inside Cache Folder. Folder, name and version identify the cached files. |
 | **Version** (`cache_version`) | v001 | Selects the cache version, for example v001. Folder, Name and Version identify the files used by this node. Use New Cache Version to keep an earlier result while making another pass. |
@@ -618,6 +619,10 @@ Inputs: `0` Source, `1` Occlusion.
 [Task guide](WAFT.md)
 
 Inputs: `0` Input1.
+
+For regional tracking enable **Use ROI**, drag **Processing ROI** in the Viewer
+and adjust **Context (px)** (default 64). **Fit Input** restores the full frame.
+To use this result for [Smart Edge Extend](SMART_EDGE_EXTEND.md), select **Smart Vectors**.
 
 | Control | Initial value / action | What it does |
 | --- | --- | --- |

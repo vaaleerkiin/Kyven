@@ -70,6 +70,20 @@ def _state(node: Any, frame: int, project: dict | None = None) -> dict:
     if kind == "dlss":
         from kyven_nuke.dlss_inputs import snapshot_state
         state["dlss_input"] = snapshot_state(node, frame)
+    if kind == "edge_extend":
+        packed = "edge_input_mode" in knobs
+        if packed:
+            state["edge_input_mode"] = node["edge_input_mode"].value()
+        state["edge_inputs"] = [node.input(i).fullName() if node.input(i) is not None else ""
+                                for i in range(2 if packed else 3)]
+        if "temporal_radius" in knobs:
+            state["edge_input_contract"] = "rgba-vectors-2" if packed else "rgba-vectors-1"
+            flow = node.input(1 if packed else 2)
+            if flow is not None and flow.knob("WAFT") is not None:
+                state["waft"] = {key: flow[key].toScript() for key in (
+                    "use_roi", "roi_box", "roi_padding", "processing", "output_mode", "precision",
+                    "grid_cleanup", "cleanup_range", "useGPUIfAvailable", "in_colorspace"
+                ) if flow.knob(key) is not None}
     if kind in {"ltx_alpha", "ltx_clean_plate", "ltx_inpaint"}:
         source = node.input(0)
         state["ltx_source"] = source.fullName() if source is not None else ""
@@ -365,6 +379,9 @@ def _patterns(node: Any) -> list:
             else "inpaint" if "mask_grow" in node.knobs()
             else "refine" if "generate_trimap" in node.knobs() else "segment")
     inside = segment._inside
+    if kind == "edge_extend":
+        from kyven_nuke.edge_node import input_patterns
+        return input_patterns(node)
     if kind == "ltx_alpha":
         from kyven_nuke.ltx_alpha_node import input_patterns
         return input_patterns(node)

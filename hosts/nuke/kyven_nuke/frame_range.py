@@ -26,7 +26,10 @@ def resolve(nuke, node):
         root = nuke.root()
         return int(root["first_frame"].value()), int(root["last_frame"].value())
     if mode == "Input":
-        source = node.input(int(node.node("Source")["number"].value()))
+        inlet = node.node("Source")
+        if inlet is None and "temporal_radius" in knobs and "edge_name" in knobs:
+            inlet = node.node("RGB")
+        source = node.input(int(inlet["number"].value()))
         if source is None:
             raise ValueError("Connect Source to use the Input frame range.")
         return int(source.firstFrame()), int(source.lastFrame())

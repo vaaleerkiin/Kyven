@@ -1052,7 +1052,7 @@ def _cache_root(node: Any) -> Path:
     return root
 
 
-_ARTIST_CACHE_NAME_FIELDS = ("roto_name", "refine_name", "inpaint_name", "dlss_name")
+_ARTIST_CACHE_NAME_FIELDS = ("roto_name", "refine_name", "inpaint_name", "dlss_name", "edge_name")
 
 
 def _artist_cache_name_field(node: Any) -> str | None:
@@ -2664,7 +2664,7 @@ def upgrade_cache_fields(node: Any) -> None:
     kind = knobs["kyven_kind"].value() if "kyven_kind" in knobs else ""
     names = {"segment": "roto_name", "refine": "refine_name", "inpaint": "inpaint_name",
              "generative_fill": "inpaint_name", "dlss": "dlss_name", "ltx_alpha": "alpha_name",
-             "ltx_clean_plate": "alpha_name", "ltx_inpaint": "alpha_name"}
+             "ltx_clean_plate": "alpha_name", "ltx_inpaint": "alpha_name", "edge_extend": "edge_name"}
     folder = "cache_root"
     if "planar" in knobs:
         name = "track_name"

@@ -15,7 +15,8 @@ if str(Path(__file__).parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).parent))
 
 import kyven_nuke
-from kyven_nuke import fba_edge_node, tracking_node
+from kyven_nuke import edge_node, fba_edge_node, tracking_node
+from kyven_nuke.viewer_captions import plugin_directory
 
 ICONS_ROOT = Path(__file__).parent / "icons"
 nuke.pluginAddPath(str(ICONS_ROOT))
@@ -26,6 +27,11 @@ menu.addCommand("Model Manager...", kyven_nuke.show_model_manager, icon=LOGO_ICO
 menu.addSeparator()
 menu.addCommand("Segment", kyven_nuke.create_segment_node, icon=LOGO_ICON)
 menu.addCommand("Refine", kyven_nuke.create_refine_node, icon=LOGO_ICON)
+if plugin_directory(nuke, "KyvenForegroundRecovery"):
+    menu.addCommand(
+        "Foreground Recovery", 'nuke.createNode("KyvenForegroundRecovery")', icon=LOGO_ICON
+    )
+menu.addCommand(edge_node.TITLE, edge_node.create, icon=LOGO_ICON)
 menu.addCommand(fba_edge_node.TITLE, fba_edge_node.create, icon=LOGO_ICON)
 menu.addCommand("Inpaint", kyven_nuke.create_inpaint_node, icon=LOGO_ICON)
 menu.addCommand("Generative Fill", kyven_nuke.create_generative_fill_node, icon=LOGO_ICON)

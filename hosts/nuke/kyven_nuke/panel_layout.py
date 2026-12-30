@@ -22,6 +22,7 @@ def _update_title(node):
         detail = {
             "LTX Alpha Gen": "LTX 2.5 · Alpha Gen adapter",
             "LTX Clean Plate": "LTX 2.5 · Clean Plate adapter",
+            "Smart Edge Extend": "Foreground colour · BackgroundMattingV2",
             "STMap": "Native STMap warp",
             "Tracks to STMap": "Tracker4 · Deformable STMap",
             "STMap to Tracks": "STMap · Tracker4 export",
@@ -119,7 +120,7 @@ def apply(node: Any) -> bool:
     if "guide_section" not in knobs:
         range_keys += ("reference", "set_reference")
     cache_keys = ("cache_root", "map_cache", "alpha_name", "roto_name", "refine_name", "inpaint_name",
-                  "dlss_name", "track_name", "cache_version", "new_cache_version", "cache_frames",
+                  "dlss_name", "track_name", "edge_name", "cache_version", "new_cache_version", "cache_frames",
                   "refresh_frames", "load_cache", "load_result", "delete_node_cache", "cache_help")
     action_keys = ("current_processing_label", "process_frame", "process_range", "cancel", "reset_history",
                    "analyze_back", "analyze", "analyze_forward", "bake_mesh", "bake_motion", "bake_smart",
@@ -128,7 +129,7 @@ def apply(node: Any) -> bool:
                    "fill_method_tip", "confidence_width", "output_help")
     if "fill_result_mask_section" in main:
         output_keys += ("fill_result_mask_section", "fill_blend_margin", "edge_softness", "fill_preview_blend_mask")
-    output_keys += ("create_read", "create_plate_read", "create_result_read", "create_matte_read")
+    output_keys += ("create_read", "create_keymix_mask", "create_plate_read", "create_result_read", "create_matte_read")
     status_keys = ("kyven_status", "status", "observed", "start_server_control", "stop_server_control", "ltx_frame_workload")
     range_heading = "processing_section" if "processing_section" in main else "range_section"
     tail = {*range_keys, *cache_keys, *action_keys, *output_keys, *status_keys, range_heading,

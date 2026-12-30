@@ -62,6 +62,9 @@ def refresh_project_color(nuke: Any) -> None:
             elif kind.value() in {"ltx_clean_plate", "ltx_inpaint"}:
                 from kyven_nuke.ltx_clean_plate_node import configure_color
                 configure_color(nuke, group)
+            elif kind.value() == "edge_extend":
+                from kyven_nuke.edge_node import configure_color
+                configure_color(nuke, group)
             elif kind.value() == "fba_edge_test":
                 from kyven_nuke.fba_edge_node import configure_color
                 configure_color(nuke, group)
