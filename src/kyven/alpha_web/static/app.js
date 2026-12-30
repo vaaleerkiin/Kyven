@@ -8,10 +8,10 @@ if (location.hash) {
   if (sessionStorage.getItem("session") !== token) sessionStorage.removeItem("batch");
   sessionStorage.setItem("session", token);
 }
-async function api(path, body = {}) {
+async function api(path, body = {}, signal) {
   const response = await fetch("/api/" + path, {
     method: "POST", headers: {"Content-Type":"application/json", Authorization:"Bearer " + token},
-    body: JSON.stringify(body)
+    body: JSON.stringify(body), signal
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
@@ -29,7 +29,7 @@ const viewer = createViewer(api, roi => {
   if (active(selected) || busy) return;
   setRoi(roi);
   change("roi");
-});
+}, save, updateSingle);
 const active = row => ["queued","running","cancelling"].includes(row?.job?.status);
 const complete = row => row.job?.status === "succeeded" && row.job.action === "render" && !row.single;
 const ready = () => rows.filter(row => !active(row) && !complete(row));
@@ -37,10 +37,42 @@ const numeric = ["fps","first_frame","last_frame","long_edge","overlap_percent",
 const text = ["color_space","ocio_config","name","version","crop_mode","mask_pattern","source_pattern","seed"];
 const edges = ["left","top","right","bottom"];
 const clean = value => value.trim().replace(/^"(.*)"$/, "$1");
-const root = () => clean($("root").value);
+const pathFields = ["source_pattern", "mask_pattern", "ocio_config", "override"];
+function cleanPath(value) {
+  const path = value.trim();
+  const quoted = path.length >= 2 && ['""', "''", "“”"].includes(path[0] + path.at(-1));
+  return quoted ? path.slice(1, -1).trim() : path;
+}
+const pathLines = value => value.split(/\r\n?|\n/).map(cleanPath).filter(Boolean);
+const root = () => cleanPath($("root").value);
+
+for (const input of [$("paths"), $("root"), ...pathFields.map(field)]) {
+  const multiple = input === $("paths");
+  input.addEventListener("paste", event => {
+    const raw = event.clipboardData?.getData("text/plain");
+    if (!raw || input.matches(":disabled") || input.readOnly) return;
+    const paths = pathLines(raw);
+    if (!multiple && paths.length > 1) {
+      event.preventDefault();
+      alertUser("Paste one path here. Use Sequence Paths to add multiple shots.");
+      return;
+    }
+    const value = paths.join("\n");
+    if (value === raw) return;
+    event.preventDefault();
+    input.setRangeText(value, input.selectionStart, input.selectionEnd, "end");
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+    input.dispatchEvent(new Event("change", {bubbles:true}));
+  });
+  input.addEventListener("change", () => {
+    const value = multiple ? pathLines(input.value).join("\n") : cleanPath(input.value);
+    if (input.value !== value) input.value = value;
+  });
+}
 
 function save() {
-  const items = rows.map(r => ({spec:r.spec, frame:r.frame, single:r.single, id:r.job?.id}));
+  const items = rows.map(r => ({spec:r.spec, frame:r.frame, single:r.single,
+                               renderFrame:r.renderFrame, id:r.job?.id}));
   sessionStorage.setItem("batch", JSON.stringify({items, root:root(), current:rows.indexOf(selected)}));
 }
 function setRoi(box) {
@@ -49,13 +81,18 @@ function setRoi(box) {
 function read() {
   const spec = {};
   for (const name of numeric) spec[name] = Number(field(name).value);
-  for (const name of text) spec[name] = clean(field(name).value);
+  for (const name of text) {
+    spec[name] = pathFields.includes(name) ? cleanPath(field(name).value) : clean(field(name).value);
+  }
   spec.window = Number(field("window").value === "custom" ? field("custom").value : field("window").value);
   spec.roi = edges.every(k => field(k).value !== "") ? edges.map(k => Number(field(k).value)) : null;
   spec.overwrite = field("overwrite").checked;
-  spec.override = clean(field("override").value);
+  spec.override = cleanPath(field("override").value);
   spec.output_root = spec.override || root();
   return spec;
+}
+function updateSingle() {
+  $("single").disabled = busy || active(selected) || !viewer.hasFrame();
 }
 function showFields() {
   const crop = field("crop_mode").value;
@@ -67,7 +104,8 @@ function showFields() {
   for (const name of ["name","first_frame","last_frame","source_pattern"]) field(name).disabled = !selected;
   for (const id of ["sourceField","overrideField","actions"]) $(id).hidden = !selected;
   $("settings").disabled = busy || active(selected);
-  for (const id of ["prepare","refresh","render","single"]) $(id).disabled = busy || active(selected);
+  for (const id of ["prepare","refresh","render"]) $(id).disabled = busy || active(selected);
+  updateSingle();
   $("apply").hidden = rows.length < 2;
   $("apply").disabled = busy || active(selected);
   $("inspectorTitle").textContent = selected ? selected.spec.name || "Shot Settings" : "Settings";
@@ -80,25 +118,98 @@ function showFields() {
 function options(control, choices) {
   control.replaceChildren(...choices.map(value => new Option(value, value)));
 }
+
+const spaceSelect = field("color_space"), query = $("colorQuery"), results = $("colorResults");
+const normalize = text => text.toLowerCase().replace(/[-._/()\s]/g, "");
+function searchColors() {
+  const words = query.value.trim().split(/\s+/).map(normalize);
+  const items = [];
+  for (const option of spaceSelect.options) {
+    let key = normalize(option.text);
+    if (key.includes("slog") || key.includes("sgamut")) key += "sony";
+    if (!option.value || !words.every(word => key.includes(word))) continue;
+    const button = label("button", option.text);
+    button.type = "button";
+    button.onclick = () => {
+      spaceSelect.value = option.value;
+      toggleSearch(false);
+      spaceSelect.focus();
+      change("color_space");
+    };
+    items.push(button);
+  }
+  results.replaceChildren(...(items.length ? items : [label("small", "No matches in this OCIO configuration.")]));
+  results.scrollTop = 0;
+}
+function toggleSearch(open) {
+  $("findColor").setAttribute("aria-expanded", String(open));
+  spaceSelect.hidden = open;
+  results.hidden = query.hidden = !open;
+  query.value = "";
+  if (open) {
+    searchColors();
+    query.focus();
+  }
+}
+$("findColor").onclick = () => toggleSearch(query.hidden);
+query.oninput = searchColors;
+$("colors").onkeydown = event => {
+  if (query.hidden) return;
+  if (event.key === "Escape") {
+    toggleSearch(false);
+    spaceSelect.focus();
+  } else if (event.key === "Enter" && event.target === query) {
+    if (results.childElementCount === 1) results.querySelector("button")?.click();
+    else results.querySelector("button")?.focus();
+  } else if (event.key === "ArrowDown") {
+    (event.target === query ? results.querySelector("button") : event.target.nextElementSibling)?.focus();
+  } else if (event.key === "ArrowUp") {
+    (event.target.previousElementSibling || query).focus();
+  } else return;
+  event.preventDefault();
+};
+$("colors").onfocusout = event => {
+  if (!query.hidden && !$("colors").contains(event.relatedTarget)) toggleSearch(false);
+};
 async function setColors(spec) {
   const id = ++colorId;
   const config = spec.ocio_config;
-  const control = field("color_space");
   const space = spec.color_space;
+  toggleSearch(false);
+  // Keep the new shot's value while its project configuration loads.
+  options(spaceSelect, [space]);
+  $("findColor").disabled = true;
   try {
     const choices = config ? (await api("colors", {config})).spaces : [...spaces];
     if (id !== colorId) return;
     if (!selected) choices.unshift("auto");
-    if (!choices.includes(space)) {
-      options(control, ["", ...choices]);
-      control.options[0].text = "Select a color space";
-      spec.color_space = "";
-      alertUser("The selected config does not include “" + space + "”. Choose another space.");
-    } else {
-      options(control, choices);
-      if (!selected) control.options[0].text = "Auto · Linear Rec.709 for EXR, sRGB for other files";
-      control.value = space;
+    const groups = new Map();
+    for (const name of choices) {
+      const group = ["auto", "sRGB", "Linear Rec.709", "ACEScg"].includes(name) ? "Common"
+        : /s-log/i.test(name) ? "Sony Log" : /log|bmdfilm|davinci intermediate/i.test(name) ? "Camera Log"
+        : "Other spaces";
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(name);
     }
+    spaceSelect.replaceChildren();
+    if (!choices.includes(space)) {
+      spaceSelect.append(new Option("Select a color space", ""));
+      spec.color_space = "";
+      drawRows();
+      save();
+      if (space) alertUser("The selected config does not include “" + space + "”. Choose another space.");
+    }
+    for (const title of ["Common","Sony Log","Camera Log","Other spaces"]) {
+      if (!groups.has(title)) continue;
+      const group = document.createElement("optgroup");
+      group.label = title;
+      options(group, groups.get(title));
+      spaceSelect.append(group);
+    }
+    const auto = spaceSelect.querySelector('[value="auto"]');
+    if (auto) auto.text = "Auto · Linear Rec.709 for EXR, sRGB for other files";
+    spaceSelect.value = spec.color_space;
+    $("findColor").disabled = false;
   } catch (error) {
     if (id === colorId) alertUser(error.message);
   }
@@ -123,6 +234,7 @@ function select(row) {
 }
 function change(name) {
   if (busy || active(selected)) return;
+  if (name === "color_space" || name === "ocio_config") alertUser();
   if (name === "custom") {
     const input = field("custom");
     input.value = Math.max(9, Math.min(993, Math.round((Number(input.value) - 1) / 8) * 8 + 1));
@@ -147,12 +259,14 @@ function change(name) {
 $("controls").onchange = e => { if (e.target.name) change(e.target.name); };
 $("controls").onsubmit = e => e.preventDefault();
 $("root").onchange = () => {
+  if (!defaults) return;
   defaults.output_root = root();
   rows.forEach(row => {
     if (active(row) || row.spec.override) return;
     if (row.spec.output_root !== root()) row.job = null;
     row.spec.output_root = root();
   });
+  viewer.update(selected, active(selected));
   showFields();
   drawRows();
   save();
@@ -189,7 +303,8 @@ function statusText(row) {
   if (!j) return row.spec.missing ? "Missing · " + row.spec.missing : "Ready";
   return {queued:"Queued", running:Math.round(100*j.progress) + " %", cancelling:"Cancelling…",
           cancelled:"Cancelled", failed:"Failed",
-          succeeded:j.action !== "render" ? "Cached" : row.single ? "Frame ready" : "Done"}[j.status];
+          succeeded:j.action !== "render" ? "Cached" : row.single
+            ? "Frame " + (row.renderFrame ?? j.result?.first_frame ?? row.frame) + " ready" : "Done"}[j.status];
 }
 function drawRows() {
   const list = $("rows"), running = rows.filter(active), pending = ready();
@@ -209,7 +324,10 @@ function drawRows() {
     const pick = div.firstElementChild || label("button", "", "pick");
     pick.title = s.source_pattern;
     pick.setAttribute("aria-pressed", String(row === selected));
-    pick.onclick = () => select(row);
+    pick.onclick = event => {
+      select(row);
+      if (event.detail) $("screen").focus({preventScroll:true});
+    };
     const name = label("span", s.name || "Shot " + (i+1));
     name.append(label("small", s.source_pattern));
     const range = label("span", s.first_frame + " – " + s.last_frame);
@@ -242,13 +360,21 @@ function drawRows() {
   $("jobInfo").hidden = !job;
   if (job) {
     $("jobInfo").classList.toggle("error", !!job.error);
-    $("jobInfo").textContent = job.error || (["cancelled","queued","cancelling"].includes(job.status)
-      ? statusText(selected) : job.message + (job.result?.output_pattern ? " · " + job.result.output_pattern : ""));
+    const number = selected.renderFrame ?? job.result?.first_frame ?? job.spec?.first_frame ?? selected.frame;
+    const prefix = selected.single ? "Frame " + number + " · " : "";
+    let path = job.result?.output_pattern;
+    if (path && selected.single) {
+      const digits = number < 0 ? "-" + String(-number).padStart(3,"0") : String(number).padStart(4,"0");
+      path = path.replace("%04d", digits);
+    }
+    const message = ["cancelled","queued","cancelling"].includes(job.status)
+      ? statusText(selected) : job.message + (path ? " · " + path : "");
+    $("jobInfo").textContent = prefix + (job.error || message);
   }
 }
 async function add() {
   if (importBusy) return;
-  const paths = $("paths").value.split(/\r?\n/).map(clean).filter(Boolean);
+  const paths = pathLines($("paths").value);
   if (!paths.length) return $("paths").focus();
   importBusy = $("add").disabled = true;
   $("add").textContent = "Scanning…";
@@ -262,7 +388,7 @@ async function add() {
       for (const shot of result.shots) {
         if (rows.some(r => r.spec.source_pattern === shot.source_pattern)) continue;
         const spec = {...base, ...shot, web_id:crypto.randomUUID(), override:"", output_root:root(),
-                      overwrite:false, mask_pattern:"", roi:null};
+                      overwrite:false, mask_pattern:"", roi:null, ocio_config:defaults.ocio_config};
         if (!selected) Object.assign(spec, {mask_pattern:base.mask_pattern, roi:base.roi});
         spec.color_space = defaults.color_space !== "auto" ? defaults.color_space :
           /\.exr$/i.test(shot.source_pattern) ? "Linear Rec.709" : "sRGB";
@@ -323,6 +449,8 @@ $("copyPath").onclick = async () => {
 
 async function submit(batch, action = "render", single = false) {
   if (busy || !batch.length) return;
+  if (batch.includes(selected)) viewer.pause();
+  if (single && !viewer.hasFrame()) return;
   if (batch.includes(selected) && !$("controls").reportValidity()) return;
   if (batch.some(r => !r.spec.output_root)) {
     $("root").focus();
@@ -338,7 +466,11 @@ async function submit(batch, action = "render", single = false) {
          first_frame:row.frame, last_frame:row.frame}
       : row.spec);
     const {jobs} = await api("submit", {shots, action});
-    batch.forEach((row,i) => {row.job = jobs[i]; row.single = single;});
+    batch.forEach((row,i) => {
+      row.job = jobs[i];
+      row.single = single;
+      row.renderFrame = single ? shots[i].first_frame : undefined;
+    });
     save();
   } catch (error) { alertUser(error.message); }
   finally {
@@ -356,6 +488,7 @@ $("start").onclick = () => submit(ready());
 $("prepare").onclick = () => submit([selected], "prepare");
 $("refresh").onclick = () => submit([selected], "refresh");
 $("render").onclick = () => submit([selected]);
+$("single").onpointerdown = event => { if (!event.button) viewer.pause(); };
 $("single").onclick = () => submit([selected], "render", true);
 $("stop").onclick = () => cancel(rows.filter(active));
 
@@ -403,7 +536,8 @@ async function init() {
         const {web_range, ...spec} = job.spec;
         const frame = spec.first_frame;
         if (web_range) [spec.first_frame, spec.last_frame] = web_range;
-        return {spec:{...defaults, ...spec}, frame, job, single:!!web_range};
+        return {spec:{...defaults, ...spec}, frame, job, single:!!web_range,
+                renderFrame:web_range ? frame : undefined};
       });
     }
     $("importer").hidden = rows.length > 0;

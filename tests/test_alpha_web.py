@@ -155,6 +155,30 @@ def test_discover_and_preview_do_not_require_output_or_start_jobs(web, tmp_path,
     assert not web.client.payloads and not (tmp_path / "out").exists()
 
 
+def test_playback_proxies_reuse_color_only_until_pause_and_keep_original_roi(
+    web, tmp_path, shot,
+):
+    spec = shot(crop_mode="manual", roi=[200, 80, 1200, 900], context_padding=0)
+    for frame in (1001, 1002):
+        Image.new("RGB", (1600, 1000), (64, 64, 64)).save(tmp_path / f"plate.{frame}.png")
+    data = {"spec": spec, "playback": True}
+    for frame in (1001, 1002):
+        proof = post(web, "preview", {**data, "frame": frame})
+        assert proof["source_size"] == [1600, 1000]
+        assert proof["processing_roi"] == spec["roi"] and proof["mime"] == "image/jpeg"
+        with Image.open(io.BytesIO(base64.b64decode(proof["image"]))) as image:
+            assert image.size == (768, 480) and image.getpixel((0, 0)) == (64, 64, 64)
+    assert web._preview_transform.cache_info().hits == 1
+    spec["color_space"] = "Linear Rec.709"
+    proof = post(web, "preview", {**data, "frame": 1001})
+    with Image.open(io.BytesIO(base64.b64decode(proof["image"]))) as image:
+        assert image.getpixel((0, 0)) == (137, 137, 137)
+    still = post(web, "preview", {"spec": spec, "frame": 1002})
+    with Image.open(io.BytesIO(base64.b64decode(still["image"]))) as image:
+        assert image.size == (1280, 800) and still["mime"] == "image/png"
+    assert not web.client.payloads and not (tmp_path / "out").exists()
+
+
 def test_preview_preserves_fractional_exr_coverage_in_each_mode(web, shot):
     exr = pytest.importorskip("OpenEXR")
     spec = shot()
@@ -167,6 +191,9 @@ def test_preview_preserves_fractional_exr_coverage_in_each_mode(web, shot):
         data = post(web, "preview", {**request, "mode": mode})
         with Image.open(io.BytesIO(base64.b64decode(data["image"]))) as image:
             assert image.getpixel((0, 0)) == pixel
+        if mode in {"alpha", "rgba"}:
+            proxy = post(web, "preview", {**request, "mode": mode, "playback": True})
+            assert proxy["mime"] == "image/png" and proxy["image"] == data["image"]
 
 
 def test_render_two_shots_maps_each_request_and_survives_reload(web, tmp_path, shot):
@@ -194,6 +221,39 @@ def test_render_two_shots_maps_each_request_and_survives_reload(web, tmp_path, s
     for request, red in [(a, 64), (b, 137)]:
         with Image.open(next(request.sources())) as image:
             assert image.mode == "RGB" and image.getpixel((0, 0)) == (red, 0, 0)
+
+
+def test_current_frame_preserves_web_range_and_prepares_only_selected_slog3_frame(web, shot, tmp_path):
+    ocio = pytest.importorskip("PyOpenColorIO")
+    space = "S-Log3 S-Gamut3.Cine"
+    spec = shot(color_space=space, web_range=[1001, 1002], first_frame=1002, last_frame=1002)
+    sample = (102, 82, 71)
+    Image.new("RGB", (12, 8), sample).save(tmp_path / "plate.1002.png")
+
+    queued, = post(web, "submit", {"shots": [spec]})["jobs"]
+    job, = finished(web)
+    assert job["id"] == queued["id"] and job["status"] == "succeeded", job
+    restored, = post(web, "init")["jobs"]
+    assert restored["id"] == queued["id"] and restored["spec"] == spec
+    payload, = web.client.payloads
+    assert "web_range" not in payload and "color_space" not in payload
+    request = AlphaRequest.from_payload(payload)
+    assert request.first_frame == request.last_frame == 1002
+    prepared, = request.sources()
+    assert list(prepared.parent.glob("*.png")) == [prepared]
+
+    # Compare the actual model input to OCIO's direct camera-to-sRGB transform.
+    config = ocio.Config.CreateFromBuiltinConfig("studio-config-v2.2.0_aces-v1.3_ocio-v2.4")
+
+    def reference(source):
+        cpu = config.getProcessor(source, "sRGB Encoded Rec.709 (sRGB)").getDefaultCPUProcessor()
+        return np.rint(np.array(cpu.applyRGB([v / 255 for v in sample])) * 255)
+
+    with Image.open(prepared) as image:
+        assert image.mode == "RGB"
+        pixel = image.getpixel((0, 0))
+    np.testing.assert_allclose(pixel, reference(space), atol=1)
+    assert not np.allclose(pixel, reference("S-Log3 S-Gamut3"), atol=1)
 
 
 def test_cancel_active_and_queued_and_reject_duplicate_version(web, shot):

@@ -41,8 +41,10 @@ def _config(config: str):
             cfg = ocio.Config.CreateFromFile(str(path))
         else:
             cfg = ocio.Config.CreateFromBuiltinConfig(_STUDIO)
-        spaces = cfg.getColorSpaces(ocio.SEARCH_REFERENCE_SPACE_SCENE, ocio.COLORSPACE_ACTIVE)
-        names = {s.getName(): s.getName() for s in spaces if not s.isData()}
+        # The reference-filtered iterator rescans large legacy configs on each step.
+        # Iterate active spaces once, keeping the same scene-referred inputs.
+        names = {s.getName(): s.getName() for s in cfg.getColorSpaces()
+                 if s.getReferenceSpaceType() == ocio.REFERENCE_SPACE_SCENE and not s.isData()}
         if "ACES - ACEScg" in names:
             names.setdefault("ACEScg", "ACES - ACEScg")
         return cfg, names

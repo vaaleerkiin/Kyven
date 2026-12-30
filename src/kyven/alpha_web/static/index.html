@@ -13,6 +13,9 @@
     <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
     <symbol id="folder" viewBox="0 0 24 24"><path d="M2 19V5a1 1 0 0 1 1-1h6l2 3h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Zm0-9h20"/></symbol>
     <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8Z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="repeat" viewBox="0 0 24 24"><path d="m15 2 4 4-4 4m4-4H7a4 4 0 0 0-4 4v2m6 10-4-4 4-4m-4 4h12a4 4 0 0 0 4-4v-2"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></symbol>
     <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
     <symbol id="compare" viewBox="0 0 24 24"><path d="M12 2v20M8 5H3v14h5m8-14h5v14h-5"/></symbol>
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></symbol>
@@ -41,7 +44,7 @@
             <textarea spellcheck="false" id="paths" rows="2" placeholder="D:\shots\sh010\plate.####.exr&#10;D:\shots\sh020\plate.1001.png"></textarea>
             <button id="add" disabled><svg><use href="#plus"/></svg>Add Shots</button>
           </div>
-          <small>Enter a folder, a frame or a pattern with #### or %04d. Supported formats include EXR, PNG, TIFF and JPEG.</small>
+          <small>Paste folders, frames or patterns with #### or %04d. Windows “Copy as path” works with quotes.</small>
         </div>
         <div class="destination">
           <svg><use href="#folder"/></svg>
@@ -61,7 +64,7 @@
             <button aria-pressed="false" data-mode="cutout">Cutout</button>
           </div>
         </div>
-        <div id="screen">
+        <div id="screen" tabindex="-1">
           <div id="empty">
             <svg viewBox="0 0 140 92" aria-hidden="true">
               <g transform="skewY(-7)" fill="#172430" stroke="#56758b">
@@ -81,11 +84,13 @@
           <span hidden id="loading">Loading frame…</span>
         </div>
         <div id="timeline" class="bar" hidden>
+          <button id="playback" title="Play (Space)" aria-label="Play" aria-keyshortcuts="Space"><svg><use href="#play"/></svg></button>
+          <button id="loop" title="Loop playback" aria-label="Loop playback" aria-pressed="true"><svg><use href="#repeat"/></svg></button>
           <button id="prev" title="Previous frame" aria-label="Previous frame">‹</button>
           <input id="frame" type="number" aria-label="Frame number">
           <button id="next" title="Next frame" aria-label="Next frame">›</button>
           <input id="scrub" type="range" aria-label="Scrub through the sequence">
-          <button id="single">Render Frame</button>
+          <button id="single" title="Render only the displayed frame, without temporal context">Render Current Frame</button>
         </div>
         <div class="details" id="geometry" hidden></div>
         <div class="details" id="jobInfo" role="status" hidden></div>
@@ -103,9 +108,18 @@
           <div class="group">
             <h3>Source</h3>
             <label id="sourceField" hidden>Source<input name="source_pattern" type="text" spellcheck="false" required></label>
-            <label>Color Space<select name="color_space" required></select></label>
+            <div id="colors">
+              <label for="space">Color Space</label>
+              <div class="entry">
+                <select id="space" name="color_space" required></select>
+                <input id="colorQuery" type="search" aria-label="Filter color spaces" placeholder="Search Sony, LogC, ACES…" spellcheck="false" hidden>
+                <button id="findColor" type="button" aria-label="Search color spaces" title="Search color spaces" aria-expanded="false" aria-controls="colorResults"><svg><use href="#search"/></svg></button>
+              </div>
+              <div id="colorResults" hidden></div>
+            </div>
             <details id="config"><summary>OCIO Configuration</summary>
               <label>Path to .ocio file<input type="text" name="ocio_config" placeholder="Built-in ACES 1.3 Studio" spellcheck="false"></label>
+              <small>For S-Log2, load a config that includes it, such as ACES 1.2.</small>
             </details>
             <div class="grid three">
               <label>First<input type="number" name="first_frame" required disabled></label>

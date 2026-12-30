@@ -12,7 +12,7 @@ Use `alpha-web.cmd --port 18790` if another application occupies the web port. W
 
 ## Add shots
 
-Paste absolute source paths into **Sequence Paths**, one per line, and click **Add Shots** or press **Ctrl+Enter**.
+Paste absolute source paths into **Sequence Paths**, one per line, and click **Add Shots** or press **Ctrl+Enter**. In Windows Explorer, select several folders or frames and choose **Copy as path**. Paste the entire selection. The browser removes the surrounding quotes from each line. All other path fields also accept a single quoted path.
 
 ```text
 D:\shots\sh010\plate.####.exr
@@ -24,7 +24,7 @@ A folder adds its numbered image sequences without descending into subfolders. A
 
 Select a row to edit it. Check the first and last frames, FPS and input space. The range is inclusive. A gap fails that shot and the queue continues. Narrow the range or supply the missing files before retrying.
 
-* **Color Space** controls the input interpretation. The initial format preset assumes Linear Rec.709 for EXR and sRGB for PNG, JPEG and TIFF. Choose ACEScg or the actual camera space when appropriate. You can choose a shared input space before adding shots and change it per row afterward.
+* **Color Space** controls the input interpretation. The initial format preset assumes Linear Rec.709 for EXR and sRGB for PNG, JPEG and TIFF. Choose a shared default before adding shots or set it per row afterward. Use the magnifying glass to search the current configuration. Try `sony`, `slog3 cine`, `logc` or `acescg`. Select the exact profile for the camera's recording curve and gamut. The built-in Sony choices include S-Log3 with S-Gamut3 or S-Gamut3.Cine and their Venice variants. For S-Log2, load a project config that provides it, such as ACES 1.2, and search for `slog2`.
 * **OCIO Configuration** accepts an absolute local path to a trusted project `.ocio` file. The default is the built-in ACES 1.3 Studio configuration. Active scene spaces are converted to linear Rec.709, then encoded with the sRGB transfer for model PNGs. The native sRGB option passes through already encoded RGB. Viewer looks are excluded. Masks and matte values receive no color transform.
 * Source EXRs require a flat, full-frame, single part with full-resolution HALF or FLOAT R, G and B channels. Export multilayer plates to a compatible RGB pass first if the channels are named differently. All frames in the shot must have the same size.
 * **Manual ROI** supports drawing on the source or entering left, top, right and bottom in pixels from the top left. Right and bottom are exclusive. **Auto Crop by Alpha** uses a separate guide or the embedded alpha. A mask template such as `mask.####.exr` follows source numbering. A literal mask file applies to every frame. Positive alpha defines crop support. An empty guide uses the full frame. **Show Area** previews the current frame until a range is prepared, then shows the union over the range.
@@ -34,7 +34,11 @@ Select a row to edit it. Check the first and last frames, FPS and input space. T
 
 Set **Output Folder** for the batch. The selected shot can override this folder, name and version under **Output**. With root `D:\mattes`, shot `sh010` and version `v001`, the first output is `D:\mattes\sh010\v001\alpha.1001.exr`. The output is a single raw half-float A channel with the original frame size and numbering.
 
-**Run Queue** runs pending shots, including retries. **Render Shot** runs only the selection. **Render Frame** writes the displayed frame to the same sequence. A single-frame render lacks the surrounding temporal context. Use a new version or enable **Overwrite Existing EXRs** before rendering over existing frames. Use the stop button beside a job to cancel it, or **Cancel All** to cancel the batch.
+**Play** or **Space** in the viewer plays and pauses an image sequence at the shot's target FPS. **Loop** is on by default. Turn it off to stop on the last frame. Drag the slider or enter a frame number to seek. Playback uses smaller previews in a bounded browser cache. Large plates or slow storage may play below the target FPS while the previews load. Missing frames stop playback. Pause for a higher-resolution PNG preview. Playback does not run inference or write output files.
+
+**Render Current Frame** pauses playback and sends only the displayed frame to Kyven. The original range stays available for **Render Shot** and **Run Queue**. A single-frame matte can differ from a full render because it lacks the surrounding temporal context. It writes to the same output sequence. Choose a new version or enable **Overwrite Existing EXRs** before rendering the full shot over that frame.
+
+**Run Queue** runs pending shots, including retries. **Render Shot** runs only the selection. Use the stop button beside a job to cancel it, or **Cancel All** to cancel the batch.
 
 **Cache Frames** prepares and verifies model inputs without inference. **Refresh Frames** forces a rebuild. Rendering prepares inputs automatically. The adapter writes its input PNGs and receipts in `_kyven_work/alpha_web` under the version. Custom OCIO configurations may reference external LUTs, so the adapter rebuilds those inputs on each run. Allow room for the input cache and the usual LTX worker scratch.
 

@@ -8,6 +8,8 @@ import io
 import json
 import secrets
 import threading
+from collections.abc import Callable
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,7 @@ from kyven.errors import KyvenError
 from kyven.ltx_alpha.request import FRAME_HOLDS, WINDOW_PRESETS, AlphaRequest, temporal_workload
 from kyven.ltx_alpha.service import processing_region
 
-from .colors import color_spaces, make_transform, read_mask, read_matte, read_source
+from .colors import Transform, color_spaces, make_transform, read_mask, read_matte, read_source
 from .queue import BatchQueue, describe_error
 from .sequences import discover, frame_path
 from .shots import Shot
@@ -34,12 +36,12 @@ _FILES = {
 }
 
 
-def preview(data: dict) -> dict:
+def preview(data: dict, resolve: Callable[[str, str], Transform] = make_transform) -> dict:
     """Read one requested frame. Return a scaled proof and original pixel coordinates."""
     spec, frame = data["spec"], data["frame"]
     mode = data.get("mode", "source")
     path = frame_path(spec["source_pattern"], frame)
-    rgb, support = read_source(path, make_transform(spec["color_space"], spec.get("ocio_config", "")))
+    rgb, support = read_source(path, resolve(spec["color_space"], spec.get("ocio_config", "")))
     size = rgb.size
     crop = spec.get("crop_mode", "full")
     if crop == "auto" and spec.get("mask_pattern"):
@@ -71,10 +73,17 @@ def preview(data: dict) -> dict:
             rgb.putalpha(alpha)
         else:
             raise ValueError("Unknown preview mode.")
-    rgb.thumbnail((1280, 800), Image.Resampling.LANCZOS)
+    playback = data.get("playback") is True
+    rgb.thumbnail((768, 480) if playback else (1280, 800), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    rgb.save(buf, "PNG", compress_level=1)
-    return {"image": base64.b64encode(buf.getvalue()).decode("ascii"),
+    # Keep alpha and paused previews lossless. The player caches compressed frames.
+    if playback and rgb.mode == "RGB":
+        rgb.save(buf, "JPEG", quality=90)
+        mime = "image/jpeg"
+    else:
+        rgb.save(buf, "PNG", compress_level=1)
+        mime = "image/png"
+    return {"image": base64.b64encode(buf.getvalue()).decode("ascii"), "mime": mime,
             "source_size": size, "processing_roi": [region.x0, region.y0, region.x1, region.y1],
             "content_size": content, "canvas": canvas, "empty_guide": crop == "auto" and not bounds}
 
@@ -87,6 +96,7 @@ class WebServer(ThreadingHTTPServer):
         self.client = client
         self.queue = BatchQueue(client)
         self._viewer = threading.Lock()
+        self._preview_transform = lru_cache(maxsize=1)(make_transform)
         self.token = secrets.token_urlsafe(32)
         self.origin = f"http://127.0.0.1:{self.server_port}"
         self.url = f"{self.origin}/#{self.token}"
@@ -107,7 +117,11 @@ class WebServer(ThreadingHTTPServer):
             return {"shots": discover(data["path"])}
         if path == "/api/preview":
             with self._viewer:
-                return preview(data)
+                # Reuse the OCIO processor during playback. Resolve external LUTs
+                # afresh on a still request and independently for every render.
+                if data.get("playback") is not True:
+                    self._preview_transform.cache_clear()
+                return preview(data, self._preview_transform)
         if path == "/api/workload":
             count, window = data["count"], data["window"]
             if (not all(type(v) is int for v in (count, window, data["hold"], data["overlap"]))
