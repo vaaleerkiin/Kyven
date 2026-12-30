@@ -84,6 +84,33 @@ def _select_model(node, rebuild=True):
         _updating = False
 
 
+def fit_roi(node):
+    """Fit the current box to the source without deleting other keyframes."""
+    source = node.input(0)
+    try:
+        fmt = source.format() if source is not None else nuke.root()['format'].value()
+    except ValueError:
+        # Nuke can restore use_roi before attaching the new root and its inputs.
+        return
+    box = node['roi_box']
+    for i, value in enumerate((0, 0, fmt.width(), fmt.height())):
+        if box.isAnimated(i):
+            box.setValueAt(value, nuke.frame(), i)
+        else:
+            box.setValue(value, i)
+
+
+def _show_roi(node):
+    if node.knob('use_roi') is None:
+        return
+    active = bool(node['use_roi'].value())
+    box = node['roi_box']
+    if active and not box.isAnimated() and not any(box.value()):
+        fit_roi(node)
+    for name in ('roi_box', 'roi_padding', 'roi_fit'):
+        node[name].setVisible(active)
+
+
 def style_node(node):
     """Keep the DAG tile plain and place panel sections on their own rows."""
     node['icon'].setValue('')
@@ -96,7 +123,8 @@ def style_node(node):
         node['kyven_title'].clearFlag(nuke.STARTLINE)
     for name in (
         'kyven_logo', 'model_section', 'model_info', 'precision', 'useGPUIfAvailable',
-        'localGPU', 'processing', 'input_section', 'in_colorspace', 'channelsIn',
+        'localGPU', 'processing', 'roi_section', 'use_roi', 'roi_box', 'roi_padding',
+        'input_section', 'in_colorspace', 'channelsIn',
         'output_section', 'output_mode', 'cleanup_section', 'grid_cleanup', 'cleanup_range',
     ):
         if name in node.knobs():
@@ -111,6 +139,7 @@ def on_create():
         nuke.addOnScriptLoad(_refresh_project_color)
         _color_callbacks = True
     style_node(node)
+    _show_roi(node)
     _configure_input_color(node)
     if 'kyven_logo' in node.knobs():
         logo = (Path(__file__).resolve().parent / 'kyven_logo.png').as_posix()
@@ -132,3 +161,5 @@ def knob_changed():
         _select_model(node)
     elif knob is not None and knob.name() in ('in_colorspace', 'colorspace_in'):
         _configure_input_color(node)
+    elif knob is not None and knob.name() == 'use_roi':
+        _show_roi(node)

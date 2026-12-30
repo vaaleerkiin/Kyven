@@ -33,6 +33,12 @@ path. See [INSTALL.md](INSTALL.md).
 
 ## Use
 
+To isolate the subject, connect the plate and view it with WAFT properties open.
+Enable **Use ROI** and drag **Processing ROI** in the Viewer. The box can be
+animated. **Context (px)** adds 64 pixels on each side by default before the
+resolution limit is applied. The output retains the original frame size and
+has zero vectors outside the box. **Fit Input** resets the box to the plate.
+
 WAFT uses the same Kyven logo and header style as the other Kyven tools, with
 native sections for Model and Performance, Input, Output, and Vector Cleanup.
 All branding assets are included in this portable folder.

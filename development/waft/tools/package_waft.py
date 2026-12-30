@@ -53,13 +53,22 @@ def add_vector_cleanup(match):
   name VectorCleanup%s
  }''' % (index, index)
 text = re.sub(r' Inference \{[\s\S]*?\n \}', add_vector_cleanup, text)
-# Crop oversized bounds before inference; explicitly use the connected source.
-text = text.replace('  name Colorspace1\n', '  name Colorspace1\n')
+# Crop all three images in the *current* frame's coordinate system. Offsetting a
+# cropped image would turn animated ROI movement into apparent subject motion.
+text = text.replace('Define the colorspace that the input image is in.',
+                    "Linear follows the project's working space, including ACES. Choose another encoding to override it.")
 needle = ' Dot {\n  name Dot9'
 text = text.replace(needle, ''' Crop {
   box {0 0 {input.width} {input.height}}
   reformat false
   name SourceBounds
+ }
+set waft_full [stack 0]
+ Crop {
+  box {{clamp(floor(min(parent.roi_box.x,parent.roi_box.r))-max(0,parent.roi_padding),0,input.width-1)} {clamp(floor(min(parent.roi_box.y,parent.roi_box.t))-max(0,parent.roi_padding),0,input.height-1)} {clamp(ceil(max(parent.roi_box.x,parent.roi_box.r))+max(0,parent.roi_padding),1,input.width)} {clamp(ceil(max(parent.roi_box.y,parent.roi_box.t))+max(0,parent.roi_padding),1,input.height)}}
+  reformat true
+  disable {{!parent.use_roi}}
+  name ROIInput
  }
  Reformat {
   type "to box"
@@ -73,11 +82,32 @@ text = text.replace(needle, ''' Crop {
  }
  Dot {
   name Dot9''', 1)
+for index, dot in ((1, 'Dot3'), (2, 'Dot8')):
+    text = re.sub(r'set (\w+) \[stack 0\]\npush \$\1\n(?= Dot \{\n  name Dot%s\n)' %
+                  ('2' if index == 1 else '7'), 'push $waft_full\n', text, count=1)
+    anchor = ' Dot {\n  name ' + dot + '\n'
+    text = text.replace(anchor, ''' Crop {
+  box {{parent.ROIInput.box.x} {parent.ROIInput.box.y} {parent.ROIInput.box.r} {parent.ROIInput.box.t}}
+  reformat true
+  disable {{!parent.use_roi}}
+  name AdjacentROI%d
+ }
+ Reformat {
+  type "to box"
+  box_width {{parent.WorkingResolution.width}}
+  box_height {{parent.WorkingResolution.height}}
+  box_fixed true
+  resize distort
+  filter Lanczos4
+  black_outside false
+  name AdjacentResolution%d
+ }
+''' % (index, index) + anchor, 1)
 # Restore the vector field's spatial resolution, then its displacement units.
 text = text.replace('add_layer {smartvector', ''' Reformat {
   type "to box"
-  box_width {{parent.Input1.width}}
-  box_height {{parent.Input1.height}}
+  box_width {{parent.ROIInput.width}}
+  box_height {{parent.ROIInput.height}}
   box_fixed true
   box_pixel_aspect {{parent.Input1.pixel_aspect}}
   resize distort
@@ -87,15 +117,32 @@ text = text.replace('add_layer {smartvector', ''' Reformat {
  }
  Multiply {
   channels {forward.u backward.u}
-  value {{parent.Input1.width/parent.WorkingResolution.width}}
+  value {{parent.ROIInput.width/parent.WorkingResolution.width}}
   name ScaleVectorX
  }
  Multiply {
   channels {forward.v backward.v}
-  value {{parent.Input1.height/parent.WorkingResolution.height}}
+  value {{parent.ROIInput.height/parent.WorkingResolution.height}}
   name ScaleVectorY
  }
-set waft_vector_bounds [stack 0]
+ Reformat {
+  type "to box"
+  box_width {{parent.Input1.width}}
+  box_height {{parent.Input1.height}}
+  box_fixed true
+  box_pixel_aspect {{parent.Input1.pixel_aspect}}
+  resize none
+  center false
+  disable {{!parent.use_roi}}
+  name RestoreCanvas
+ }
+ Transform {
+  translate {{parent.ROIInput.box.x} {parent.ROIInput.box.y}}
+  filter impulse
+  black_outside false
+  disable {{!parent.use_roi}}
+  name PlaceROI
+ }
 add_layer {smartvector''', 1)
 text = text.replace(' Switch {\n  inputs 2\n  which', '''set waft_smart [stack 0]
 push $waft_smart
@@ -121,8 +168,18 @@ push $waft_smart
   which''')
 # VectorToMotion's internal graph advertises the project BBox. Constrain the
 # final output after both branches, rather than relying on its input format.
-text = text.replace(' Output {\n  name Output1', '''set waft_output [stack 0]
-push $waft_vector_bounds
+text = text.replace(' Output {\n  name Output1', ''' Crop {
+  box {{floor(min(parent.roi_box.x,parent.roi_box.r))} {floor(min(parent.roi_box.y,parent.roi_box.t))} {ceil(max(parent.roi_box.x,parent.roi_box.r))} {ceil(max(parent.roi_box.y,parent.roi_box.t))}}
+  disable {{!parent.use_roi}}
+  name LimitVectors
+ }
+ Remove {
+  channels rgba
+  disable {{!parent.use_roi}}
+  name VectorChannelsOnly
+ }
+set waft_output [stack 0]
+push $waft_full
 push $waft_output
  CopyBBox {
   inputs 2
@@ -152,6 +209,12 @@ layout = [
     controls['model_info'], controls['precision'], controls['useGPUIfAvailable'],
     ' useGPUIfAvailable true', controls['localGPU'], controls['gpuName'],
     controls['processing'],
+    section('roi_section', 'REGION OF INTEREST'),
+    ' addUserKnob {6 use_roi l "Use ROI" t "Run WAFT on the selected region plus context. Vectors outside the region are zero." +STARTLINE}',
+    ' addUserKnob {15 roi_box l "Processing ROI" t "Drag in the Viewer or keyframe the box. Coordinates are in source pixels."}',
+    ' addUserKnob {3 roi_padding l "Context (px)" t "Extra source pixels on each side for tracking. Allow for fast movement between frames."}',
+    ' roi_padding 64',
+    ' addUserKnob {22 roi_fit l "Fit Input" -STARTLINE T "import cattery_waft; cattery_waft.fit_roi(nuke.thisNode())"}',
     section('input_section', 'INPUT'),
     controls['in_colorspace'], controls['channelsIn'],
     section('cleanup_section', 'VECTOR CLEANUP'),
@@ -169,7 +232,7 @@ text = text.replace(' Colorspace {\n', ''' OCIOColorSpace {
 ''', 1)
 (target / 'WAFT.gizmo').write_text(text, encoding='utf-8')
 repository = ROOT.parents[1]
-shutil.copyfile(repository / 'hosts/nuke/kyven_nuke/project_color.py',
+shutil.copyfile(repository / 'plugins/Cattery/WAFT/waft_project_color.py',
                 target / 'waft_project_color.py')
 shutil.copyfile(repository / 'plugins/Cattery/WAFT/cattery_waft.py', target / 'cattery_waft.py')
 (target / 'cat.json').write_text(json.dumps({
