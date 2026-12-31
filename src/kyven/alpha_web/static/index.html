@@ -112,6 +112,11 @@
         <div id="activityTimes"></div>
         <div id="activityNotice" role="status" hidden></div>
       </div>
+      <button id="failure" aria-haspopup="dialog" hidden>
+        <strong id="failureShot"></strong>
+        <span id="failureSummary" aria-live="polite"></span>
+        <span>Details ›</span>
+      </button>
       <div id="screen" tabindex="-1">
         <div id="empty">
           <svg viewBox="0 0 140 92" aria-hidden="true">
@@ -270,6 +275,15 @@
       </form>
     </section>
   </main>
+  <dialog id="failureDialog" aria-labelledby="failureTitle" aria-describedby="failureMessage">
+    <h2 id="failureTitle"></h2>
+    <p id="failureMessage"></p>
+    <div class="inline">
+      <button id="copyFailure">Copy error</button>
+      <button id="showFailedShot">Show shot</button>
+      <button id="closeFailure" autofocus>Close</button>
+    </div>
+  </dialog>
   <dialog id="projectDialog" aria-labelledby="projectTitle" aria-describedby="projectNote">
     <h2 id="projectTitle">Open saved project?</h2>
     <p id="projectNote"></p>

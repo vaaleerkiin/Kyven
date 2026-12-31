@@ -280,10 +280,13 @@ function showFields() {
   $("inspectorTitle").textContent = selected?.spec.name || "";
   $("inspectorTitle").title = $("inspectorTitle").textContent;
   const spec = selected?.spec || defaults;
-  const separator = spec.output_root?.startsWith("/") ? "/" : "\\";
-  $("outPath").textContent = [(spec.output_root || "…").replace(/[\\/]+$/, ""), spec.name || "shot",
-                             spec.version || "…", "alpha.####.exr"].join(separator);
+  $("outPath").textContent = outputPath(spec, "alpha.####.exr");
   $("copyPath").hidden = !(spec.output_root && spec.name);
+}
+function outputPath(spec, file) {
+  const separator = spec.output_root?.startsWith("/") ? "/" : "\\";
+  return [(spec.output_root || "…").replace(/[\\/]+$/, ""), spec.name || "shot",
+          spec.version || "…", file].join(separator);
 }
 function options(control, choices) {
   control.replaceChildren(...choices.map(value => new Option(value, value)));
@@ -548,6 +551,65 @@ function verifiedText(row) {
   const count = row.single ? 1 : row.spec.last_frame - row.spec.first_frame + 1;
   return (row.job.verified ?? 0) + "/" + count + " verified";
 }
+// Existing queues store plain server errors. Keep the original text for diagnostics.
+function failureInfo({job, spec, single}) {
+  const error = job.error?.trim() || "The server did not report a reason.";
+  const file = error.match(/^(?:[^\n]*[\\/])?(alpha\.-?\d+\.exr) already exists\./i)?.[1];
+  const missing = error.match(/^Missing frame (-?\d+)\b/);
+  let reason = error.split("\n", 1)[0], hint = "";
+  if (file) {
+    reason = file + " already exists in " + spec.version + ".";
+    hint = "Render Current Frame writes to this sequence. To keep the file, leave Overwrite Existing EXRs off. Click Show shot, choose an unused Version with +, then click " +
+      (single ? "Render Current Frame." : "Render Shot.");
+  } else if (missing) {
+    reason = "Missing input frame " + missing[1] + ".";
+    hint = "Check the source and mask paths, the frame range and the connection to the drive.";
+  }
+  const details = [error, hint, file && outputPath(spec, file),
+    job.message && "Last stage · " + job.message].filter(Boolean).join("\n\n");
+  return {reason, details, file};
+}
+function showFailure(failures) {
+  const row = selected?.job?.status === "failed" ? selected : failures.at(-1);
+  const button = $("failure");
+  button.hidden = !row;
+  if (!row) return;
+  const {reason, details, file} = failureInfo(row);
+  const title = "Failed · " + row.spec.name;
+  if ($("failureShot").textContent !== title) $("failureShot").textContent = title;
+  if ($("failureSummary").textContent !== reason) $("failureSummary").textContent = reason;
+  button.title = title + "\n" + reason;
+  button.onclick = () => {
+    const dialog = $("failureDialog");
+    $("failureTitle").textContent = title;
+    $("failureMessage").textContent = details;
+    $("failureMessage").scrollTop = 0;
+    $("copyFailure").textContent = "Copy error";
+    $("showFailedShot").onclick = () => {
+      dialog.close();
+      select(row);
+      if (file) {
+        openPanel("inspector");
+        field("version").closest("details").open = true;
+        field("version").focus();
+      } else {
+        openPanel("shots");
+        row.element.querySelector(".pick").focus();
+      }
+    };
+    dialog.showModal();
+  };
+}
+$("closeFailure").onclick = () => $("failureDialog").close();
+$("copyFailure").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("failureTitle").textContent + "\n" + $("failureMessage").textContent);
+    $("copyFailure").textContent = "Copied";
+  } catch {
+    window.getSelection().selectAllChildren($("failureMessage"));
+    $("copyFailure").textContent = "Press Ctrl+C";
+  }
+};
 // A reply from the web adapter, a queue report and a change of stage are independent.
 let observed, lastReply = 0, pollError = "";
 function receivedJobs() {
@@ -612,15 +674,18 @@ function drawRows() {
   showActivity();
   const list = $("rows"), running = rows.filter(active), pending = ready();
   $("total").textContent = rows.length;
-  const failed = rows.filter(row => row.job?.status === "failed").length;
+  const failures = rows.filter(row => row.job?.status === "failed");
+  showFailure(failures);
   const summary = rows.length ? rows.filter(complete).length + " of " + rows.length
-    + " completed · " + failed + " failed" : "";
+    + " completed · " + failures.length + " failed" : "";
   if ($("summary").textContent !== summary) $("summary").textContent = summary;
   $("start").disabled = busy || !pending.length;
   $("start").querySelector("span").textContent = "Run Queue" + (pending.length ? " · " + pending.length : "");
   $("stop").hidden = !running.length;
   $("more").hidden = !rows.length;
   $("root").disabled = $("loadProject").disabled = busy || importBusy || running.length > 0;
+  // Chromium can leave a long path scrolled beyond its ellipsis when disabled.
+  if ($("root").disabled) $("root").scrollLeft = 0;
   $("saveProject").disabled = busy || importBusy || !root();
   $("root").title = root();
   if (!rows.length) $("importer").hidden = false;
@@ -653,6 +718,11 @@ function drawRows() {
       state.append(meter);
     }
     pick.replaceChildren(name, range, space, state);
+    if (job?.status === "failed") {
+      const {reason} = failureInfo(row);
+      pick.append(label("span", reason, "failureReason"));
+      pick.title += "\n" + reason;
+    }
     if (row === master) pick.append(label("span", "Master", "masterBadge"));
     const remove = div.lastElementChild || label("button", "", "remove");
     remove.textContent = active(row) ? "■" : "×";

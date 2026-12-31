@@ -114,6 +114,10 @@ h2 svg, .destination svg, .overnight svg { color: #aeaeae }
 .status.running, .status.queued { color: var(--accent) }
 .status.succeeded { color: var(--green) }
 .status.failed { color: var(--red) }
+.failureReason {
+  grid-column: 1 / -1; color: var(--red); white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .status.overnightJob, .status:has(progress) { grid-column: 1 / -1; grid-row: 4; text-align: left; white-space: normal; padding-top: 3px }
 .pick .verified { float: right; font-variant-numeric: tabular-nums }
 progress { display: block; height: 5px; width: 100%; margin-top: 6px; cursor: default }
@@ -129,10 +133,13 @@ progress { display: block; height: 5px; width: 100%; margin-top: 6px; cursor: de
 #projectTools button { min-height: 26px; padding: 0 9px; font-size: 12px }
 #projectStatus { flex: 1; overflow-wrap: anywhere }
 #projectStatus[data-state=error], #connection.offline { color: var(--red) }
-#projectDialog { color: var(--ink); background: var(--bar); border: 1px solid var(--edge); border-radius: 6px; width: min(440px, 94vw); padding: 20px }
-#projectDialog::backdrop { background: #000a }
-#projectDialog p { color: #cecece; overflow-wrap: anywhere; white-space: pre-line; margin: 14px 0 20px }
-#projectDialog .inline { justify-content: flex-end }
+dialog { color: var(--ink); background: var(--bar); border: 1px solid var(--edge); border-radius: 6px; width: min(440px, 94vw); padding: 20px }
+dialog::backdrop { background: #000a }
+dialog p { color: #cecece; overflow-wrap: anywhere; white-space: pre-line; margin: 14px 0 20px }
+dialog .inline { justify-content: flex-end; flex-wrap: wrap }
+#failureDialog { width: min(580px, 94vw) }
+#failureTitle { color: var(--red); overflow-wrap: anywhere }
+#failureMessage { max-height: 55vh; overflow-y: auto; white-space: pre-wrap; user-select: text }
 .overnight input { margin-left: auto }
 .overnight:has(:checked) svg { color: var(--accent) }
 .overnight:has(:disabled) { color: var(--muted); cursor: default }
@@ -160,7 +167,19 @@ progress { display: block; height: 5px; width: 100%; margin-top: 6px; cursor: de
 #activityNotice { color: #f0c389; font-size: 12px; margin-top: 4px }
 #activity.stale :is(#activeStage, #activeProgress) { color: var(--muted) }
 #activity.stale #activityNotice { color: var(--red) }
+#failure {
+  flex: none; justify-content: start; gap: 12px; border: 0; border-radius: 0; padding: 6px var(--pad);
+  background: #382524; color: #ffccc7; font-size: 13px; text-align: left;
+}
+#failure:hover { background: #48302f }
+#failureShot, #failureSummary { overflow: hidden; text-overflow: ellipsis }
+#failureShot { max-width: 38%; color: var(--red) }
+#failureSummary { flex: 1 }
 @container (max-width: 570px) {
+  #failure { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px }
+  #failureShot { max-width: none }
+  #failureSummary { grid-row: 2 }
+  #failure span:last-child { grid-column: 2; grid-row: 1 / 3 }
   #activity .inline { flex-wrap: wrap; row-gap: 2px }
   #activeStage { flex: 1 }
   #activeShot { flex-basis: 100%; max-width: 100% }
