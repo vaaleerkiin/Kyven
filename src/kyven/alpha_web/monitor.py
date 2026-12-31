@@ -24,6 +24,10 @@ class RetrySmaller(ValueError):
     """The job stopped and a lighter render may succeed."""
 
 
+class RetrySavedDecode(RetrySmaller):
+    """The worker ran out of memory after saving the sampled latents."""
+
+
 class RemoteUncertain(ValueError):
     """Keep the output reserved until the remote job is reconciled."""
 
@@ -38,6 +42,8 @@ def _result(state: dict, stalled: bool, minutes: int) -> dict:
     error = state.get("error") or {}
     detail = " ".join(str(error[k]) for k in ("message", "technical_detail", "suggested_action")
                       if error.get(k))
+    if error.get("message") == "Alpha Gen ran out of memory with saved samples.":
+        raise RetrySavedDecode(detail)
     if _MEMORY.search(detail):
         raise RetrySmaller(detail)
     raise ValueError(detail or "Alpha Gen failed on Kyven Server.")

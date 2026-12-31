@@ -6,6 +6,7 @@ import subprocess
 from collections import deque
 from pathlib import Path
 
+from kyven.atomic_io import file_exists
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.ltx_alpha.runtime import (
@@ -51,6 +52,7 @@ class AlphaProvider:
         cancellation.raise_if_cancelled()
         tail: deque[str] = deque(maxlen=10)
         metrics = {}
+        invalid_checkpoint = False
         with log.open("wb") as writer, log.open("r", encoding="utf-8", errors="replace") as reader:
             process = subprocess.Popen(
                 [*command, str(self.worker or WORKER), str(request)],
@@ -75,6 +77,10 @@ class AlphaProvider:
                                 cancellation.report_progress(event["progress"], event["message"])
                             if "peak_torch_vram_mb" in event:
                                 metrics["peak_torch_vram_mb"] = event["peak_torch_vram_mb"]
+                            if "resumed_decode" in event:
+                                metrics["resumed_decode"] = event["resumed_decode"]
+                            if event.get("invalid_checkpoint"):
+                                invalid_checkpoint = True
                         elif line.strip():
                             tail.append(line.strip()[-900:])
                     if finished:
@@ -95,6 +101,19 @@ class AlphaProvider:
             detail = "\n".join(tail)
             oom = any(word in detail.lower() for word in ("out of memory", "outofmemory",
                                                          "paging file", "allocate memory"))
+            checkpoint = job.get("decode_checkpoint")
+            if invalid_checkpoint:
+                raise KyvenError(
+                    ErrorCode.INFERENCE_FAILED, "The Alpha Gen decode checkpoint is missing, damaged or incompatible.",
+                    detail, True, f"Restore {checkpoint} or move it aside to sample again.",
+                )
+            if checkpoint and file_exists(Path(checkpoint)):
+                reason = "ran out of memory" if oom else "stopped"
+                raise KyvenError(
+                    ErrorCode.INFERENCE_FAILED, f"Alpha Gen {reason} with saved samples.",
+                    detail, True, "Free memory or check disk space, then retry the same range, "
+                    "inputs, settings and cache version to decode without sampling again.",
+                )
             raise KyvenError(
                 ErrorCode.INFERENCE_FAILED,
                 f"LTX {self.task_name} ran out of memory." if oom else f"The local {self.task_name} worker failed.",

@@ -19,6 +19,10 @@ from kyven.ltx_clean_plate.images import read_exr
 
 exr = pytest.importorskip("OpenEXR")
 OOM = {"status": "failed", "error": {"message": "CUDA out of memory"}}
+SAVED_OOM = {"status": "failed", "error": {
+    "code": "inference_failed", "message": "Alpha Gen ran out of memory with saved samples.",
+    "technical_detail": "torch.OutOfMemoryError",
+}}
 
 
 def _shot(folder, length):
@@ -97,6 +101,49 @@ def test_whole_shot_success_is_reverified_without_resubmitting(tmp_path):
     assert client.requests == [shot.request]
 
 
+def test_saved_samples_get_one_identical_request_before_splitting(tmp_path):
+    shot = _shot(tmp_path, 17)
+    state = Overnight(5)
+    client = FakeClient(SAVED_OOM, .25)
+    result = state.run(shot, client, CancellationToken(), lambda: None)
+    assert client.requests == [shot.request, shot.request]
+    assert state.attempts == 2 and state.verified == 17 and not result.get("split")
+
+
+def test_second_saved_samples_oom_after_restart_falls_back_to_sections(tmp_path):
+    shot = _shot(tmp_path, 17)
+    state = Overnight(5)
+    client = FakeClient(SAVED_OOM, SAVED_OOM, .25, .75)
+
+    def interrupt():
+        if state.remote_id == "2":
+            raise RuntimeError("interrupted during decode retry")
+
+    with pytest.raises(RuntimeError, match="interrupted during decode retry"):
+        state.run(shot, client, CancellationToken(), interrupt)
+    restored = Overnight(**json.loads(json.dumps(asdict(state))))
+    result = restored.run(shot, client, CancellationToken(), lambda: None)
+    assert client.requests[:2] == [shot.request, shot.request]
+    assert [(r.first_frame, r.last_frame) for r in client.requests[2:]] == [
+        (1001, 1012), (1005, 1017),
+    ]
+    assert restored.attempts == 4 and result["split"] and restored.verified == 17
+
+
+def test_cancel_before_saved_decode_retry_prevents_another_submission(tmp_path):
+    shot = _shot(tmp_path, 9)
+    state, token, client = Overnight(5), CancellationToken(), FakeClient(SAVED_OOM)
+
+    def stop():
+        if state.decode_retry:
+            token.cancel()
+
+    with pytest.raises(KyvenError) as failure:
+        state.run(shot, client, token, stop)
+    assert failure.value.code == ErrorCode.CANCELLED
+    assert client.requests == [shot.request] and not state.core
+
+
 def test_oom_recovers_with_one_crop_and_smooth_overlaps_across_restart(tmp_path):
     shot = _shot(tmp_path, 216)
     client = FakeClient(OOM, 0, .5, 1)
@@ -156,6 +203,7 @@ def test_short_shot_uses_only_available_real_handles_and_stops_at_minimum(tmp_pa
 
 @pytest.mark.parametrize(("response", "error"), [
     ({"status": "failed", "error": {"message": "Invalid input mask"}}, ValueError),
+    ({"status": "failed", "error": {"message": "Alpha Gen stopped with saved samples."}}, ValueError),
     ({"status": "unknown"}, RemoteUncertain),
     ({"status": "cancelled"}, KyvenError),
 ])

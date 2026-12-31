@@ -63,10 +63,23 @@ def test_frame_hold_rgb_and_decode_positions(payload, hold, count):
     padded = max(9, 1 + 8 * ((len(source_indices) + 6) // 8))
     expected = source_indices + [count - 1] * (padded - len(source_indices))
     pixels = np.full((padded, 41, 77, 3), np.nan, dtype=np.float32)
-    fill_guide(pixels, payload["source_pattern"], first, kept, (0, 0, 77, 41), (77, 41), (77, 41))
+    hashes = [hashlib.sha256(Path(payload["source_pattern"] % (first + i)).read_bytes()).hexdigest()
+              for i in range(count)]
+    fill_guide(pixels, payload["source_pattern"], first, kept, (0, 0, 77, 41), (77, 41), (77, 41), hashes)
     for frame, index in zip(pixels, expected, strict=True):
         rgb = np.array([(first + index) % 256, 80, 120], dtype=np.float32) / 255
         assert (frame == rgb).all()
+
+
+def test_changed_local_frame_cannot_enter_checkpoint_for_previous_source(payload):
+    source = Path(payload["source_pattern"] % 1001)
+    original = hashlib.sha256(source.read_bytes()).hexdigest()
+    Image.new("RGB", (77, 41), "green").save(source)
+    pixels = np.full((9, 41, 77, 3), np.nan, dtype=np.float32)
+    with pytest.raises(ValueError, match="1001"):
+        fill_guide(pixels, payload["source_pattern"], 1001, range(1), (0, 0, 77, 41),
+                   (77, 41), (77, 41), [original])
+    assert np.isnan(pixels).all()
 
 
 def test_manual_region_clips_pads_and_ignores_mask_files(payload):

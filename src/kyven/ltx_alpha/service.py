@@ -8,11 +8,11 @@ from pathlib import Path
 
 from PIL import Image
 
-from kyven.atomic_io import ensure_directory, error_detail, retry_share_io
+from kyven.atomic_io import cleanup, ensure_directory, error_detail, file_exists, retry_share_io
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import cached_file_sha256
-from kyven.ltx_alpha.network_cache import snapshot
+from kyven.ltx_alpha.network_cache import prepare_share, snapshot
 from kyven.ltx_alpha.provider import WORKER
 from kyven.ltx_alpha.request import AlphaRequest
 from kyven.ltx_alpha.runtime import (
@@ -143,9 +143,11 @@ class AlphaService:
         token.report_progress(0.01, "Checking local LTX assets and source frames")
         config = configuration(self.models_dir)
         hashes = _input_hashes(request, token)
-        worker_key = cached_file_sha256(WORKER)
+        worker_hash = cached_file_sha256(WORKER)
+        worker_key = _digest([worker_hash, cached_file_sha256(WORKER.with_name("streaming_decode.py")),
+                              cached_file_sha256(WORKER.with_name("decode_checkpoint.py"))])
         folder = directory(self.models_dir)
-        legacy_key = _digest([config["assets"]["encoder"]["sha256"], config["library_key"], worker_key])
+        legacy_key = _digest([config["assets"]["encoder"]["sha256"], config["library_key"], worker_hash])
         encoder_key = config.get("conditioning_key", legacy_key)
         prompt = folder / f"empty-{encoder_key}.safetensors"
         prompt_hash = config.get("conditioning_sha256")
@@ -165,6 +167,12 @@ class AlphaService:
             key_parts.append(["temporal_windows", windows])
         key = _digest(key_parts)
         cache = SequenceCache(request, key)
+
+        def decode_checkpoint(geometry: dict) -> Path:
+            # Keep sampled latents on the selected volume, even with local SMB scratch.
+            identity = _digest([1, key, geometry, encoder_key, prompt_hash])
+            return cache.root / "ltx_alpha" / "decode" / f"{identity}.safetensors"
+
         result = {"cache_key": key, "first_frame": request.first_frame, "last_frame": request.last_frame,
                   "output_count": request.last_frame - request.first_frame + 1, "temporal_windows": windows}
         try:
@@ -175,6 +183,8 @@ class AlphaService:
                 saved_hash = cached_file_sha256(folder / f"empty-{legacy_key}.safetensors")
             if (saved_hash == prompt_hash
                     and _outputs(destination, request, token) == manifest["hashes"]):
+                # The previous process may have exited between commit and cleanup.
+                cleanup(decode_checkpoint(manifest["geometry"]))
                 token.report_progress(1, "Reused the complete cached matte")
                 return {**result, **manifest["geometry"], "output_pattern": str(destination / PATTERN), "cached": True}
         except (FileNotFoundError, ValueError, KeyError, TypeError):
@@ -186,22 +196,35 @@ class AlphaService:
             canvas_width, canvas_height = geometry["canvas"]
             token.report_progress(0.05, f"Preparing {width}×{height} image on {canvas_width}×{canvas_height} model canvas"
                                   f" ({windows} temporal window{'s' if windows != 1 else ''})")
+            checkpoint = decode_checkpoint(geometry)
             destination = cache.resume([PATTERN], token, geometry=geometry, conditioning_sha256=prompt_hash)
             if destination is not None:
+                cleanup(checkpoint)
                 token.report_progress(1, "Recovered and published the complete matte")
                 return {**result, **geometry, "output_pattern": str(destination / PATTERN), "cached": True}
             stage = work / "matte"
             ensure_directory(stage)
+            prepare_share(checkpoint.parent)
             job = {"source_pattern": str(inputs.source_pattern), "first_frame": request.first_frame,
+                   "source_hashes": hashes[:result["output_count"]],
                    "last_frame": request.last_frame, "window": request.window, "seed": request.seed,
                    "temporal_overlap": overlap, "frame_hold": request.frame_hold,
                    "fps": request.fps, **geometry, "core": config["core"],
                    "bytecode": str(bytecode_directory(folder, config)) if "conditioning_key" in config else None,
                    "models": {k: str(path) for k, path in weight_paths(config).items()},
+                   "decode_checkpoint": str(checkpoint), "decode_key": checkpoint.stem,
                    "scratch": str(work), "stage": str(stage)}
             provider = self.registry.activate(PROVIDER_ID)
-            prompt = cache.conditioning_path(prompt, work)
-            with conditioning_target(prompt, prompt_hash) as target:
+            recovering = file_exists(checkpoint)
+            job["resume_decode"] = recovering
+            if recovering:
+                # A decode-only retry skips the encoder. Do not start a prompt
+                # repair that would require a replacement file on context exit.
+                conditioning = nullcontext(work / prompt.name)
+            else:
+                prompt = cache.conditioning_path(prompt, work)
+                conditioning = conditioning_target(prompt, prompt_hash)
+            with conditioning as target:
                 job["conditioning_cache"] = str(target)
                 metrics = provider.generate(config["python"], job, token)
             token.report_progress(0.97, "Verifying the complete matte")
@@ -219,7 +242,9 @@ class AlphaService:
                     raise KyvenError(ErrorCode.INVALID_REQUEST, "LTX assets changed during Alpha Gen.",
                                      recoverable=True, suggested_action="Retry with the linked runtime and weights.")
 
+            used_hash = cached_file_sha256(prompt) if prompt_hash and not recovering else prompt_hash
             destination = cache.publish(stage, [PATTERN], output_hashes, token, validate=validate, geometry=geometry,
-                                        conditioning_sha256=cached_file_sha256(prompt) if prompt_hash else None)
+                                        conditioning_sha256=used_hash)
+            cleanup(checkpoint)
         token.report_progress(1, "Alpha Gen matte ready")
         return {**result, **geometry, "output_pattern": str(destination / PATTERN), "cached": False, **metrics}

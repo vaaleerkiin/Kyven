@@ -1,4 +1,5 @@
 """Launcher tests avoid opening a browser, a listener or a GPU worker."""
+import json
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -12,6 +13,69 @@ from kyven.server.app import SERVER_API_VERSION
 
 WEB_URL = f"http://127.0.0.1:18789/#{'a' * 43}"
 WEB_HEALTH = (200, "", b'{"service":"kyven-alpha-web"}')
+
+
+@pytest.mark.parametrize("jobs", [
+    {}, {"counts": {"running": 0}}, {"counts": {"running": 1, "queued": 0}},
+    {"counts": {"running": 0, "queued": 1}},
+    {"counts": {"running": 0, "queued": 0}, "active_job_id": "busy"},
+])
+def test_restart_refuses_busy_or_unknown_queue(tmp_path, monkeypatch, jobs):
+    client = Mock()
+    client.health.return_value = {"jobs": jobs}
+    monkeypatch.setattr(launch, "_connect", Mock(return_value=client))
+    with pytest.raises(RuntimeError, match="busy"):
+        launch.restart_backend(tmp_path)
+    client.shutdown_server.assert_not_called()
+
+
+def test_restart_waits_for_confirmed_shutdown(tmp_path, monkeypatch):
+    client = Mock()
+    client.health.return_value = {"jobs": {"counts": {"running": 0, "queued": 0}, "active_job_id": None}}
+    client.shutdown_server.return_value = {"status": "stopping"}
+    monkeypatch.setattr(launch, "_connect", Mock(return_value=client))
+    monkeypatch.setattr(launch, "time", SimpleNamespace(sleep=Mock()))
+    probe = Mock(side_effect=[ConnectionResetError(), (401, "Kyven/0.1", b""), None])
+    monkeypatch.setattr(launch, "_probe", probe)
+    launch.restart_backend(tmp_path)
+    client.shutdown_server.assert_called_once_with()
+    assert probe.call_count == 3
+    monkeypatch.setattr(launch, "_probe", Mock(return_value=(401, "Kyven/0.1", b"")))
+    with pytest.raises(RuntimeError, match="still listening"):
+        launch.restart_backend(tmp_path)
+
+
+def test_restart_preserves_the_original_stopped_journal(tmp_path):
+    path = tmp_path / "alpha-web.queue.json"
+    original = json.dumps({"version": 1, "jobs": [{"status": "cancelled"}, {"status": "succeeded"}]})
+    path.write_text(original)
+    launch._backup_queue(path)
+    backup, = tmp_path.glob("*.json.bak")
+    assert path.read_text() == backup.read_text() == original
+
+
+@pytest.mark.parametrize("data", [b'{"version":1,"jobs":[{"status":"running"}]}', b"{}", b"broken"])
+def test_restart_never_stops_a_server_with_an_unfinished_or_unreadable_journal(tmp_path, monkeypatch, data):
+    monkeypatch.setenv("KYVEN_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(launch, "_probe", Mock(return_value=None))
+    stop = Mock()
+    monkeypatch.setattr(launch, "restart_backend", stop)
+    journal = tmp_path / "alpha-web.queue.json"
+    journal.write_bytes(data)
+    assert launch.main(["--restart-server", "--no-browser"]) == 1
+    assert journal.read_bytes() == data
+    stop.assert_not_called()
+
+
+@pytest.mark.parametrize("port", [18789, 18790])
+def test_restart_refuses_live_web_launchers(tmp_path, monkeypatch, port):
+    monkeypatch.setenv("KYVEN_RUNTIME_DIR", str(tmp_path))
+    (tmp_path / "alpha-web.url").write_text(WEB_URL)
+    monkeypatch.setattr(launch, "_probe", lambda p, path: WEB_HEALTH if p == 18789 else None)
+    stop = Mock()
+    monkeypatch.setattr(launch, "restart_backend", stop)
+    assert launch.main(["--restart-server", "--no-browser", "--port", str(port)]) == 1
+    stop.assert_not_called()
 
 
 def test_legacy_checkout_installs_only_ocio_even_when_reopening(monkeypatch, tmp_path):

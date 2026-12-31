@@ -14,7 +14,7 @@ from kyven.errors import KyvenError
 from kyven.hashing import cached_file_sha256
 from kyven.ltx_alpha.service import PATTERN
 
-from .monitor import RemoteUncertain, RetrySmaller, run_remote
+from .monitor import RemoteUncertain, RetrySavedDecode, RetrySmaller, run_remote
 from .shots import Shot
 from .verification import publish_chunks, verify_output
 
@@ -72,6 +72,7 @@ class Overnight:
     submitting: bool = False
     remote_id: str | None = None
     results: dict = field(default_factory=dict)
+    decode_retry: str | None = None
 
     def run(self, shot: Shot, client: KyvenClient, token: CancellationToken,
             save: Callable[[], None]) -> dict:
@@ -168,29 +169,37 @@ class Overnight:
                 label: str = "Whole shot") -> dict:
         if key in self.results:
             return self.results[key]
-        token.raise_if_cancelled()
-        if not self.remote_id:
-            self.submitting = True
-            self.attempts += 1
-            save()
 
         def remember(remote_id: str) -> None:
             self.remote_id, self.submitting = remote_id, False
             save()
 
         def report(fraction: float, message: str) -> None:
-            token.report_progress(base + scale * fraction, f"{label} · {message}")
+            stage = f"{label} · Retrying saved samples" if self.decode_retry == key else label
+            token.report_progress(base + scale * fraction, f"{stage} · {message}")
 
-        report(0, "Checking Kyven Server" if self.remote_id else "Submitting to Kyven Server")
-        try:
-            result = run_remote(client, payload, token, stall_minutes=self.stall_minutes,
-                                remote_id=self.remote_id, remember=remember, report=report)
-        except RemoteUncertain:
-            raise
-        except (ValueError, KyvenError):
-            self.remote_id = None
-            self.submitting = False
-            raise
+        while True:
+            token.raise_if_cancelled()
+            if not self.remote_id:
+                self.submitting = True
+                self.attempts += 1
+                save()
+            report(0, "Checking Kyven Server" if self.remote_id else "Submitting to Kyven Server")
+            try:
+                result = run_remote(client, payload, token, stall_minutes=self.stall_minutes,
+                                    remote_id=self.remote_id, remember=remember, report=report)
+                break
+            except RemoteUncertain:
+                raise
+            except (ValueError, KyvenError) as exc:
+                self.remote_id = None
+                self.submitting = False
+                if not isinstance(exc, RetrySavedDecode) or self.decode_retry == key:
+                    raise
+                # Only this exact range and payload can reuse the saved latent. Journal
+                # the retry so a restart during its second OOM still goes to smaller parts.
+                self.decode_retry = key
+                save()
         self.results[key] = result
         self.remote_id = None
         save()

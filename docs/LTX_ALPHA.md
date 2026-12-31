@@ -26,6 +26,22 @@ The Nuke adapter uses the shared project-color transform when exporting model RG
 
 On the 57-frame 1920 × 1080 test clip, caching the RGB plate and crop mask took 5.4 seconds, down from 44.1 seconds. A second **Cache Frames** pass reused all 57 pairs in under 0.1 seconds. These timings cover input caching only.
 
+## Recover a long render
+
+After sampling, Alpha Gen saves the final latents at their original precision in `_kyven_work/ltx_alpha/decode/` inside the selected cache version. Once the full matte has been verified and published, Kyven removes this temporary file.
+
+If decoding stops, keep the same **Cache Folder**, **Cache Name**, **Version**, source frames, range, settings and model installation. Resolve the cause of the interruption and retry that range. The worker checks the saved samples and skips guide encoding and sampling. Decoding starts at the beginning of the range to preserve temporal context. The worker reports **Restored saved samples** when it finds a valid checkpoint.
+
+Changing the inputs or render settings can require a new sampling pass. A damaged checkpoint stops recovery with a message identifying the file. Restore a good copy or move the damaged file aside to start fresh. Interruptions before the checkpoint was saved still require sampling.
+
+In Alpha Web, **Overnight** retries the same range once on a decode memory error with saved samples. If the retry also runs out of memory, the usual shorter overlapping sections take over. Checkpoint recovery requires a render started with this version of the worker.
+
+## Update Alpha Web and restart Kyven Server
+
+1. Finish active jobs or use **Cancel All** in Alpha Web and wait for cancellation to finish. Cancelling an older worker discards its unfinished sampling pass. Close the launcher with **Ctrl+C** only after all jobs have stopped. Keep Model Manager and other clients idle during the update.
+2. From the Kyven folder, run `git pull --ff-only` and then `.\alpha-web.cmd --restart-server`. The launcher backs up the stopped Overnight journal beside the original, checks the local server queue and restarts the idle backend. An ordinary launch can reuse the previous server process.
+3. Check the restored shot list and settings in the new tab. Turn **Overnight** back on and check the timeout before clicking **Run Queue**. Cancelled jobs require explicit resubmission. Completed shots keep their files. Choose a new version if any pending shot already has published EXRs.
+
 ## Processing area
 
 **Full Frame** processes the whole source. For a fixed processing rectangle, select **Manual ROI** and draw it in the Viewer. **Context Padding (px)** expands that rectangle. **Show Area** displays the final bounds used for the shot.
@@ -48,7 +64,7 @@ Each mask follows **Manual ROI** on its Alpha Gen node. Moving the rectangle upd
 
 ## Temporal Fusion settings
 
-The initial settings follow the 57-frame Alpha Gen Beta reference. The worker uses one full spatial tile, a shared noise field, Euler with eight fixed sigma steps, CFG 1, seed 42 and adapter strength 1. It encodes a fresh guide for each temporal window. It requests a full video VAE decode and reads the red channel as coverage, with white for foreground.
+The initial settings follow the 57-frame Alpha Gen Beta reference. The worker uses one full spatial tile, a shared noise field, Euler with eight fixed sigma steps, CFG 1, seed 42 and adapter strength 1. It encodes a fresh guide for each temporal window. The native LTX Conv VAE decodes the final sequence in one continuous pass. Kyven writes the red channel as coverage as each group of frames becomes available, with white for foreground. The VAE keeps its temporal state across these writes.
 
 **Working Long Edge** defaults to 1920 and acts as a maximum after cropping. The short-edge limit is 1088 pixels. Any region that fits both limits keeps its native pixel grid. The worker pads the right and bottom edges to multiples of 32, with a model minimum of 64 pixels per axis. For example, a 1280 × 720 plate uses a 1280 × 736 canvas. The worker strips those 16 extra rows on output. Regions over a limit are downsampled proportionally and their predicted matte is restored using bicubic filtering. The node status shows the image size used for inference and the padded canvas.
 
@@ -101,7 +117,9 @@ To include Alpha Gen when installing Kyven, run `.\install.ps1 -Model none -LtxM
 | Alpha Gen adapter | `loras/ltx-2.5-22b-ic-lora-alpha-gen-0.9.safetensors` |
 | Empty-prompt encoder | `text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors` (the matching local file with the `-v2` suffix is also accepted) |
 
-With an already prepared environment, `kyven ltx-alpha --link-models PATH --core COMPUTE_ROOT --python PYTHON_EXE` links it directly and prepares the same caches. Relink after replacing weights or updating the compute libraries. The LTX worker uses CUDA with dynamic weight offload and releases worker memory when the job ends. A long full-resolution shot also needs temporary disk space for the file-backed guide and RAM for the decoded video.
+With an already prepared environment, `kyven ltx-alpha --link-models PATH --core COMPUTE_ROOT --python PYTHON_EXE` links it directly and prepares the same caches. Relink after replacing weights or updating the compute libraries. The LTX worker uses CUDA with dynamic weight offload and releases worker memory when the job ends. The linked runtime must support native Conv VAE output buffers and `prepare_decode`.
+
+For 700 frames at ×1 on a 1920 × 1088 canvas, streaming avoids the 16.46 GiB float32 RGB output buffer for 705 padded frames. The FP32 latent checkpoint takes about 89 MiB on disk. Allow separate disk space for the file-backed guide, snapshots and EXRs. The decoder still needs GPU memory for intermediate features, which can grow with the shot length and Frame Hold.
 
 ## API and cache
 

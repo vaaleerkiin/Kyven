@@ -81,6 +81,45 @@ def _connect(runtime: Path) -> KyvenClient | None:
     return client
 
 
+def restart_backend(runtime: Path) -> None:
+    """Retire an idle managed server. The normal launcher starts the replacement."""
+    client = _connect(runtime)
+    if client is None:
+        return
+    jobs = client.health().get("jobs") or {}
+    counts = jobs.get("counts") or {}
+    if jobs.get("active_job_id") or counts.get("running") != 0 or counts.get("queued") != 0:
+        raise RuntimeError("Kyven Server is busy or its queue status is unknown. Wait until it is idle.")
+    if client.shutdown_server().get("status") != "stopping":
+        raise RuntimeError("Kyven Server did not confirm shutdown.")
+    for _ in range(60):
+        time.sleep(0.25)
+        try:
+            if _probe(BACKEND_PORT, "/v1/health") is None:
+                return
+        except (ConnectionResetError, HTTPException):
+            continue
+    raise RuntimeError("The previous server is still listening. Wait before trying again.")
+
+
+def _backup_queue(journal: Path) -> None:
+    try:
+        raw = journal.read_bytes()
+    except FileNotFoundError:
+        return
+    data = json.loads(raw)
+    if (not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("jobs"), list)
+            or any(not isinstance(job, dict) or not isinstance(job.get("status"), str) for job in data["jobs"])):
+        raise ValueError(f"Cannot read the Overnight queue at {journal}.")
+    if any(job["status"] not in {"succeeded", "cancelled", "failed"} for job in data["jobs"]):
+        raise RuntimeError("An unfinished Overnight queue needs the existing server. "
+                           "Open alpha-web.cmd without --restart-server to check it first.")
+    with tempfile.NamedTemporaryFile(dir=journal.parent, prefix=journal.stem + "-",
+                                     suffix=".json.bak", delete=False) as copy:
+        copy.write(raw)
+    print(f"Overnight queue backed up to {copy.name}", flush=True)
+
+
 def ensure_backend(runtime: Path, timeout: float = 120) -> KyvenClient:
     """Reuse the managed server or start a shared process independent of the UI."""
     client = _connect(runtime)
@@ -149,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=WEB_PORT, help="Local web interface port")
     parser.add_argument("--no-browser", action="store_true", help="Save the private link locally")
+    parser.add_argument("--restart-server", action="store_true",
+                        help="Back up the stopped Overnight queue and restart an idle Kyven Server")
     parser.add_argument("--ensure-ocio", action="store_true",
                         help="Install missing OpenColorIO in this checkout's .venv")
     args = parser.parse_args(argv)
@@ -159,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     link = runtime / ("alpha-web.url" if args.port == WEB_PORT else f"alpha-web-{args.port}.url")
     try:
         existing = _existing_web(args.port, link)
+        if args.restart_server and existing:
+            raise RuntimeError("Alpha Web is still open. Finish or cancel the queue and close its launcher first.")
         if args.ensure_ocio:
             _ensure_ocio()
         if existing:
@@ -169,8 +212,15 @@ def main(argv: list[str] | None = None) -> int:
         # Keep the authenticated localhost client off any inherited HTTP proxy.
         bypass = os.environ.get("no_proxy", os.environ.get("NO_PROXY", ""))
         os.environ["no_proxy"] = f"{bypass},127.0.0.1".lstrip(",")
-        client = ensure_backend(runtime)
         journal = link.with_suffix(".queue.json")
+        if args.restart_server:
+            for other in runtime.glob("alpha-web*.url"):
+                match = re.fullmatch(r"alpha-web(?:-(\d{1,5}))?\.url", other.name)
+                if match and other != link and _existing_web(int(match[1] or WEB_PORT), other):
+                    raise RuntimeError("Another Alpha Web launcher is still open. Close it before restarting.")
+            _backup_queue(journal)
+            restart_backend(runtime)
+        client = ensure_backend(runtime)
         with WebServer(client, port=args.port, journal=journal) as server:
             fd, filename = tempfile.mkstemp(dir=runtime)
             temporary = Path(filename)

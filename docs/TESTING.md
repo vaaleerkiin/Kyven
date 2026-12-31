@@ -127,6 +127,15 @@ and the DLSS runtime; WAFT also requires a licensed Nuke 16 process.
 
 ## GPU and release qualification
 
+With the local Alpha Gen runtime and CUDA available, run
+`python scripts/qualify_ltx_alpha_decode.py`. It decodes seeded latents with the
+standard video VAE, interrupts a streamed decode after frame 350, and launches
+a fresh worker with only the VAE and the saved samples. It compares all 700
+192 × 128 half-float alpha EXRs pixel by pixel with the reference. For a short
+full-resolution check, add `--width 1920 --height 1088 --frames 17`. The reference
+pass allocates the full RGB sequence. Use these checks alongside the recovery
+and streaming tests in `tests/test_ltx_decode_*.py` and `tests/test_ltx_streaming_decode.py`.
+
 The AnyPaint contract suite runs without model downloads. It checks mask
 inversion, operation validation, promptless removal, the eight-step noise schedule,
 reference attention, both adapter precisions and restoration of known latents.
