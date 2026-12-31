@@ -91,10 +91,10 @@ def preview(data: dict, resolve: Callable[[str, str], Transform] = make_transfor
 class WebServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, client: KyvenClient, port: int = 18789) -> None:
+    def __init__(self, client: KyvenClient, port: int = 18789, *, journal: Path | None = None) -> None:
         super().__init__(("127.0.0.1", port), _Handler)
         self.client = client
-        self.queue = BatchQueue(client)
+        self.queue = BatchQueue(client, journal)
         self._viewer = threading.Lock()
         self._preview_transform = lru_cache(maxsize=1)(make_transform)
         self.token = secrets.token_urlsafe(32)
@@ -109,6 +109,7 @@ class WebServer(ThreadingHTTPServer):
     def dispatch(self, path: str, data: dict) -> dict:
         if path == "/api/init":
             return {"health": self.client.health(), "spaces": color_spaces(),
+                    "overnight_supported": self.queue.journal is not None,
                     "windows": WINDOW_PRESETS, "holds": FRAME_HOLDS,
                     "jobs": self.queue.list(include_specs=True)}
         if path == "/api/colors":
@@ -132,7 +133,9 @@ class WebServer(ThreadingHTTPServer):
             return {"held": plan.held_frames, "padded": plan.padded_frames,
                     "windows": plan.windows, "frames_per_step": plan.frames_per_step}
         if path == "/api/submit":
-            return {"jobs": self.queue.submit(data["shots"], data.get("action", "render"))}
+            return {"jobs": self.queue.submit(data["shots"], data.get("action", "render"),
+                                              overnight=data.get("overnight", False),
+                                              stall_minutes=data.get("stall_minutes", 60))}
         if path == "/api/jobs":
             return {"jobs": self.queue.list()}
         if path == "/api/cancel":

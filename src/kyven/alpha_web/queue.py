@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
+from kyven.atomic_io import write_atomic
 from kyven.cancellation import CancellationToken
 from kyven.client import KyvenClient, KyvenClientError
 from kyven.errors import ErrorCode, KyvenError
 
+from .monitor import RemoteUncertain
+from .overnight import Overnight
 from .shots import Shot
 
 ACTIVE = {"queued", "running", "cancelling"}
@@ -31,6 +36,11 @@ class Entry:
     status: str = "queued"
     result: dict | None = None
     error: str = ""
+    checkpoint: dict | None = None
+    uncertain: bool = False
+
+    def unconfirmed(self) -> bool:
+        return bool(self.checkpoint and (self.checkpoint["submitting"] or self.checkpoint["remote_id"]))
 
     def snapshot(self, include_spec: bool = False) -> dict:
         progress, message = self.token.progress_snapshot()
@@ -39,24 +49,76 @@ class Entry:
                 "error": self.error}
         if include_spec:
             data["spec"] = self.shot.spec
+        if self.checkpoint:
+            data.update(overnight=True, stall_minutes=self.checkpoint["stall_minutes"],
+                        split=bool(self.checkpoint["core"]), verified=self.checkpoint["verified"],
+                        attempts=self.checkpoint["attempts"])
         return data
 
 
 class BatchQueue:
     """Jobs survive browser reloads and closing the browser while this host is running."""
 
-    def __init__(self, client: KyvenClient) -> None:
+    def __init__(self, client: KyvenClient, journal: Path | None = None) -> None:
         self.client = client
+        self.journal = journal
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kyven-alpha-web")
         self._entries: dict[str, Entry] = {}
         self._lock = threading.Lock()
+        if journal is not None and journal.is_file():
+            self._restore(journal)
 
-    def submit(self, specs: list[dict], action: str = "render") -> list[dict]:
+    def _save(self) -> None:
+        """Caller holds the queue lock. Only explicitly opted-in renders survive restart."""
+        if self.journal is None:
+            return
+        entries = []
+        for job in self._entries.values():
+            if job.checkpoint:
+                entries.append({**job.snapshot(True), "checkpoint": job.checkpoint,
+                                "uncertain": job.uncertain})
+        if entries:
+            write_atomic(self.journal, json.dumps({"version": 1, "jobs": entries}).encode())
+
+    def _restore(self, journal: Path) -> None:
+        try:
+            data = json.loads(journal.read_bytes())
+            if data["version"] != 1:
+                raise ValueError("Unsupported queue version.")
+            for item in data["jobs"]:
+                status = item["status"]
+                if status in {"queued", "running"}:
+                    status = "queued"
+                elif status == "cancelling":
+                    status = "cancelled"
+                job = Entry(Shot.parse(item["spec"]), "render", id=item["id"], status=status,
+                            result=item["result"], error=item["error"],
+                            checkpoint=item["checkpoint"], uncertain=item["uncertain"])
+                if status == "cancelled" and job.unconfirmed():
+                    job.uncertain = True
+                    job.error = "Cancellation unconfirmed. Check Kyven Server and use a new version."
+                job.token.report_progress(item["progress"], item["message"])
+                self._entries[job.id] = job
+        except (ValueError, KeyError, TypeError, KyvenError) as exc:
+            raise ValueError(f"Cannot restore the overnight queue at {journal}. {exc}") from exc
+        for job in self._entries.values():
+            if job.status == "queued":
+                self._pool.submit(self._run, job)
+
+    def submit(self, specs: list[dict], action: str = "render", *,
+               overnight: bool = False, stall_minutes: int = 60) -> list[dict]:
         if action not in ("render", "prepare", "refresh") or not isinstance(specs, list) or not specs:
             raise ValueError("Add at least one shot to the queue.")
+        if type(overnight) is not bool or (overnight and (
+                self.journal is None or action != "render" or type(stall_minutes) is not int
+                or not 1 <= stall_minutes <= 1440)):
+            raise ValueError("Overnight renders need a queue file and a timeout of 1–1440 minutes.")
         new = [Entry(Shot.parse(spec), action) for spec in specs]
+        if overnight:
+            for job in new:
+                job.checkpoint = asdict(Overnight(stall_minutes))
         with self._lock:
-            active = [job for job in self._entries.values() if job.status in ACTIVE]
+            active = [job for job in self._entries.values() if job.status in ACTIVE or job.uncertain]
             # Reserve an entire version including its input cache for one job.
             outputs = set()
             sources = set()
@@ -72,12 +134,20 @@ class BatchQueue:
                 raise ValueError("Choose an output folder separate from the source and mask folders.")
             for job in new:
                 self._entries[job.id] = job
-                self._pool.submit(self._run, job)
+            if overnight:
+                try:
+                    self._save()
+                except OSError:
+                    for job in new:
+                        del self._entries[job.id]
+                    raise
             for key, job in list(self._entries.items()):
                 if len(self._entries) <= 500:
                     break
-                if job.status not in ACTIVE:
+                if job.status not in ACTIVE and not job.uncertain:
                     del self._entries[key]
+            for job in new:
+                self._pool.submit(self._run, job)
             return [job.snapshot() for job in new]
 
     def list(self, include_specs: bool = False) -> list[dict]:
@@ -89,16 +159,25 @@ class BatchQueue:
         if job.status in ACTIVE:
             job.token.cancel()
             job.status = "cancelled" if job.status == "queued" else "cancelling"
+            if job.status == "cancelled" and job.unconfirmed():
+                job.uncertain = True
+                job.error = "Cancellation unconfirmed. Check Kyven Server and use a new version."
 
     def cancel(self, job_id: str) -> None:
         with self._lock:
-            self._stop(self._entries[job_id])
+            job = self._entries[job_id]
+            self._stop(job)
+            if job.checkpoint:
+                self._save()
 
     def close(self) -> None:
-        with self._lock:
-            for job in self._entries.values():
-                self._stop(job)
-        self._pool.shutdown(wait=True, cancel_futures=True)
+        try:
+            with self._lock:
+                for job in self._entries.values():
+                    self._stop(job)
+                self._save()
+        finally:
+            self._pool.shutdown(wait=True, cancel_futures=True)
 
     def _run(self, job: Entry) -> None:
         with self._lock:
@@ -108,6 +187,9 @@ class BatchQueue:
         try:
             token = job.token
             token.report_progress(.005, "Checking input files and output folder")
+            if job.checkpoint:
+                self._overnight(job)
+                return
             with token.cache_io():
                 job.shot.validate_paths(token, render=job.action == "render")
                 info = job.shot.prepare(token, refresh=job.action == "refresh")
@@ -126,6 +208,30 @@ class BatchQueue:
             with self._lock:
                 job.status = "cancelled" if cancelled else "failed"
                 job.error = "" if cancelled else detail or type(exc).__name__
+                job.uncertain = isinstance(exc, RemoteUncertain) or job.unconfirmed()
+                if job.uncertain:
+                    job.error += " Output reserved. Check Kyven Server and use a new version."
+                if job.checkpoint:
+                    self._save()
+
+    def _overnight(self, job: Entry) -> None:
+        state = Overnight(**job.checkpoint)
+
+        def save() -> None:
+            with self._lock:
+                job.checkpoint = asdict(state)
+                self._save()
+
+        try:
+            with job.token.cache_io():
+                info = state.run(job.shot, self.client, job.token, save)
+        finally:
+            with self._lock:
+                job.checkpoint = asdict(state)
+        job.token.report_progress(1, "Recovered alpha verified" if state.core else "Alpha verified")
+        with self._lock:
+            job.result, job.status = info, "succeeded"
+            self._save()
 
     def _render(self, job: Entry) -> dict:
         token = job.token

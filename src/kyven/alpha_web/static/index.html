@@ -33,7 +33,7 @@
       <section class="queue">
         <div class="bar">
           <h2><svg><use href="#stack"/></svg>Shots</h2><span id="total" class="count">0</span>
-          <span id="summary" class="muted"></span><div class="spacer"></div>
+          <span id="summary" class="muted" role="status"></span><div class="spacer"></div>
           <button id="stop" class="text danger" hidden>Cancel All</button>
           <button id="more" class="text" hidden><svg><use href="#plus"/></svg>Add Shots</button>
         </div>
@@ -51,6 +51,16 @@
           <label for="root">Output Folder</label>
           <input id="root" type="text" spellcheck="false" placeholder="D:\renders\mattes">
           <span class="format">EXR · A · 16F</span>
+          <label class="inline overnight" title="Save the queue and retry stalled shots for new renders">
+            <input id="overnight" type="checkbox" disabled aria-controls="overnightHelp">Overnight
+          </label>
+        </div>
+        <small id="overnightUnavailable" hidden>Restart alpha-web.cmd to enable Overnight.</small>
+        <div id="overnightHelp" hidden>
+          <label for="stallMinutes">No progress (min)</label>
+          <input id="stallMinutes" type="number" min="1" max="1440" step="1" value="60" required disabled>
+          <small id="overnightHint">Kyven tries the full shot first. After a stall or memory error, it retries shorter overlapping sections with a soft blend. <strong>Mattes may differ at the joins.</strong></small>
+          <small>Kyven saves the submitted render queue to disk and verifies each EXR. After an unexpected stop, reopen alpha-web.cmd to resume. Ctrl+C cancels the queue.</small>
         </div>
       </section>
 

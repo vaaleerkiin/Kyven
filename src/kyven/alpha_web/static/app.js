@@ -45,6 +45,7 @@ function cleanPath(value) {
 }
 const pathLines = value => value.split(/\r\n?|\n/).map(cleanPath).filter(Boolean);
 const root = () => cleanPath($("root").value);
+const overnight = $("overnight"), stallMinutes = $("stallMinutes");
 
 for (const input of [$("paths"), $("root"), ...pathFields.map(field)]) {
   const multiple = input === $("paths");
@@ -73,8 +74,17 @@ for (const input of [$("paths"), $("root"), ...pathFields.map(field)]) {
 function save() {
   const items = rows.map(r => ({spec:r.spec, frame:r.frame, single:r.single,
                                renderFrame:r.renderFrame, id:r.job?.id}));
-  sessionStorage.setItem("batch", JSON.stringify({items, root:root(), current:rows.indexOf(selected)}));
+  sessionStorage.setItem("batch", JSON.stringify({
+    items, root:root(), current:rows.indexOf(selected),
+    overnight:overnight.checked, stall_minutes:stallMinutes.valueAsNumber
+  }));
 }
+function showOvernight() {
+  $("overnightHelp").hidden = !overnight.checked;
+  stallMinutes.disabled = !overnight.checked;
+}
+overnight.onchange = () => { showOvernight(); save(); };
+stallMinutes.oninput = save;
 function setRoi(box) {
   edges.forEach((name, i) => field(name).value = box?.[i] ?? (i < 2 ? 0 : ""));
 }
@@ -331,10 +341,17 @@ function statusText(row) {
           succeeded:j.action !== "render" ? "Cached" : row.single
             ? "Frame " + (row.renderFrame ?? j.result?.first_frame ?? row.frame) + " ready" : "Done"}[j.status];
 }
+function verifiedText(row) {
+  const count = row.single ? 1 : row.spec.last_frame - row.spec.first_frame + 1;
+  return (row.job.verified ?? 0) + "/" + count + " verified";
+}
 function drawRows() {
   const list = $("rows"), running = rows.filter(active), pending = ready();
   $("total").textContent = rows.length;
-  $("summary").textContent = rows.length ? "Completed " + rows.filter(complete).length + " of " + rows.length : "";
+  const failed = rows.filter(row => row.job?.status === "failed").length;
+  const summary = rows.length ? "Completed " + rows.filter(complete).length + " of " + rows.length
+    + " · Failed " + failed : "";
+  if ($("summary").textContent !== summary) $("summary").textContent = summary;
   $("start").disabled = busy || !pending.length;
   $("start").querySelector("span").textContent = "Run Queue" + (pending.length ? " · " + pending.length : "");
   $("stop").hidden = !running.length;
@@ -358,6 +375,11 @@ function drawRows() {
     const range = label("span", s.first_frame + " – " + s.last_frame);
     range.append(label("small", s.color_space));
     const state = label("span", statusText(row), "status " + (job?.status || ""));
+    if (job?.overnight) {
+      state.classList.add("overnightJob");
+      if (job.split) state.prepend("Split · ");
+      state.append(label("small", verifiedText(row), "verified"));
+    }
     if (active(row)) {
       const meter = document.createElement("progress");
       meter.value = job.progress;
@@ -395,6 +417,12 @@ function drawRows() {
     const message = ["cancelled","queued","cancelling"].includes(job.status)
       ? statusText(selected) : job.message + (path ? " · " + path : "");
     $("jobInfo").textContent = prefix + (job.error || message);
+    if (job.overnight) {
+      const range = job.split ? "Split · Soft blend" : selected.single ? "Single frame" : "Full range";
+      const details = ["Overnight", verifiedText(selected), range,
+                       "Attempts " + job.attempts, "Stall timeout " + job.stall_minutes + " min"];
+      $("jobInfo").prepend(label("small", details.join(" · "), "verified"));
+    }
   }
 }
 async function add() {
@@ -474,6 +502,8 @@ $("copyPath").onclick = async () => {
 
 async function submit(batch, action = "render", single = false) {
   if (busy || !batch.length) return;
+  const protect = action === "render" && !overnight.disabled && overnight.checked;
+  if (protect && !stallMinutes.reportValidity()) return;
   if (batch.includes(selected)) viewer.pause();
   if (single && !viewer.hasFrame()) return;
   if (batch.includes(selected) && !$("controls").reportValidity()) return;
@@ -490,7 +520,9 @@ async function submit(batch, action = "render", single = false) {
       ? {...row.spec, web_range:[row.spec.first_frame, row.spec.last_frame],
          first_frame:row.frame, last_frame:row.frame}
       : row.spec);
-    const {jobs} = await api("submit", {shots, action});
+    const request = {shots, action};
+    if (protect) Object.assign(request, {overnight:true, stall_minutes:stallMinutes.valueAsNumber});
+    const {jobs} = await api("submit", request);
     batch.forEach((row,i) => {
       row.job = jobs[i];
       row.single = single;
@@ -552,6 +584,13 @@ async function init() {
     defaults.color_space = "auto";
     defaults.name = defaults.first_frame = defaults.last_frame = "";
     const stored = JSON.parse(sessionStorage.getItem("batch") || "null");
+    overnight.disabled = info.overnight_supported !== true;
+    overnight.setAttribute("aria-describedby", overnight.disabled ? "overnightUnavailable" : "overnightHint");
+    $("overnightUnavailable").hidden = !overnight.disabled;
+    overnight.checked = !overnight.disabled && stored?.overnight === true;
+    const minutes = stored?.stall_minutes;
+    if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440) stallMinutes.value = minutes;
+    showOvernight();
     $("root").value = stored?.root ?? info.jobs.at(-1)?.spec.output_root ?? "";
     if (stored) {
       rows = stored.items.map(r => ({...r, job:info.jobs.find(j => j.id === r.id)}));

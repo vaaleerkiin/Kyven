@@ -170,7 +170,8 @@ def main(argv: list[str] | None = None) -> int:
         bypass = os.environ.get("no_proxy", os.environ.get("NO_PROXY", ""))
         os.environ["no_proxy"] = f"{bypass},127.0.0.1".lstrip(",")
         client = ensure_backend(runtime)
-        with WebServer(client, port=args.port) as server:
+        journal = link.with_suffix(".queue.json")
+        with WebServer(client, port=args.port, journal=journal) as server:
             fd, filename = tempfile.mkstemp(dir=runtime)
             temporary = Path(filename)
             try:
