@@ -22,6 +22,7 @@ from kyven.ltx_alpha.request import FRAME_HOLDS, WINDOW_PRESETS, AlphaRequest, t
 from kyven.ltx_alpha.service import processing_region
 
 from .colors import Transform, color_spaces, make_transform, read_mask, read_matte, read_source
+from .project import ProjectConflict, load_project, save_project
 from .queue import BatchQueue, describe_error
 from .sequences import discover, frame_path
 from .shots import Shot
@@ -30,6 +31,7 @@ _STATIC = Path(__file__).with_name("static")
 _FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/project.js": ("project.js", "text/javascript; charset=utf-8"),
     "/viewer.js": ("viewer.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/kyven.png": ("kyven.png", "image/png"),
@@ -109,9 +111,14 @@ class WebServer(ThreadingHTTPServer):
     def dispatch(self, path: str, data: dict) -> dict:
         if path == "/api/init":
             return {"health": self.client.health(), "spaces": color_spaces(),
+                    "project_supported": True,
                     "overnight_supported": self.queue.journal is not None,
                     "windows": WINDOW_PRESETS, "holds": FRAME_HOLDS,
                     "jobs": self.queue.list(include_specs=True)}
+        if path == "/api/project/load":
+            return load_project(data["root"])
+        if path == "/api/project/save":
+            return save_project(data["root"], data["project"], data["revision"])
         if path == "/api/colors":
             return {"spaces": color_spaces(data["config"])}
         if path == "/api/discover":
@@ -195,6 +202,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise TypeError("Expected a JSON object.")
             result = self.server.dispatch(self.path, data)
+        except ProjectConflict as exc:
+            self._send(409, {"error": str(exc)})
         except KyvenError as exc:
             self._send(400, {"error": describe_error(exc.to_dict())})
         except KyvenClientError as exc:

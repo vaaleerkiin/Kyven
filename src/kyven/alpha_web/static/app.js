@@ -5,7 +5,10 @@ const field = key => $("controls").elements.namedItem(key);
 const token = location.hash.slice(1) || sessionStorage.getItem("session");
 if (location.hash) {
   history.replaceState(null, "", "/");
-  if (sessionStorage.getItem("session") !== token) sessionStorage.removeItem("batch");
+  if (sessionStorage.getItem("session") !== token) {
+    sessionStorage.removeItem("batch");
+    sessionStorage.removeItem("project");
+  }
   sessionStorage.setItem("session", token);
 }
 async function api(path, body = {}, signal) {
@@ -51,8 +54,83 @@ function cleanPath(value) {
   return quoted ? path.slice(1, -1).trim() : path;
 }
 const pathLines = value => value.split(/\r\n?|\n/).map(cleanPath).filter(Boolean);
-const root = () => cleanPath($("root").value);
+let projects, outputFolder = "";
+const root = () => outputFolder;
 const overnight = $("overnight"), stallMinutes = $("stallMinutes");
+
+// On narrower desktops the two side panels share the available space.
+const onePanel = matchMedia("(800px <= width < 1160px) and (min-height: 500px)");
+const stacked = matchMedia("(width < 800px), (height < 500px)");
+function setPanel(id, visible) {
+  $(id).hidden = !visible;
+  $(id + "Toggle").setAttribute("aria-pressed", String(visible));
+}
+function openPanel(id) {
+  if (document.body.classList.contains("expanded")) expandViewer(false);
+  if (onePanel.matches) setPanel(id === "shots" ? "inspector" : "shots", false);
+  setPanel(id, true);
+}
+function resetPanels() {
+  setPanel("shots", true);
+  setPanel("inspector", !onePanel.matches);
+}
+for (const id of ["shots", "inspector"]) {
+  $(id + "Toggle").onclick = () => $(id).hidden ? openPanel(id) : setPanel(id, false);
+}
+onePanel.onchange = stacked.onchange = resetPanels;
+resetPanels();
+
+for (const divider of document.querySelectorAll(".divider")) {
+  const id = divider.dataset.panel;
+  const panel = $(id), sign = id === "shots" ? 1 : -1;
+  const update = width => {
+    const min = id === "shots" ? 248 : 310;
+    const limit = onePanel.matches ? innerWidth - 465 : (innerWidth - 460) / 2;
+    const max = Math.min(540, Math.floor(limit));
+    const size = Math.min(max, Math.max(min, width));
+    panel.style.flexBasis = width == null ? "" : size + "px";
+    divider.setAttribute("aria-valuemin", min);
+    divider.setAttribute("aria-valuemax", max);
+    divider.setAttribute("aria-valuenow", panel.offsetWidth || size);
+  };
+  let start, width;
+  divider.onpointerdown = event => {
+    if (event.button) return;
+    start = event.clientX;
+    width = panel.offsetWidth;
+    divider.setPointerCapture(event.pointerId);
+  };
+  divider.onpointermove = event => {
+    if (divider.hasPointerCapture(event.pointerId)) update(width + sign * (event.clientX - start));
+  };
+  divider.ondblclick = () => update();
+  divider.onkeydown = event => {
+    if (event.key === "Enter") update();
+    else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      update(panel.offsetWidth + sign * (event.key === "ArrowRight" ? 16 : -16));
+    } else return;
+    event.preventDefault();
+  };
+  const fit = () => { if (!stacked.matches) update(parseInt(panel.style.flexBasis) || undefined); };
+  window.addEventListener("resize", fit);
+  fit();
+}
+
+function expandViewer(expand) {
+  document.body.classList.toggle("expanded", expand);
+  const button = $("maximize");
+  button.setAttribute("aria-pressed", String(expand));
+  button.title = expand ? "Restore workspace (Esc)" : "Expand viewer (F)";
+  button.querySelector("use").setAttribute("href", expand ? "#restore" : "#expand");
+  $("screen").focus({preventScroll:true});
+}
+$("maximize").onclick = () => expandViewer(!document.body.classList.contains("expanded"));
+document.addEventListener("keydown", event => {
+  if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+  if (event.key === "Escape" && document.body.classList.contains("expanded")) expandViewer(false);
+  else if (event.key.toLowerCase() === "f" &&
+           !event.target.matches("input:not([type=range]), textarea, select, [contenteditable]")) $("maximize").click();
+});
 
 for (const input of [$("paths"), $("root"), ...pathFields.map(field)]) {
   const multiple = input === $("paths");
@@ -78,13 +156,43 @@ for (const input of [$("paths"), $("root"), ...pathFields.map(field)]) {
   });
 }
 
+function snapshot(portable = false) {
+  const items = rows.map(r => {
+    const spec = {...r.spec};
+    if (portable) {
+      if (spec.output_root && spec.output_root !== root()) spec.override = spec.output_root;
+      delete spec.output_root;
+    }
+    return {spec, frame:r.frame, single:r.single, renderFrame:r.renderFrame,
+            id:r.job?.id, done:complete(r) || undefined};
+  });
+  return {items, current:rows.indexOf(selected), master:rows.indexOf(master),
+          overnight:overnight.checked, stall_minutes:stallMinutes.valueAsNumber};
+}
 function save() {
-  const items = rows.map(r => ({spec:r.spec, frame:r.frame, single:r.single,
-                               renderFrame:r.renderFrame, id:r.job?.id}));
-  sessionStorage.setItem("batch", JSON.stringify({
-    items, root:root(), current:rows.indexOf(selected), master:rows.indexOf(master),
-    overnight:overnight.checked, stall_minutes:stallMinutes.valueAsNumber
-  }));
+  sessionStorage.setItem("batch", JSON.stringify({...snapshot(), root:root()}));
+  projects?.changed();
+}
+function restore(data, jobs, portable = false) {
+  overnight.checked = !overnight.disabled && data.overnight === true;
+  const mins = data.stall_minutes;
+  stallMinutes.value = Number.isInteger(mins) && mins >= 1 && mins <= 1440 ? mins : 60;
+  showOvernight();
+  const byId = new Map(jobs.map(j => [j.id, j]));
+  rows = data.items.map(item => {
+    const spec = portable ? {...defaults, ...item.spec, output_root:item.spec.override || root()} : item.spec;
+    let job = byId.get(item.id);
+    if (portable && job && (job.spec.web_id !== spec.web_id ||
+        job.spec.source_pattern !== spec.source_pattern || job.spec.output_root !== spec.output_root)) job = null;
+    if (!job && item.done) job = {id:item.id, status:"succeeded", action:"render",
+      message:"Marked done in the saved project. EXRs have not been rechecked."};
+    return {spec, job, frame:item.frame, single:item.single, renderFrame:item.renderFrame};
+  });
+  master = rows[data.master] || null;
+  syncMaster();
+  $("importer").hidden = !!rows.length;
+  select(rows[data.current] || rows[0] || null);
+  selected?.element.scrollIntoView({block:"nearest"});
 }
 function showOvernight() {
   $("overnightHelp").hidden = !overnight.checked;
@@ -169,7 +277,8 @@ function showFields() {
   for (const id of ["prepare","refresh","render"]) $(id).disabled = busy || active(selected);
   updateSingle();
   showSharing();
-  $("inspectorTitle").textContent = selected ? selected.spec.name || "Shot Settings" : "Settings";
+  $("inspectorTitle").textContent = selected?.spec.name || "";
+  $("inspectorTitle").title = $("inspectorTitle").textContent;
   const spec = selected?.spec || defaults;
   const separator = spec.output_root?.startsWith("/") ? "/" : "\\";
   $("outPath").textContent = [(spec.output_root || "…").replace(/[\\/]+$/, ""), spec.name || "shot",
@@ -372,18 +481,33 @@ function change(name) {
 }
 $("controls").onchange = e => { if (e.target.name) change(e.target.name); };
 $("controls").onsubmit = e => e.preventDefault();
-$("root").onchange = () => {
+function applyFolder(path, project, jobs) {
   if (!defaults) return;
-  defaults.output_root = root();
+  $("root").value = defaults.output_root = outputFolder = path;
+  if (project) {
+    $("paths").value = "";
+    if (jobs.length) receivedJobs();
+    return restore(project, jobs, true);
+  }
   rows.forEach(row => {
-    if (!pending(row) || row.spec.override) return;
-    if (row.spec.output_root !== root()) clearResult(row);
+    if (active(row) || row.spec.override) return;
+    if (row.spec.output_root !== root() && (row.job || row.single)) clearResult(row);
     row.spec.output_root = root();
   });
-  viewer.update(selected, locked(selected));
-  showFields();
-  drawRows();
-  save();
+  syncMaster();
+  select(selected);
+}
+$("root").onchange = () => applyFolder(cleanPath($("root").value));
+const projectOptions = {
+  api, cleanPath, alertUser, root, snapshot:() => snapshot(true), apply:applyFolder,
+  locked:() => busy || importBusy || rows.some(active),
+  lock(value) {
+    if (value) viewer.pause();
+    busy = value;
+    $("add").disabled = value || importBusy;
+    showFields();
+    drawRows();
+  }
 };
 async function workload() {
   const id = ++planId;
@@ -401,8 +525,8 @@ async function workload() {
   try {
     const w = await api("workload", {count, window:s.window, hold:s.frame_hold, overlap:s.overlap_percent});
     if (id !== planId) return;
-    info.textContent = "Frames " + count + " · Hold " + w.held + " · Padding +" + (w.padded-w.held)
-      + " · Windows " + w.windows + " · " + w.frames_per_step + " frames/step";
+    info.textContent = count + " frames · " + w.held + " held · Padding +" + (w.padded-w.held)
+      + "\n" + w.windows + " windows · " + w.frames_per_step + " frames/step";
   } catch (error) { if (id === planId) info.textContent = error.message; }
 }
 
@@ -424,18 +548,81 @@ function verifiedText(row) {
   const count = row.single ? 1 : row.spec.last_frame - row.spec.first_frame + 1;
   return (row.job.verified ?? 0) + "/" + count + " verified";
 }
+// A reply from the web adapter, a queue report and a change of stage are independent.
+let observed, lastReply = 0, pollError = "";
+function receivedJobs() {
+  lastReply = performance.now();
+  pollError = "";
+  if ($("connection").className === "online") return;
+  $("connection").textContent = "Kyven Server · Local";
+  $("connection").className = "online";
+}
+function duration(seconds) {
+  const mins = Math.floor(seconds / 60);
+  const pad = n => String(n).padStart(2, "0");
+  return (mins >= 60 ? Math.floor(mins / 60) + ":" : "") + pad(mins % 60) + ":" + pad(seconds % 60);
+}
+function showActivity() {
+  const panel = $("activity");
+  const row = rows.find(r => ["running","cancelling"].includes(r.job?.status)) || rows.find(active);
+  panel.hidden = !row;
+  if (!row) {
+    observed = null;
+    return;
+  }
+  const job = row.job, now = performance.now();
+  const signature = JSON.stringify([job.status, job.progress, job.message, job.verified]);
+  if (observed?.id !== job.id) observed = {id:job.id, start:now};
+  if (observed.signature !== signature) Object.assign(observed, {signature, changed:now});
+  const since = stamp => Math.floor((now - stamp) / 1000);
+  const age = since(lastReply), stale = !!pollError || age >= 6;
+  const waiting = job.status === "queued";
+  const stage = job.status === "running"
+    ? (job.message || "Starting…").replace("Temporal fusion step", "Sampler · Temporal fusion step")
+        .replace(/Decoding alpha|Encoding temporal guides/, "VAE · $&")
+    : statusText(row);
+  $("activeShot").textContent = $("activeShot").title = row.spec.name;
+  $("activeProgress").textContent = waiting ? "" : Math.round(job.progress * 100) + "%";
+  if ($("activeStage").textContent !== stage) $("activeStage").textContent = stage;
+  const unchanged = job.unchanged_seconds == null ? since(observed.changed) : job.unchanged_seconds;
+  const clocks = [];
+  if (!waiting) {
+    clocks.push(job.elapsed_seconds == null ? "Watching " + duration(since(observed.start))
+                                           : "Elapsed " + duration(job.elapsed_seconds));
+    clocks.push("Unchanged " + duration(unchanged));
+    if (job.report_seconds != null) clocks.push("Queue report " + (job.report_seconds + age) + "s ago");
+  }
+  clocks.push("Web reply " + age + "s ago", rows.filter(r => r.job?.status === "queued").length + " queued");
+  $("activityTimes").replaceChildren(...clocks.map(s => label("span", s)));
+  panel.classList.toggle("stale", stale);
+  let note = "";
+  if (stale) {
+    $("connection").textContent = "Reconnecting…";
+    $("connection").className = "offline";
+    note = "Showing the last known stage. Waiting for Alpha Web to respond. " + pollError;
+  } else if (!waiting && unchanged >= Math.min(300, (job.stall_minutes || 60) * 30)) {
+    note = "No new progress reported. " + (job.overnight ? "Overnight stall limit " + job.stall_minutes + " min. " : "")
+      + "A long step can still be working.";
+  }
+  $("activityNotice").hidden = !note;
+  if ($("activityNotice").textContent !== note) $("activityNotice").textContent = note;
+}
+setInterval(() => { if (observed) showActivity(); }, 1000);
 function drawRows() {
+  showActivity();
   const list = $("rows"), running = rows.filter(active), pending = ready();
   $("total").textContent = rows.length;
   const failed = rows.filter(row => row.job?.status === "failed").length;
-  const summary = rows.length ? "Completed " + rows.filter(complete).length + " of " + rows.length
-    + " · Failed " + failed : "";
+  const summary = rows.length ? rows.filter(complete).length + " of " + rows.length
+    + " completed · " + failed + " failed" : "";
   if ($("summary").textContent !== summary) $("summary").textContent = summary;
   $("start").disabled = busy || !pending.length;
   $("start").querySelector("span").textContent = "Run Queue" + (pending.length ? " · " + pending.length : "");
   $("stop").hidden = !running.length;
   $("more").hidden = !rows.length;
-  $("root").disabled = busy || running.length > 0;
+  $("root").disabled = $("loadProject").disabled = busy || importBusy || running.length > 0;
+  $("saveProject").disabled = busy || importBusy || !root();
+  $("root").title = root();
   if (!rows.length) $("importer").hidden = false;
   const nodes = rows.map((row, i) => {
     const s = row.spec, job = row.job;
@@ -443,30 +630,30 @@ function drawRows() {
     const div = row.element ||= label("div", "", "row");
     div.classList.toggle("selected", row === selected);
     const pick = div.firstElementChild || label("button", "", "pick");
-    pick.title = s.source_pattern;
+    pick.title = [s.name, s.source_pattern, s.color_space].join("\n");
     pick.setAttribute("aria-pressed", String(row === selected));
     pick.onclick = event => {
       select(row);
       if (event.detail) $("screen").focus({preventScroll:true});
     };
-    const name = label("span", s.name || "Shot " + (i+1));
-    if (row === master) name.prepend(label("span", "Master", "masterBadge"));
-    name.append(label("small", s.source_pattern));
-    const range = label("span", s.first_frame + " – " + s.last_frame);
-    range.append(label("small", s.color_space));
+    const name = label("span", s.name || "Shot " + (i+1), "shotName");
+    const range = label("span", s.first_frame + " – " + s.last_frame, "range");
+    const space = label("span", s.color_space, "shotColor");
     const state = label("span", statusText(row), "status " + (job?.status || ""));
-    if (job?.overnight) {
+    if (job?.overnight && job.status !== "queued") {
       state.classList.add("overnightJob");
       if (job.split) state.prepend("Split · ");
-      state.append(label("small", verifiedText(row), "verified"));
+      const verifying = job.verified || job.status !== "running" || /verifying/i.test(job.message);
+      state.append(label("small", verifying ? verifiedText(row) : "EXR check pending", "verified"));
     }
-    if (active(row)) {
+    if (active(row) && job.status !== "queued") {
       const meter = document.createElement("progress");
       meter.value = job.progress;
       meter.setAttribute("aria-label", "Progress for " + s.name);
       state.append(meter);
     }
-    pick.replaceChildren(name, range, state);
+    pick.replaceChildren(name, range, space, state);
+    if (row === master) pick.append(label("span", "Master", "masterBadge"));
     const remove = div.lastElementChild || label("button", "", "remove");
     remove.textContent = active(row) ? "■" : "×";
     remove.title = (active(row) ? "Cancel " : "Remove ") + s.name;
@@ -486,6 +673,7 @@ function drawRows() {
   }
   const job = selected?.job;
   $("jobInfo").hidden = !job;
+  $("jobInfo").classList.toggle("live", active(selected));
   if (job) {
     $("jobInfo").classList.toggle("error", !!job.error);
     const number = selected.renderFrame ?? job.result?.first_frame ?? job.spec?.first_frame ?? selected.frame;
@@ -497,7 +685,8 @@ function drawRows() {
     }
     const message = ["cancelled","queued","cancelling"].includes(job.status)
       ? statusText(selected) : job.message + (path ? " · " + path : "");
-    $("jobInfo").textContent = prefix + (job.error || message);
+    $("jobInfo").textContent = prefix + (job.error || (job.status === "running" ? "" : message));
+    $("jobInfo").hidden = !job.overnight && !$("jobInfo").textContent;
     if (job.overnight) {
       const range = job.split ? "Split · Soft blend" : selected.single ? "Single frame" : "Full range";
       const details = ["Overnight", verifiedText(selected), range,
@@ -507,10 +696,11 @@ function drawRows() {
   }
 }
 async function add() {
-  if (importBusy) return;
+  if (importBusy || busy) return;
   const paths = pathLines($("paths").value);
   if (!paths.length) return $("paths").focus();
   importBusy = $("add").disabled = true;
+  drawRows();
   showSharing();
   $("add").textContent = "Scanning…";
   alertUser();
@@ -548,6 +738,7 @@ async function add() {
   if (errors.length) alertUser(errors.join(" · "));
   else if (!added.length) alertUser("These sequences are already in the queue.");
   importBusy = $("add").disabled = false;
+  drawRows();
   showSharing();
   $("add").textContent = "Add Shots";
 }
@@ -584,14 +775,22 @@ async function submit(batch, action = "render", single = false) {
   if (busy || !batch.length) return;
   if (master && (!validArea(master.spec) || !master.spec.color_space)) {
     if (selected !== master) select(master);
+    openPanel("inspector");
     return alertUser("Check the master shot’s Color Space and Manual ROI before submitting.");
   }
   const protect = action === "render" && !overnight.disabled && overnight.checked;
-  if (protect && !stallMinutes.reportValidity()) return;
+  if (protect && !stallMinutes.checkValidity()) {
+    openPanel("shots");
+    return stallMinutes.reportValidity();
+  }
   if (batch.includes(selected)) viewer.pause();
   if (single && !viewer.hasFrame()) return;
-  if (batch.includes(selected) && !$("controls").reportValidity()) return;
+  if (batch.includes(selected) && !$("controls").checkValidity()) {
+    openPanel("inspector");
+    return $("controls").reportValidity();
+  }
   if (batch.some(r => !r.spec.output_root)) {
+    openPanel("shots");
     $("root").focus();
     return alertUser("Choose an output folder for the batch or set a folder for each shot.");
   }
@@ -607,6 +806,7 @@ async function submit(batch, action = "render", single = false) {
     const request = {shots, action};
     if (protect) Object.assign(request, {overnight:true, stall_minutes:stallMinutes.valueAsNumber});
     const {jobs} = await api("submit", request);
+    receivedJobs();
     batch.forEach((row,i) => {
       row.job = jobs[i];
       row.single = single;
@@ -637,27 +837,35 @@ async function poll() {
   try {
     const submitted = rows.filter(active);
     if (!submitted.length) return;
-    const {jobs} = await api("jobs");
+    const {jobs} = await api("jobs", {}, AbortSignal.timeout(10000));
+    receivedJobs();
     const map = new Map(jobs.map(j => [j.id,j]));
-    let refresh = false;
+    let refresh = false, finished = false;
     for (const row of submitted) {
       row.job = map.get(row.job.id) || {...row.job, status:"failed", error:"Job not found."};
       followMaster(row);
-      if (!active(row) && row === selected) refresh = true;
+      if (!active(row)) {
+        finished = true;
+        if (row === selected) refresh = true;
+      }
     }
     if (refresh) return select(selected);
     drawRows();
     showFields();
-    save();
-  } catch (error) { alertUser(error.message); }
+    // Live progress stays in the queue. Persist only final changes to the shot list.
+    if (finished) save();
+  } catch (error) {
+    pollError = error.message || "Couldn't refresh the queue.";
+    showActivity();
+  }
   finally { setTimeout(poll, 950); }
 }
 
 async function init() {
   try {
     const info = await api("init");
-    $("connection").textContent = "Kyven Server · Local";
-    $("connection").className = "online";
+    const projectModule = info.project_supported ? await import("./project.js") : null;
+    receivedJobs();
     presets = info.windows;
     spaces = info.spaces;
     options(field("color_space"), spaces);
@@ -672,15 +880,10 @@ async function init() {
     overnight.disabled = info.overnight_supported !== true;
     overnight.setAttribute("aria-describedby", overnight.disabled ? "overnightUnavailable" : "overnightHint");
     $("overnightUnavailable").hidden = !overnight.disabled;
-    overnight.checked = !overnight.disabled && stored?.overnight === true;
-    const minutes = stored?.stall_minutes;
-    if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440) stallMinutes.value = minutes;
+    $("root").value = defaults.output_root = outputFolder = stored?.root ?? info.jobs.at(-1)?.spec.output_root ?? "";
     showOvernight();
-    $("root").value = stored?.root ?? info.jobs.at(-1)?.spec.output_root ?? "";
     if (stored) {
-      rows = stored.items.map(r => ({...r, job:info.jobs.find(j => j.id === r.id)}));
-      master = rows[stored.master] || null;
-      syncMaster();
+      restore(stored, info.jobs);
     } else {
       const latest = new Map(info.jobs.map(j => [j.spec.web_id || j.id, j]));
       rows = [...latest.values()].map(job => {
@@ -690,10 +893,17 @@ async function init() {
         return {spec:{...defaults, ...spec}, frame, job, single:!!web_range,
                 renderFrame:web_range ? frame : undefined};
       });
+      $("importer").hidden = rows.length > 0;
+      select(rows[0] || null);
     }
-    $("importer").hidden = rows.length > 0;
+    if (projectModule) {
+      // The server may have completed renders while the tab was reloading.
+      const jobsChanged = stored?.items.some((item, i) => !!item.done !== !!complete(rows[i]));
+      projects = projectModule.createProject(projectOptions, jobsChanged);
+    } else {
+      $("projectUnavailable").hidden = false;
+    }
     $("add").disabled = false;
-    select(rows[stored?.current ?? 0] || null);
     poll();
   } catch (error) {
     $("connection").textContent = "Disconnected";

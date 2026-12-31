@@ -22,13 +22,15 @@ export function createViewer(api, onRoi, save, updateSingle) {
       ctx.strokeRect(x*canvas.width/w, y*canvas.height/h, (r-x)*canvas.width/w, (b-y)*canvas.height/h);
     };
     if (shot.spec.crop_mode !== "full" && $("showArea").checked) {
-      rect(meta.processing_roi, "#80e3fa");
+      rect(meta.processing_roi, "#8cdeac");
     }
     if (shot.spec.crop_mode === "manual") rect(draft || shot.spec.roi, "#ffcb68");
   }
   function timeline(frame) {
     shot.frame = frame;
     $("scrub").value = $("frame").value = frame;
+    const {first_frame:first, last_frame:last} = shot.spec;
+    $("scrub").style.setProperty("--position", 100 * (frame - first) / Math.max(1, last - first) + "%");
     $("prev").disabled = frame <= shot.spec.first_frame;
     $("next").disabled = frame >= shot.spec.last_frame;
     $("single").title = "Render only frame " + frame + " without temporal context";
@@ -44,6 +46,7 @@ export function createViewer(api, onRoi, save, updateSingle) {
     const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
+    canvas.style.setProperty("--aspect", w / h);
     canvas.classList.toggle("checker", mode === "rgba");
     canvas.hidden = $("geometry").hidden = false;
     $("loading").hidden = $("viewError").hidden = true;
@@ -174,6 +177,9 @@ export function createViewer(api, onRoi, save, updateSingle) {
     });
     if (!row) return;
     const {first_frame: first, last_frame: last, fps} = row.spec;
+    $("rangeStart").textContent = first;
+    $("rangeEnd").textContent = last;
+    $("rate").textContent = fps + " fps";
     $("loop").disabled = $("playback").disabled = last <= first || !(fps > 0) ||
       !Number.isInteger(first) || !Number.isInteger(last);
     for (const id of ["scrub", "frame"]) {

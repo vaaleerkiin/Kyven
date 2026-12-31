@@ -31,6 +31,29 @@ def _finish(queue):
     pytest.fail("Overnight jobs never finished")
 
 
+def test_web_progress_distinguishes_duplicate_reports_from_real_progress(monkeypatch):
+    from kyven.alpha_web.queue import WebProgress
+
+    clock = Mock()
+    monkeypatch.setattr("kyven.alpha_web.queue.time", clock)
+    token = WebProgress()
+    assert token.timing() == {}
+    token.started = 100
+    clock.monotonic.return_value = 105
+    token.report_progress(.4, "Sampling")
+    clock.monotonic.return_value = 120
+    token.report_progress(.4, "Sampling")
+    clock.monotonic.return_value = 125
+    assert token.timing() == {"elapsed_seconds": 25, "unchanged_seconds": 20, "report_seconds": 5}
+    clock.monotonic.return_value = 130
+    assert token.timing()["unchanged_seconds"] == 25
+    token.report_progress(.5, "Sampling")
+    clock.monotonic.return_value = 133
+    assert token.timing() == {"elapsed_seconds": 33, "unchanged_seconds": 3, "report_seconds": 3}
+    token.report_progress(.5, "Decoding")
+    assert token.timing() == {"elapsed_seconds": 33, "unchanged_seconds": 0, "report_seconds": 0}
+
+
 def test_opt_in_and_timeout_validation(tmp_path):
     client = Mock()
     shot = _shot(tmp_path, "A")

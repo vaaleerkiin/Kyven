@@ -27,12 +27,40 @@ def describe_error(error: dict) -> str:
                     if error.get(k))
 
 
+class WebProgress(CancellationToken):
+    """Keep the age of the last actual change independent of browser polling."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started: float | None = None
+        self.changed: float | None = None
+        self.reported: float | None = None
+
+    def report_progress(self, progress: float, message: str) -> None:
+        with self._progress_lock:
+            previous = self.progress_snapshot()
+            super().report_progress(progress, message)
+            self.reported = time.monotonic()
+            if self.changed is None or previous != self.progress_snapshot():
+                self.changed = self.reported
+
+    def timing(self) -> dict[str, int]:
+        with self._progress_lock:
+            if self.started is None:
+                return {}
+            now = time.monotonic()
+            return {key: int(now - max(self.started, stamp or self.started))
+                    for key, stamp in (("elapsed_seconds", self.started),
+                                       ("unchanged_seconds", self.changed),
+                                       ("report_seconds", self.reported))}
+
+
 @dataclass
 class Entry:
     shot: Shot
     action: str
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
-    token: CancellationToken = field(default_factory=CancellationToken)
+    token: WebProgress = field(default_factory=WebProgress)
     status: str = "queued"
     result: dict | None = None
     error: str = ""
@@ -49,6 +77,8 @@ class Entry:
                 "error": self.error}
         if include_spec:
             data["spec"] = self.shot.spec
+        if self.status in {"running", "cancelling"}:
+            data.update(self.token.timing())
         if self.checkpoint:
             data.update(overnight=True, stall_minutes=self.checkpoint["stall_minutes"],
                         split=bool(self.checkpoint["core"]), verified=self.checkpoint["verified"],
@@ -183,6 +213,7 @@ class BatchQueue:
         with self._lock:
             if job.token.is_cancelled:
                 return
+            job.token.started = time.monotonic()
             job.status = "running"
         try:
             token = job.token
