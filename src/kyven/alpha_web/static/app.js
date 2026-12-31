@@ -23,19 +23,26 @@ function alertUser(message = "") {
 }
 $("alert").querySelector("button").onclick = () => alertUser();
 
-let rows = [], selected = null, defaults, presets, spaces;
+let rows = [], selected = null, master = null, defaults, presets, spaces;
 let busy = false, importBusy = false, planId = 0, colorId = 0;
+let colorsReady = false;
 const viewer = createViewer(api, roi => {
-  if (active(selected) || busy) return;
+  if (locked(selected) || busy) return;
   setRoi(roi);
   change("roi");
 }, save, updateSingle);
 const active = row => ["queued","running","cancelling"].includes(row?.job?.status);
 const complete = row => row.job?.status === "succeeded" && row.job.action === "render" && !row.single;
-const ready = () => rows.filter(row => !active(row) && !complete(row));
+const pending = row => !!row && !active(row) && !complete(row);
+const ready = () => rows.filter(pending);
+const follows = row => !!master && row !== master && pending(row);
+const locked = row => active(row) || (!!master && row !== master);
 const numeric = ["fps","first_frame","last_frame","long_edge","overlap_percent","frame_hold","context_padding"];
 const text = ["color_space","ocio_config","name","version","crop_mode","mask_pattern","source_pattern","seed"];
 const edges = ["left","top","right","bottom"];
+const sampling = ["fps","long_edge","frame_hold","window","overlap_percent","seed"];
+const shared = [...sampling, "color_space","ocio_config","crop_mode","context_padding"];
+const sharedControls = [...shared, ...edges, "custom"];
 const clean = value => value.trim().replace(/^"(.*)"$/, "$1");
 const pathFields = ["source_pattern", "mask_pattern", "ocio_config", "override"];
 function cleanPath(value) {
@@ -75,7 +82,7 @@ function save() {
   const items = rows.map(r => ({spec:r.spec, frame:r.frame, single:r.single,
                                renderFrame:r.renderFrame, id:r.job?.id}));
   sessionStorage.setItem("batch", JSON.stringify({
-    items, root:root(), current:rows.indexOf(selected),
+    items, root:root(), current:rows.indexOf(selected), master:rows.indexOf(master),
     overnight:overnight.checked, stall_minutes:stallMinutes.valueAsNumber
   }));
 }
@@ -104,20 +111,64 @@ function read() {
 function updateSingle() {
   $("single").disabled = busy || active(selected) || !viewer.hasFrame();
 }
+function clearResult(row) {
+  row.job = null;
+  row.single = false;
+  row.renderFrame = undefined;
+}
+function validArea({crop_mode, roi}) {
+  return crop_mode !== "manual" || (roi?.every(Number.isInteger) && roi[0] < roi[2] && roi[1] < roi[3]);
+}
+function copySettings(source, row, keys) {
+  const spec = source.spec;
+  for (const key of keys) {
+    const value = spec[key];
+    if (row.spec[key] === value || (key === "roi" && value.every((v,i) => v === row.spec.roi?.[i]))) continue;
+    row.spec[key] = key === "roi" ? [...value] : value;
+    // Keep errors and single-frame results visible. Only a cached processing area is stale.
+    if (row.job?.status === "succeeded" && row.job.action !== "render") clearResult(row);
+  }
+}
+function followMaster(row) {
+  if (!follows(row) || !validArea(master.spec) || !master.spec.color_space) return;
+  copySettings(master, row, master.spec.crop_mode === "manual" ? [...shared, "roi"] : shared);
+}
+function syncMaster() {
+  if (master) rows.forEach(followMaster);
+}
+function showSharing() {
+  const linked = follows(selected), readOnly = locked(selected);
+  const isMaster = !!master && selected === master;
+  $("sharing").hidden = !selected;
+  $("sharing").classList.toggle("linked", isMaster || linked);
+  $("master").checked = isMaster;
+  $("master").disabled = busy || importBusy || !selected || (!isMaster && (!pending(selected) || !colorsReady));
+  $("pendingCount").hidden = !!master && !isMaster;
+  $("pendingCount").textContent = ready().length + " pending";
+  $("editMaster").hidden = !master || isMaster;
+  const hint = $("masterHint");
+  if (linked) hint.textContent = "Color, FPS, size, crop and sampling follow " + master.spec.name + ".";
+  else if (isMaster) hint.textContent = "Color, FPS, size, crop and sampling sync to all pending and new shots.";
+  else if (!pending(selected)) hint.textContent = "Submitted and completed shots keep their settings.";
+  else hint.textContent = "Share color, FPS, size, crop and sampling with all pending and new shots.";
+  for (const name of sharedControls) field(name).disabled = readOnly;
+  field("custom").disabled = readOnly || $("customField").hidden;
+  $("findColor").disabled = readOnly || !colorsReady;
+  $("apply").hidden = !!master || rows.length < 2;
+  $("apply").disabled = busy || importBusy || active(selected);
+}
 function showFields() {
   const crop = field("crop_mode").value;
   $("manual").hidden = crop !== "manual";
   $("maskField").hidden = crop !== "auto";
   $("padding").hidden = crop === "full";
   $("customField").hidden = field("window").value !== "custom";
-  field("custom").disabled = $("customField").hidden;
   for (const name of ["name","first_frame","last_frame","source_pattern"]) field(name).disabled = !selected;
   for (const id of ["sourceField","overrideField","actions"]) $(id).hidden = !selected;
   $("settings").disabled = busy || active(selected);
   for (const id of ["prepare","refresh","render"]) $(id).disabled = busy || active(selected);
   updateSingle();
-  $("apply").hidden = rows.length < 2;
-  $("apply").disabled = busy || active(selected);
+  showSharing();
   $("inspectorTitle").textContent = selected ? selected.spec.name || "Shot Settings" : "Settings";
   const spec = selected?.spec || defaults;
   const separator = spec.output_root?.startsWith("/") ? "/" : "\\";
@@ -193,6 +244,7 @@ async function setColors(spec) {
   toggleSearch(false);
   // Keep the new shot's value while its project configuration loads.
   options(spaceSelect, [space]);
+  colorsReady = false;
   $("findColor").disabled = true;
   try {
     const choices = config ? (await api("colors", {config})).spaces : [...spaces];
@@ -212,9 +264,11 @@ async function setColors(spec) {
       spaceSelect.append(new Option(space + " (unavailable)", space));
     } else if (!choices.includes(space)) {
       spaceSelect.append(new Option("Select a color space", ""));
-      spec.color_space = "";
-      drawRows();
-      save();
+      if (!selected || (pending(selected) && !follows(selected))) {
+        spec.color_space = "";
+        drawRows();
+        save();
+      }
       if (space) alertUser("The selected config does not include “" + space + "”. Choose another space.");
     }
     for (const title of ["Common","Sony Log","Camera Log","Other spaces"]) {
@@ -227,7 +281,8 @@ async function setColors(spec) {
     const auto = spaceSelect.querySelector('[value="auto"]');
     if (auto) auto.text = "Auto · Linear Rec.709 for EXR, sRGB for other files";
     spaceSelect.value = spec.color_space;
-    $("findColor").disabled = false;
+    colorsReady = true;
+    showSharing();
   } catch (error) {
     if (id === colorId) alertUser(error.message);
   }
@@ -242,7 +297,7 @@ $("reloadColors").onclick = async () => {
     }
     alertUser();
     await setColors(selected?.spec || defaults);
-    viewer.update(selected, active(selected));
+    viewer.update(selected, locked(selected));
   } catch (error) {
     alertUser(error.message);
   } finally {
@@ -264,11 +319,26 @@ function select(row) {
   showFields();
   drawRows();
   workload();
-  viewer.update(row, active(row));
+  viewer.update(row, locked(row));
   save();
 }
+$("master").onchange = () => {
+  if ($("master").checked && (!$("controls").reportValidity() || !validArea(selected.spec))) {
+    $("master").checked = false;
+    if (!validArea(selected.spec)) alertUser("Draw a valid Manual ROI before sharing this shot’s settings.");
+    return;
+  }
+  master = $("master").checked ? selected : null;
+  syncMaster();
+  select(selected);
+};
+$("editMaster").onclick = () => {
+  select(master);
+  master.element.scrollIntoView({block:"nearest"});
+};
 function change(name) {
   if (busy || active(selected)) return;
+  if (locked(selected) && (sharedControls.includes(name) || name === "roi")) return;
   if (name === "color_space" || name === "ocio_config") alertUser();
   if (name === "custom") {
     const input = field("custom");
@@ -279,12 +349,21 @@ function change(name) {
     if (size) setRoi([0,0,...size]);
   }
   const spec = selected?.spec || defaults;
-  Object.assign(spec, read());
+  const values = read();
+  const key = name === "custom" ? "window" : edges.includes(name) ? "roi" : name;
+  spec[key] = values[key];
+  if (key === "crop_mode" && spec.crop_mode === "manual") spec.roi = values.roi;
+  if (key === "override") spec.output_root = values.output_root;
   if (name === "ocio_config") setColors(spec);
   if (selected) {
-    selected.job = null;
-    selected.single = false;
-    viewer.update(selected, false, 150);
+    const rejoining = master && selected !== master && complete(selected);
+    clearResult(selected);
+    if (rejoining) {
+      followMaster(selected);
+      return select(selected);
+    }
+    if (selected === master) syncMaster();
+    viewer.update(selected, locked(selected), 150);
   }
   showFields();
   drawRows();
@@ -297,11 +376,11 @@ $("root").onchange = () => {
   if (!defaults) return;
   defaults.output_root = root();
   rows.forEach(row => {
-    if (active(row) || row.spec.override) return;
-    if (row.spec.output_root !== root()) row.job = null;
+    if (!pending(row) || row.spec.override) return;
+    if (row.spec.output_root !== root()) clearResult(row);
     row.spec.output_root = root();
   });
-  viewer.update(selected, active(selected));
+  viewer.update(selected, locked(selected));
   showFields();
   drawRows();
   save();
@@ -371,6 +450,7 @@ function drawRows() {
       if (event.detail) $("screen").focus({preventScroll:true});
     };
     const name = label("span", s.name || "Shot " + (i+1));
+    if (row === master) name.prepend(label("span", "Master", "masterBadge"));
     name.append(label("small", s.source_pattern));
     const range = label("span", s.first_frame + " – " + s.last_frame);
     range.append(label("small", s.color_space));
@@ -394,6 +474,7 @@ function drawRows() {
     remove.disabled = busy || job?.status === "cancelling";
     remove.onclick = () => {
       if (active(row)) return cancel([row]);
+      if (row === master) master = null;
       rows.splice(i,1);
       select(selected === row ? rows[i] || rows.at(-1) || null : selected);
     };
@@ -430,6 +511,7 @@ async function add() {
   const paths = pathLines($("paths").value);
   if (!paths.length) return $("paths").focus();
   importBusy = $("add").disabled = true;
+  showSharing();
   $("add").textContent = "Scanning…";
   alertUser();
   const failures = [], errors = [], added = [];
@@ -448,6 +530,7 @@ async function add() {
         for (let n=2; names.has(spec.name.toLowerCase()); n++) spec.name = shot.name + "_" + n;
         names.add(spec.name.toLowerCase());
         const row = {spec, frame:spec.first_frame};
+        followMaster(row);
         rows.push(row);
         added.push(row);
       }
@@ -465,6 +548,7 @@ async function add() {
   if (errors.length) alertUser(errors.join(" · "));
   else if (!added.length) alertUser("These sequences are already in the queue.");
   importBusy = $("add").disabled = false;
+  showSharing();
   $("add").textContent = "Add Shots";
 }
 $("more").onclick = () => {
@@ -476,17 +560,13 @@ $("paths").onkeydown = event => {
 };
 $("add").onclick = add;
 $("apply").onclick = () => {
-  for (const row of rows) {
-    if (row === selected || active(row) || complete(row)) continue;
-    for (const key of ["fps","long_edge","frame_hold","window","overlap_percent","seed"]) {
-      row.spec[key] = selected.spec[key];
-    }
-    row.job = null;
+  for (const row of ready()) {
+    if (row !== selected) copySettings(selected, row, sampling);
   }
   drawRows();
   save();
   $("apply").textContent = "Applied";
-  setTimeout(() => $("apply").textContent = "Apply to All", 1400);
+  setTimeout(() => $("apply").textContent = "Copy Sampling to All", 1400);
 };
 $("bump").onclick = () => {
   const control = field("version");
@@ -502,6 +582,10 @@ $("copyPath").onclick = async () => {
 
 async function submit(batch, action = "render", single = false) {
   if (busy || !batch.length) return;
+  if (master && (!validArea(master.spec) || !master.spec.color_space)) {
+    if (selected !== master) select(master);
+    return alertUser("Check the master shot’s Color Space and Manual ROI before submitting.");
+  }
   const protect = action === "render" && !overnight.disabled && overnight.checked;
   if (protect && !stallMinutes.reportValidity()) return;
   if (batch.includes(selected)) viewer.pause();
@@ -534,7 +618,7 @@ async function submit(batch, action = "render", single = false) {
     busy = false;
     showFields();
     drawRows();
-    viewer.update(selected, active(selected));
+    viewer.update(selected, locked(selected));
   }
 }
 async function cancel(items) {
@@ -551,18 +635,19 @@ $("stop").onclick = () => cancel(rows.filter(active));
 
 async function poll() {
   try {
-    const pending = rows.filter(active);
-    if (!pending.length) return;
+    const submitted = rows.filter(active);
+    if (!submitted.length) return;
     const {jobs} = await api("jobs");
     const map = new Map(jobs.map(j => [j.id,j]));
     let refresh = false;
-    for (const row of pending) {
+    for (const row of submitted) {
       row.job = map.get(row.job.id) || {...row.job, status:"failed", error:"Job not found."};
+      followMaster(row);
       if (!active(row) && row === selected) refresh = true;
     }
+    if (refresh) return select(selected);
     drawRows();
     showFields();
-    if (refresh) viewer.update(selected);
     save();
   } catch (error) { alertUser(error.message); }
   finally { setTimeout(poll, 950); }
@@ -594,6 +679,8 @@ async function init() {
     $("root").value = stored?.root ?? info.jobs.at(-1)?.spec.output_root ?? "";
     if (stored) {
       rows = stored.items.map(r => ({...r, job:info.jobs.find(j => j.id === r.id)}));
+      master = rows[stored.master] || null;
+      syncMaster();
     } else {
       const latest = new Map(info.jobs.map(j => [j.spec.web_id || j.id, j]));
       rows = [...latest.values()].map(job => {

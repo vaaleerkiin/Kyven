@@ -108,10 +108,19 @@
     </div>
 
     <section class="inspector">
-      <div class="bar">
-        <h2><svg><use href="#sliders"/></svg><span id="inspectorTitle">Settings</span></h2>
-        <div class="spacer"></div>
-        <button id="apply" class="text" hidden title="Copy Sampling, FPS and Working Long Edge to the other pending shots">Apply to All</button>
+      <div class="inspectorHead">
+        <div class="bar">
+          <h2><svg><use href="#sliders"/></svg><span id="inspectorTitle">Settings</span></h2>
+        </div>
+        <div id="sharing" hidden>
+          <div class="inline">
+            <label class="inline"><input id="master" type="checkbox" aria-describedby="masterHint">Use as Master</label>
+            <span class="spacer"></span>
+            <span id="pendingCount" class="muted"></span>
+            <button type="button" class="text" id="editMaster" hidden>Edit Master</button>
+          </div>
+          <small id="masterHint"></small>
+        </div>
       </div>
       <form id="controls" autocomplete="off">
         <fieldset id="settings">
@@ -169,7 +178,10 @@
             </div>
           </div>
           <div class="group">
-            <h3>Sampling</h3>
+            <div class="inline">
+              <h3>Sampling</h3><span class="spacer"></span>
+              <button type="button" id="apply" class="text" hidden title="Copy Sampling, FPS and Working Long Edge once to the other pending shots">Copy Sampling to All</button>
+            </div>
             <div class="grid">
               <label>Temporal Window<select name="window"></select></label>
               <label>Temporal Overlap<select name="overlap_percent">

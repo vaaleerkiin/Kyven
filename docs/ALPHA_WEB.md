@@ -30,7 +30,17 @@ Select a row to edit it. Check the first and last frames, FPS and input space. T
 * **OCIO Configuration** accepts an absolute local path to a trusted project `.ocio` file. The default is the built-in ACES 1.3 Studio configuration. Active scene spaces are converted to linear Rec.709, then encoded with the sRGB transfer for model PNGs. The native sRGB option passes through already encoded RGB. Viewer looks are excluded. Masks and matte values receive no color transform.
 * Source EXRs require a flat, full-frame, single part with full-resolution HALF or FLOAT R, G and B channels. Export multilayer plates to a compatible RGB pass first if the channels are named differently. All frames in the shot must have the same size.
 * **Manual ROI** supports drawing on the source or entering left, top, right and bottom in pixels from the top left. Right and bottom are exclusive. **Auto Crop by Alpha** uses a separate guide or the embedded alpha. A mask template such as `mask.####.exr` follows source numbering. A literal mask file applies to every frame. Positive alpha defines crop support. An empty guide uses the full frame. **Show Area** previews the current frame until a range is prepared, then shows the union over the range.
-* **Apply to All** copies FPS, Working Long Edge, Temporal Window, Temporal Overlap, Frame Hold and Seed to the other pending shots. Each keeps its own path, color, range, crop and output. See [Temporal Fusion settings](LTX_ALPHA.md#temporal-fusion-settings) for the workload calculation and defaults.
+
+## Share settings across shots
+
+Select a pending shot and check **Use as Master** at the top of its settings. This immediately replaces the shared settings on **all pending shots**. The **Master** badge identifies the source. Edits to the master also apply to new imports. Queued, running and completed renders keep their settings.
+
+* **Shared** settings include Color Space, OCIO Configuration, FPS, Working Long Edge, Crop Mode, Padding, Temporal Window, Temporal Overlap, Frame Hold and Seed. Manual ROI copies the same pixel coordinates to each shot. Check that the rectangle intersects every source if resolutions differ.
+* **Per-shot** settings include the source path, name, frame range, mask path, output folder override, version and overwrite permission. Auto Crop uses each shot's own mask or source alpha.
+
+Click **Edit Master** on any linked shot to return to the shared controls. To switch masters, check **Use as Master** on another pending shot. Unchecking the master or removing it leaves the copied values in place and unlocks individual editing. Refreshing the same browser tab keeps the master selection and the imported shots.
+
+For a one-time copy with no master, **Copy Sampling to All** shares only FPS, Working Long Edge, Temporal Window, Temporal Overlap, Frame Hold and Seed. See [Temporal Fusion settings](LTX_ALPHA.md#temporal-fusion-settings) for the workload calculation and defaults.
 
 ## Render and review
 
