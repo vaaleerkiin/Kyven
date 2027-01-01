@@ -60,6 +60,8 @@ Click **Edit Master** on any linked shot to return to the shared controls. To sw
 
 For a one-time copy with no master, **Copy Sampling to All** shares only FPS, Working Long Edge, Temporal Window, Temporal Overlap, Frame Hold and Seed. See [Temporal Fusion settings](LTX_ALPHA.md#temporal-fusion-settings) for the workload calculation and defaults.
 
+**Frame Hold** offers ×1, ×2, ×3, ×4 and ×8. To compare ×3 and ×4, render the same moving range into separate versions with **Render Shot**. At a window of 145 and 50% overlap, 73 source frames use two windows at ×3 and three at ×4. Both versions write 73 EXRs.
+
 ## Render and review
 
 Set **Output Folder** for the batch. The selected shot can override this folder, name and version under **Output**. With root `D:\mattes`, shot `sh010` and version `v001`, the first output is `D:\mattes\sh010\v001\alpha.1001.exr`. The output is a single raw half-float A channel with the original frame size and numbering.

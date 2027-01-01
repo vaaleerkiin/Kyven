@@ -12,7 +12,7 @@ from kyven.errors import ErrorCode, KyvenError
 
 TEMPORAL_WINDOWS = range(9, 1000, 8)  # Both streaming guide and sampler accept up to 1000.
 WINDOW_PRESETS = (9, 17, 25, 33, 41, 49, 57, 65, 73, 81, 89, 97, 105, 121, 145, 193, 257)
-FRAME_HOLDS = (1, 2, 4, 8)
+FRAME_HOLDS = (1, 2, 3, 4, 8)
 SHORT_EDGE_LIMIT = 1088
 
 
@@ -114,7 +114,7 @@ class AlphaRequest:
             if request.window not in cls.temporal_windows:
                 raise ValueError(cls.window_error)
             if type(request.frame_hold) is not int or request.frame_hold not in FRAME_HOLDS:
-                raise ValueError("Choose a Frame Hold of 1, 2, 4 or 8")
+                raise ValueError("Choose a Frame Hold of 1, 2, 3, 4 or 8")
             if type(request.overlap_percent) is not int or request.overlap_percent not in (25, 50):
                 raise ValueError("Choose a temporal overlap of 25 or 50 percent")
             if not 64 <= request.long_edge <= 1920 or not 0 <= request.seed < 2**63:

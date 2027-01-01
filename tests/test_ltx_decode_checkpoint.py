@@ -25,6 +25,7 @@ def torch():
 
 @pytest.mark.parametrize(("frames", "hold", "length", "dtype"), [
     (1, 1, 2, "float16"),
+    (10, 3, 5, "float16"),
     (10, 4, 6, "bfloat16"),
     (700, 1, 89, "float32"),
 ])

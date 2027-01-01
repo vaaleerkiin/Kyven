@@ -133,11 +133,13 @@ def test_http_session_validation_and_settings(web):
     post(web, "init", [], expected=400)
     init = post(web, "init")
     assert init["health"] == {"service": "kyven"} and not init["jobs"]
-    assert "sRGB" in init["spaces"] and 57 in init["windows"] and init["holds"] == [1, 2, 4, 8]
+    assert "sRGB" in init["spaces"] and 57 in init["windows"] and init["holds"] == [1, 2, 3, 4, 8]
     assert post(web, "colors", {"config": ""})["spaces"] == init["spaces"]
     data = {"count": 49, "window": 57, "hold": 4, "overlap": 25}
     assert post(web, "workload", data) == {
         "held": 193, "padded": 193, "windows": 4, "frames_per_step": 228}
+    assert post(web, "workload", {"count": 73, "window": 145, "hold": 3, "overlap": 50}) == {
+        "held": 217, "padded": 217, "windows": 2, "frames_per_step": 290}
     post(web, "workload", {**data, "window": 10}, expected=400)
 
 
@@ -202,7 +204,7 @@ def test_render_two_shots_maps_each_request_and_survives_reload(web, tmp_path, s
     first = shot("A", crop_mode="auto", mask_pattern=str(mask), context_padding=3,
                  long_edge=960, window=97, frame_hold=4, overlap_percent=25, fps=23.976,
                  seed="9223372036854775807", output_dir="ignored", artist_sequence=False)
-    second = shot("B", crop_mode="manual", roi=[1, 2, 9, 6], color_space="Linear Rec.709")
+    second = shot("B", crop_mode="manual", roi=[1, 2, 9, 6], color_space="Linear Rec.709", frame_hold=3)
     queued = post(web, "submit", {"shots": [first, second]})["jobs"]
     jobs = finished(web)
     assert [j["id"] for j in jobs] == [j["id"] for j in queued]
@@ -210,6 +212,7 @@ def test_render_two_shots_maps_each_request_and_survives_reload(web, tmp_path, s
     assert [j["spec"] for j in post(web, "init")["jobs"]] == [first, second]
     assert all("spec" not in job for job in jobs)
     a, b = [AlphaRequest.from_payload(p) for p in web.client.payloads]
+    assert b.frame_hold == 3
     assert (a.seed, a.fps, a.long_edge, a.frame_hold, a.window, a.overlap_percent) == (
         2**63 - 1, 23.976, 960, 4, 97, 25)
     assert (a.crop_mode, a.context_padding, b.crop_mode, b.roi) == ("auto", 3, "manual", (1, 2, 9, 6))

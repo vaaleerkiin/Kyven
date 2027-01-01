@@ -53,7 +53,7 @@ def test_missing_checkpoint_after_preflight_does_not_restart_the_sampler(tmp_pat
         worker._render(job)
 
 
-@pytest.mark.parametrize("hold", [1, 2, 4, 8])
+@pytest.mark.parametrize("hold", [1, 2, 3, 4, 8])
 def test_one_native_pass_matches_full_alpha_across_boundaries_and_tail(hold):
     torch = pytest.importorskip("torch")
     from kyven.ltx_alpha.streaming_decode import stream_alpha

@@ -35,7 +35,7 @@ def payload(tmp_path):
     {"crop_mode": "untracked"}, {"mask_pattern": "relative.%04d.png"}, {"context_padding": -1},
     {"context_padding": 1.5}, {"overlap_percent": 0}, {"overlap_percent": 33},
     {"overlap_percent": 25.0}, {"overlap_percent": True},
-    {"frame_hold": 0}, {"frame_hold": 3}, {"frame_hold": True}, {"frame_hold": 2.0},
+    {"frame_hold": 0}, {"frame_hold": 5}, {"frame_hold": True}, {"frame_hold": 2.0},
 ])
 def test_invalid_requests(payload, changes):
     with pytest.raises(KyvenError) as error:
@@ -53,7 +53,7 @@ def test_reference_and_low_memory_canvas(payload):
     assert next(iter(draft.sources())).name == "rgb.1001.png"
 
 
-@pytest.mark.parametrize("hold", [1, 2, 4, 8])
+@pytest.mark.parametrize("hold", [1, 2, 3, 4, 8])
 @pytest.mark.parametrize("count", [1, 3])
 def test_frame_hold_rgb_and_decode_positions(payload, hold, count):
     first = payload["first_frame"]
@@ -105,6 +105,7 @@ def test_temporal_windows_on_the_compressed_grid(payload, window, frames, refere
 
 
 @pytest.mark.parametrize(("frames", "hold", "window", "overlap", "expected"), [
+    (700, 3, 145, 50, (2098, 2105, 26, 3770)),
     (49, 4, 57, 50, (193, 193, 6, 342)),
     (49, 4, 57, 25, (193, 193, 4, 228)),
     (49, 1, 57, 50, (49, 49, 1, 49)),
@@ -356,7 +357,7 @@ def test_frame_hold_cache_and_window_count(payload, linked):
     normal = run()
     assert run(frame_hold=1) == {**normal, "cached": True}
     keys = {normal["cache_key"]}
-    for hold, windows in ((2, 1), (4, 1), (8, 2)):
+    for hold, windows in ((2, 1), (3, 1), (4, 1), (8, 2)):
         result = run(frame_hold=hold)
         assert result["temporal_windows"] == windows and result["output_count"] == 3
         assert result["cache_key"] not in keys and run(frame_hold=hold)["cached"]
