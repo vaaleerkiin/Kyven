@@ -246,5 +246,5 @@ export function createViewer(api, onRoi, save, updateSingle) {
     if (roi[2] > roi[0] && roi[3] > roi[1]) onRoi(roi);
     paint();
   };
-  return {update, pause, hasFrame, size: () => meta?.source_size};
+  return {update, pause, seek, hasFrame, size: () => meta?.source_size};
 }

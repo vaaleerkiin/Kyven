@@ -143,6 +143,23 @@ def test_http_session_validation_and_settings(web):
     post(web, "workload", {**data, "window": 10}, expected=400)
 
 
+def test_planned_split_preview_counts_all_windows_and_live_joins(web):
+    assert post(web, "init")["split_supported"]
+    settings = {"first_frame": 1001, "count": 693, "window": 257, "hold": 3, "overlap": 50,
+                "split_enabled": True, "split_frames": 200, "split_overlap": 40}
+    plan = post(web, "workload", settings)
+    assert plan["sections"] == [[1001, 1168], [1129, 1304], [1265, 1432],
+                                [1393, 1560], [1521, 1693]]
+    assert plan["blends"][0] == [1135, 1162]
+    assert plan["windows"] == 15 and plan["frames_per_step"] == 15 * 257
+    assert len(post(web, "workload", {**settings, "split_frames": 208})["sections"]) == 4
+    for count in (1, 200):
+        assert "sections" not in post(web, "workload", {**settings, "count": count})
+    for bad in ({"split_enabled": 1}, {"split_frames": True}, {"split_frames": 0},
+                {"split_overlap": 0}, {"split_overlap": 67}, {"split_overlap": 8.5}):
+        post(web, "workload", {**settings, **bad}, expected=400)
+
+
 def test_discover_and_preview_do_not_require_output_or_start_jobs(web, tmp_path, shot):
     spec = shot(crop_mode="auto", context_padding=1, color_space="Linear Rec.709")
     del spec["output_root"]

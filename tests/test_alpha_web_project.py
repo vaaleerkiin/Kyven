@@ -56,7 +56,8 @@ def test_65_shots_round_trip_across_sessions_without_reading_media_or_starting_j
     batch["items"][0].update(single=True, renderFrame=1035, id="a" * 32)
     batch["items"][1].update(single=False, done=True, id="b" * 32)
     batch["items"][2]["spec"].update(override=str(tmp_path / "other"), roi=None, crop_mode="full")
-    batch["items"][3]["spec"].update(web_id="master", count=80, missing=0, frame_hold=3)
+    batch["items"][3]["spec"].update(web_id="master", count=80, missing=0, frame_hold=3,
+                                     split_enabled=True, split_frames=200, split_overlap=40)
     with _session() as web:
         assert post(web, "init")["project_supported"] is True
         assert post(web, "project/load", root) == {"project": None, "revision": None}

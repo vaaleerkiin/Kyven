@@ -83,7 +83,7 @@
             </div>
             <details>
               <summary>Recovery and EXR checks</summary>
-              <small id="overnightHint">Kyven tries the full shot first. After a stall or memory error, it retries shorter overlapping sections with a soft blend. <strong>Mattes may differ at the joins.</strong></small>
+              <small id="overnightHint">Kyven starts with the full shot unless Split Long Shots is enabled. After a confirmed stall or memory error, it can retry shorter sections. <strong>Mattes may differ at the joins.</strong></small>
               <small>Kyven saves the submitted render queue to disk and verifies each EXR. After an unexpected stop, reopen alpha-web.cmd to resume. Ctrl+C cancels the queue.</small>
             </details>
           </div>
@@ -248,6 +248,22 @@
                 <label>Seed<input name="seed" inputmode="numeric" pattern="[0-9]+" type="text" required value="42"></label>
               </div>
               <small id="workload">These settings apply to new shots.</small>
+              <div id="splitSettings" hidden>
+                <label class="inline"><input name="split_enabled" type="checkbox" aria-controls="splitOptions">Split Long Shots</label>
+                <div id="splitOptions" hidden>
+                  <div class="grid">
+                    <label>Max Frames<input name="split_frames" type="number" value="200" min="32" max="100000" required></label>
+                    <label>Shared Frames<input name="split_overlap" type="number" value="40" min="8" required></label>
+                  </div>
+                  <small>Counts source frames before Frame Hold. Max Frames includes the overlap.</small>
+                  <small id="splitSummary" role="status"></small>
+                  <details id="splitPlan" hidden>
+                    <summary>Sections and blend ranges</summary>
+                    <div id="splitRanges"></div>
+                  </details>
+                  <small id="splitRisk" hidden>Fast motion may flicker at joins. Longer sections reduce the number of joins.</small>
+                </div>
+              </div>
               <button type="button" id="apply" class="text" hidden title="Copy Sampling, FPS and Working Long Edge once to the other pending shots">Copy Sampling to All</button>
             </div>
           </details>

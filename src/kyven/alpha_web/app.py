@@ -18,7 +18,7 @@ from PIL import Image
 
 from kyven.client import KyvenClient, KyvenClientError
 from kyven.errors import KyvenError
-from kyven.ltx_alpha.request import FRAME_HOLDS, WINDOW_PRESETS, AlphaRequest, temporal_workload
+from kyven.ltx_alpha.request import FRAME_HOLDS, WINDOW_PRESETS, AlphaRequest
 from kyven.ltx_alpha.service import processing_region
 
 from .colors import Transform, color_spaces, make_transform, read_mask, read_matte, read_source
@@ -26,6 +26,7 @@ from .project import ProjectConflict, load_project, save_project
 from .queue import BatchQueue, describe_error
 from .sequences import discover, frame_path
 from .shots import Shot
+from .split import workload
 
 _STATIC = Path(__file__).with_name("static")
 _FILES = {
@@ -111,7 +112,7 @@ class WebServer(ThreadingHTTPServer):
     def dispatch(self, path: str, data: dict) -> dict:
         if path == "/api/init":
             return {"health": self.client.health(), "spaces": color_spaces(),
-                    "project_supported": True,
+                    "project_supported": True, "split_supported": True,
                     "overnight_supported": self.queue.journal is not None,
                     "windows": WINDOW_PRESETS, "holds": FRAME_HOLDS,
                     "jobs": self.queue.list(include_specs=True)}
@@ -136,9 +137,7 @@ class WebServer(ThreadingHTTPServer):
                     or window not in AlphaRequest.temporal_windows or data["hold"] not in FRAME_HOLDS
                     or data["overlap"] not in (25, 50)):
                 raise ValueError("Check the sampling settings.")
-            plan = temporal_workload(count, data["hold"], window, data["overlap"])
-            return {"held": plan.held_frames, "padded": plan.padded_frames,
-                    "windows": plan.windows, "frames_per_step": plan.frames_per_step}
+            return workload(data)
         if path == "/api/submit":
             return {"jobs": self.queue.submit(data["shots"], data.get("action", "render"),
                                               overnight=data.get("overnight", False),

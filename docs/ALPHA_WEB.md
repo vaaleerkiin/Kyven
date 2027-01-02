@@ -53,12 +53,12 @@ Select a row to edit it. Check the first and last frames, FPS and input space. T
 
 Select a pending shot and check **Use as Master** at the top of its settings. This immediately replaces the shared settings on **all pending shots**. The **Master** badge identifies the source. Edits to the master also apply to new imports. Queued, running and completed renders keep their settings.
 
-* **Shared** settings include Color Space, OCIO Configuration, FPS, Working Long Edge, Crop Mode, Padding, Temporal Window, Temporal Overlap, Frame Hold and Seed. Manual ROI copies the same pixel coordinates to each shot. Check that the rectangle intersects every source if resolutions differ.
+* **Shared** settings include Color Space, OCIO Configuration, FPS, Working Long Edge, Crop Mode, Padding, Temporal Window, Temporal Overlap, Frame Hold, Seed and Split Long Shots. Manual ROI copies the same pixel coordinates to each shot. Check that the rectangle intersects every source if resolutions differ.
 * **Per-shot** settings include the source path, name, frame range, mask path, output folder override, version and overwrite permission. Auto Crop uses each shot's own mask or source alpha.
 
 Click **Edit Master** on any linked shot to return to the shared controls. To switch masters, check **Use as Master** on another pending shot. Unchecking the master or removing it leaves the copied values in place and unlocks individual editing. Refreshing the same browser tab keeps the master selection and the imported shots.
 
-For a one-time copy with no master, **Copy Sampling to All** shares only FPS, Working Long Edge, Temporal Window, Temporal Overlap, Frame Hold and Seed. See [Temporal Fusion settings](LTX_ALPHA.md#temporal-fusion-settings) for the workload calculation and defaults.
+For a one-time copy with no master, **Copy Sampling to All** shares FPS, Working Long Edge, Temporal Window, Temporal Overlap, Frame Hold, Seed and Split Long Shots. See [Temporal Fusion settings](LTX_ALPHA.md#temporal-fusion-settings) for the workload calculation and defaults.
 
 **Frame Hold** offers ×1, ×2, ×3, ×4 and ×8. To compare ×3 and ×4, render the same moving range into separate versions with **Render Shot**. At a window of 145 and 50% overlap, 73 source frames use two windows at ×3 and three at ×4. Both versions write 73 EXRs.
 
@@ -78,13 +78,25 @@ The progress area above the viewer shows the last reported stage. **Elapsed** tr
 
 Scrub a frame and switch between **Source**, **Alpha**, **Source + Alpha** over a checkerboard and **Cutout** over black. These are scaled browser previews. Use the copy button beside the output path to paste the sequence into a Nuke Read set to raw. Creating Read or Keymix nodes and installing models through Model Manager remain Nuke operations.
 
+## Split long shots
+
+Enable **Inspector → Sampling → Split Long Shots** to start a long shot in sections immediately. It is off by default. This choice is saved per shot and follows **Use as Master**. **Render Current Frame** and shots at or below **Max Frames** still run whole.
+
+* **Max Frames** caps each section at 200 source frames by default, including overlap. The range is 32 to 100,000. Kyven balances the sections so the last one has enough context. It aligns their starts to the eight-frame latent grid when the cap and overlap allow.
+* **Shared Frames** defaults to 40 source frames. Choose at least 8 and at most one third of the cap to avoid three-way overlaps. Both settings count frames before **Frame Hold**. **Temporal Window** and **Temporal Overlap** still control the sampler inside each section.
+* **Sections and blend ranges** shows the actual frame numbers. Click a blend range to view its center. For frames 1001–1693, a cap of 200 with 40 shared frames gives five sections. A cap of 208 gives four. The workload totals include repeated frames.
+
+Each section runs sampling and VAE decoding independently with the same settings and shot-wide crop. Kyven verifies the parts before combining them into one EXR sequence at the original frame numbers. With 40 shared frames, the first six use the earlier section, the last six use the later section and the central 28 smoothly blend two mattes **of the same source frame**. Independent passes can disagree on hair or fast edges. Check joins in motion and prefer longer sections when practical. Split can reduce memory use for a long sequence. It adds repeated work and a single large sampler window can still exhaust memory.
+
+Split works on its own with no stall timer or persistent queue. Add **Overnight** for restart recovery, the watchdog and saved-sample retries. After a confirmed timeout or memory failure, Overnight may retry a planned split once with a smaller cap, keeping the shared frame count. It stops if it cannot shorten the sections. **Recovery** and the updated section ranges identify that retry.
+
 ## Overnight renders
 
 Enable **Overnight** beside **Output Folder** before submitting new renders. The default is off. This mode works with the usual Kyven Server and leaves the worker, VAE and sampling settings unchanged.
 
 1. Start with **Render Shot** on one representative full-length shot. Check its time, available local and output storage, and the final **verified** count. Keep the workstation awake and network drives connected. For example, 700 frames at Frame Hold ×4 on a 1920 × 1088 canvas require about 65.4 GiB for the temporary float RGB guide alone. Reserve space for the input PNGs, intermediate results and original-size EXRs as well.
 2. Set **No progress (min)** above the longest normal period without a status update. The default is 60 minutes. The timer watches a running server job's reported progress and stage. Time spent waiting in the server queue does not count. A long decode can be busy even if progress is static. A timeout requests cancellation and waits for confirmation.
-3. **Run Queue** always tries each full shot first. A decode memory failure with saved samples triggers one more attempt to decode the same range before splitting. Only a confirmed timeout cancellation or a memory failure enables shorter sections for that shot. A normal completion goes straight to verification. A user cancellation, missing input, invalid setting, or uncertain server status never starts a split render.
+3. Unless you [plan a split](#split-long-shots), **Run Queue** tries each full shot first. A decode memory failure with saved samples triggers one more attempt to decode the same range before splitting. Only a confirmed timeout cancellation or a memory failure enables shorter sections for that shot. A normal completion goes straight to verification. A user cancellation, missing input, invalid setting, or uncertain server status never starts automatic recovery.
 4. Recovery preserves the resolution, Frame Hold, window, overlap, seed and FPS. Auto crop uses the same full-shot union for every section. For long shots, the first recovery pass uses up to 96 source frames per section plus 24 frames of context on each side. Adjacent sections share 48 source frames. The outer eight frames on either side provide context and the middle 32 blend matching frame numbers with a smooth transition. Short ranges use smaller overlaps. If necessary, long ranges can retry with a 48-frame core. Shots shorter than nine frames stay whole. **Split** identifies recovered shots for visual review. The matte can differ near joins.
 5. Kyven checks the range, manifest, file hashes, full source dimensions, single half-float A channel and finite coverage between 0 and 1. It checks each recovery section before assembling the final sequence and checks the published EXRs again. A failed shot shows its error and the queue proceeds to the next shot. Verification checks file integrity. Review the matte visually for quality.
 

@@ -43,7 +43,8 @@ const locked = row => active(row) || (!!master && row !== master);
 const numeric = ["fps","first_frame","last_frame","long_edge","overlap_percent","frame_hold","context_padding"];
 const text = ["color_space","ocio_config","name","version","crop_mode","mask_pattern","source_pattern","seed"];
 const edges = ["left","top","right","bottom"];
-const sampling = ["fps","long_edge","frame_hold","window","overlap_percent","seed"];
+const splitFields = ["split_frames","split_overlap"];
+const sampling = ["fps","long_edge","frame_hold","window","overlap_percent","seed","split_enabled",...splitFields];
 const shared = [...sampling, "color_space","ocio_config","crop_mode","context_padding"];
 const sharedControls = [...shared, ...edges, "custom"];
 const clean = value => value.trim().replace(/^"(.*)"$/, "$1");
@@ -180,7 +181,8 @@ function restore(data, jobs, portable = false) {
   showOvernight();
   const byId = new Map(jobs.map(j => [j.id, j]));
   rows = data.items.map(item => {
-    const spec = portable ? {...defaults, ...item.spec, output_root:item.spec.override || root()} : item.spec;
+    const spec = {...defaults, ...item.spec};
+    if (portable) spec.output_root = item.spec.override || root();
     let job = byId.get(item.id);
     if (portable && job && (job.spec.web_id !== spec.web_id ||
         job.spec.source_pattern !== spec.source_pattern || job.spec.output_root !== spec.output_root)) job = null;
@@ -212,6 +214,10 @@ function read() {
   spec.window = Number(field("window").value === "custom" ? field("custom").value : field("window").value);
   spec.roi = edges.every(k => field(k).value !== "") ? edges.map(k => Number(field(k).value)) : null;
   spec.overwrite = field("overwrite").checked;
+  if (!$("splitSettings").hidden) {
+    spec.split_enabled = field("split_enabled").checked;
+    for (const name of splitFields) spec[name] = Number(field(name).value);
+  }
   spec.override = cleanPath(field("override").value);
   spec.output_root = spec.override || root();
   return spec;
@@ -260,6 +266,7 @@ function showSharing() {
   else if (!pending(selected)) hint.textContent = "Submitted and completed shots keep their settings.";
   else hint.textContent = "Share color, FPS, size, crop and sampling with all pending and new shots.";
   for (const name of sharedControls) field(name).disabled = readOnly;
+  for (const name of splitFields) field(name).disabled = readOnly || $("splitOptions").hidden;
   field("custom").disabled = readOnly || $("customField").hidden;
   $("findColor").disabled = readOnly || !colorsReady;
   $("apply").hidden = !!master || rows.length < 2;
@@ -271,6 +278,8 @@ function showFields() {
   $("maskField").hidden = crop !== "auto";
   $("padding").hidden = crop === "full";
   $("customField").hidden = field("window").value !== "custom";
+  $("splitOptions").hidden = !field("split_enabled").checked;
+  field("split_overlap").max = Math.floor(Number(field("split_frames").value) / 3);
   for (const name of ["name","first_frame","last_frame","source_pattern"]) field(name).disabled = !selected;
   for (const id of ["sourceField","overrideField","actions"]) $(id).hidden = !selected;
   $("settings").disabled = busy || active(selected);
@@ -427,6 +436,8 @@ function select(row) {
   field("window").value = presets.includes(spec.window) ? spec.window : "custom";
   field("custom").value = spec.window;
   field("overwrite").checked = spec.overwrite;
+  field("split_enabled").checked = !!spec.split_enabled;
+  for (const name of splitFields) field(name).value = spec[name] ?? field(name).defaultValue;
   setRoi(spec.roi);
   showFields();
   drawRows();
@@ -512,9 +523,35 @@ const projectOptions = {
     drawRows();
   }
 };
+function showSplitPlan(plan, count, limit) {
+  const {sections, blends} = plan;
+  if (!sections) {
+    $("splitSummary").textContent = "Full shot · " + count + " frames fit in one section.";
+    return;
+  }
+  const length = blends[0][1] - blends[0][0] + 1;
+  const prefix = limit !== selected.spec.split_frames ? "Recovery · Max " + limit + " · " : "";
+  $("splitSummary").textContent = prefix + sections.length + " sections · " + blends.length
+    + (blends.length === 1 ? " join" : " joins") + " · " + length + "-frame blend";
+  $("splitPlan").hidden = $("splitRisk").hidden = false;
+  const nodes = ["#", "Section", "View blend"].map(v => label("small", v));
+  const range = ([a,b]) => a + "–" + b;
+  sections.forEach((section, i) => {
+    nodes.push(label("small", i + 1), label("small", range(section)));
+    if (!i) return nodes.push(label("small", "—"));
+    const blend = blends[i - 1], button = label("button", range(blend));
+    button.type = "button";
+    button.title = "View the center of this blend";
+    button.onclick = () => viewer.seek(Math.floor((blend[0] + blend[1]) / 2));
+    nodes.push(button);
+  });
+  $("splitRanges").replaceChildren(...nodes);
+}
 async function workload() {
   const id = ++planId;
   const info = $("workload");
+  $("splitPlan").hidden = $("splitRisk").hidden = true;
+  $("splitSummary").textContent = "";
   if (!selected) {
     info.textContent = "New shots will use these settings.";
     return;
@@ -526,9 +563,14 @@ async function workload() {
     return;
   }
   try {
-    const w = await api("workload", {count, window:s.window, hold:s.frame_hold, overlap:s.overlap_percent});
+    const limit = (!pending(selected) && selected.job?.split_limit) || s.split_frames;
+    const w = await api("workload", {count, first_frame:s.first_frame, window:s.window,
+      hold:s.frame_hold, overlap:s.overlap_percent, split_enabled:s.split_enabled,
+      split_frames:limit, split_overlap:s.split_overlap});
     if (id !== planId) return;
-    info.textContent = count + " frames · " + w.held + " held · Padding +" + (w.padded-w.held)
+    if (s.split_enabled) showSplitPlan(w, count, limit);
+    info.textContent = count + " frames · " + w.held + (w.sections ? " held incl. overlap" : " held")
+      + " · Padding +" + (w.padded-w.held)
       + "\n" + w.windows + " windows · " + w.frames_per_step + " frames/step";
   } catch (error) { if (id === planId) info.textContent = error.message; }
 }
@@ -672,15 +714,15 @@ function showActivity() {
 setInterval(() => { if (observed) showActivity(); }, 1000);
 function drawRows() {
   showActivity();
-  const list = $("rows"), running = rows.filter(active), pending = ready();
+  const list = $("rows"), running = rows.filter(active), pendingCount = ready().length;
   $("total").textContent = rows.length;
   const failures = rows.filter(row => row.job?.status === "failed");
   showFailure(failures);
   const summary = rows.length ? rows.filter(complete).length + " of " + rows.length
     + " completed · " + failures.length + " failed" : "";
   if ($("summary").textContent !== summary) $("summary").textContent = summary;
-  $("start").disabled = busy || !pending.length;
-  $("start").querySelector("span").textContent = "Run Queue" + (pending.length ? " · " + pending.length : "");
+  $("start").disabled = busy || !pendingCount;
+  $("start").querySelector("span").textContent = "Run Queue" + (pendingCount ? " · " + pendingCount : "");
   $("stop").hidden = !running.length;
   $("more").hidden = !rows.length;
   $("root").disabled = $("loadProject").disabled = busy || importBusy || running.length > 0;
@@ -702,10 +744,12 @@ function drawRows() {
       if (event.detail) $("screen").focus({preventScroll:true});
     };
     const name = label("span", s.name || "Shot " + (i+1), "shotName");
-    const range = label("span", s.first_frame + " – " + s.last_frame, "range");
+    const planned = s.split_enabled && s.last_frame - s.first_frame + 1 > s.split_frames;
+    const range = label("span", s.first_frame + " – " + s.last_frame
+      + (planned && (pending(row) || job?.status === "queued") ? " · Split" : ""), "range");
     const space = label("span", s.color_space, "shotColor");
     const state = label("span", statusText(row), "status " + (job?.status || ""));
-    if (job?.overnight && job.status !== "queued") {
+    if ((job?.overnight || job?.split) && job.status !== "queued") {
       state.classList.add("overnightJob");
       if (job.split) state.prepend("Split · ");
       const verifying = job.verified || job.status !== "running" || /verifying/i.test(job.message);
@@ -756,11 +800,14 @@ function drawRows() {
     const message = ["cancelled","queued","cancelling"].includes(job.status)
       ? statusText(selected) : job.message + (path ? " · " + path : "");
     $("jobInfo").textContent = prefix + (job.error || (job.status === "running" ? "" : message));
-    $("jobInfo").hidden = !job.overnight && !$("jobInfo").textContent;
-    if (job.overnight) {
+    $("jobInfo").hidden = !job.overnight && !job.split && !$("jobInfo").textContent;
+    if (job.overnight || job.split) {
       const range = job.split ? "Split · Soft blend" : selected.single ? "Single frame" : "Full range";
-      const details = ["Overnight", verifiedText(selected), range,
-                       "Attempts " + job.attempts, "Stall timeout " + job.stall_minutes + " min"];
+      const details = [range, verifiedText(selected), (job.split ? "Submissions " : "Attempts ") + job.attempts];
+      if (job.overnight) {
+        details.unshift("Overnight");
+        details.push("Stall timeout " + job.stall_minutes + " min");
+      }
       $("jobInfo").prepend(label("small", details.join(" · "), "verified"));
     }
   }
@@ -849,6 +896,9 @@ async function submit(batch, action = "render", single = false) {
     return alertUser("Check the master shot’s Color Space and Manual ROI before submitting.");
   }
   const protect = action === "render" && !overnight.disabled && overnight.checked;
+  if ($("splitSettings").hidden && batch.some(row => row.spec.split_enabled)) {
+    return alertUser("Restart alpha-web.cmd to render with Split Long Shots.");
+  }
   if (protect && !stallMinutes.checkValidity()) {
     openPanel("shots");
     return stallMinutes.reportValidity();
@@ -912,7 +962,9 @@ async function poll() {
     const map = new Map(jobs.map(j => [j.id,j]));
     let refresh = false, finished = false;
     for (const row of submitted) {
+      const previousLimit = row.job.split_limit;
       row.job = map.get(row.job.id) || {...row.job, status:"failed", error:"Job not found."};
+      if (row === selected && row.job.split_limit !== previousLimit) workload();
       followMaster(row);
       if (!active(row)) {
         finished = true;
@@ -943,6 +995,7 @@ async function init() {
     field("window").append(new Option("Custom","custom"));
     field("window").value = "57";
     field("frame_hold").replaceChildren(...info.holds.map(v => new Option("×" + v, v)));
+    $("splitSettings").hidden = !info.split_supported;
     defaults = read();
     defaults.color_space = "auto";
     defaults.name = defaults.first_frame = defaults.last_frame = "";

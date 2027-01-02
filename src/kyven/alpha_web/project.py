@@ -20,8 +20,8 @@ _LOCK = threading.Lock()
 _STRINGS = {"source_pattern", "name", "color_space", "version", "ocio_config", "mask_pattern",
             "override", "crop_mode", "web_id"}
 _INTEGERS = {"first_frame", "last_frame", "long_edge", "frame_hold", "overlap_percent",
-             "context_padding", "window", "count", "missing"}
-_SPEC = _STRINGS | _INTEGERS | {"fps", "seed", "overwrite", "roi"}
+             "context_padding", "window", "count", "missing", "split_frames", "split_overlap"}
+_SPEC = _STRINGS | _INTEGERS | {"fps", "seed", "overwrite", "roi", "split_enabled"}
 
 
 class ProjectConflict(ValueError):
@@ -51,6 +51,7 @@ def _valid_item(item: dict) -> bool:
             or not all(isinstance(spec[k], str) for k in _STRINGS & spec.keys())
             or not all(type(spec[k]) is int for k in _INTEGERS & spec.keys())
             or type(spec.get("overwrite", False)) is not bool
+            or type(spec.get("split_enabled", False)) is not bool
             or type(spec.get("seed", 42)) not in (int, str)):
         return False
     fps, roi = spec.get("fps", 24), spec.get("roi")

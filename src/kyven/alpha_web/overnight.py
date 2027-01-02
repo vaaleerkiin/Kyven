@@ -1,4 +1,4 @@
-"""Whole-shot renders with an opt-in, last-resort recovery path for long shots."""
+"""Whole shots, planned sections and last-resort Overnight recovery."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from kyven.ltx_alpha.service import PATTERN
 
 from .monitor import RemoteUncertain, RetrySavedDecode, RetrySmaller, run_remote
 from .shots import Shot
+from .split import blend_range, split_sections
 from .verification import publish_chunks, verify_output
 
 
@@ -35,14 +36,14 @@ def join_plan(parts: list[tuple[int, Path, list[str]]]) -> tuple[dict, dict]:
     previous_end = parts[0][0] - 1
     for start, folder, hashes in parts:
         overlap = previous_end - start + 1
-        trim = overlap // 6
+        left, right = blend_range(start, overlap)
         for offset, digest in enumerate(hashes):
             frame = start + offset
-            if offset < trim:
+            if frame < left:
                 continue
             path = folder / (PATTERN % frame)
-            if offset < overlap - trim:
-                t = (offset - trim + 1) / (overlap - 2 * trim + 1)
+            if frame <= right:
+                t = (frame - left + 1) / (right - left + 2)
                 blends[frame] = (path, digest, t * t * (3 - 2 * t))
             else:
                 frames[frame] = (path, digest)
@@ -60,7 +61,7 @@ def _fingerprint(shot: Shot, token: CancellationToken) -> str:
 
 @dataclass
 class Overnight:
-    """JSON checkpoint for a single render. Never store server credentials."""
+    """Render state. Standalone Split keeps it in memory with the watchdog off."""
 
     stall_minutes: int
     attempts: int = 0
@@ -73,6 +74,7 @@ class Overnight:
     remote_id: str | None = None
     results: dict = field(default_factory=dict)
     decode_retry: str | None = None
+    split_limit: int = 0
 
     def run(self, shot: Shot, client: KyvenClient, token: CancellationToken,
             save: Callable[[], None]) -> dict:
@@ -87,7 +89,7 @@ class Overnight:
             self.fingerprint = _fingerprint(shot, token)
             save()
         else:
-            if not self.core and not self.remote_id and "whole" not in self.results:
+            if not self.core and not self.remote_id and {"whole", "combined"}.isdisjoint(self.results):
                 # Another application may have written this version during downtime.
                 shot.validate_paths(token, render=True)
             if _fingerprint(shot, token) != self.fingerprint:
@@ -97,7 +99,7 @@ class Overnight:
         first, last = request.first_frame, request.last_frame
         output = request.output_dir
 
-        if not self.core:
+        if not self.core and not self.split_limit:
             try:
                 result = self._submit("whole", shot.payload, client, token, save, .15, .66)
             except RetrySmaller as exc:
@@ -113,15 +115,27 @@ class Overnight:
                 self.verified = len(shot.frames)
                 return result
 
-        # A failed whole-shot attempt is the only way to enter recovery.
+        # A planned split skips the whole-shot attempt. Only Overnight may
+        # replace that plan after an OOM or a confirmed timeout cancellation.
         while "combined" not in self.results:
             try:
                 parts = self._parts(shot, client, token, save)
-            except RetrySmaller:
+            except RetrySmaller as exc:
                 token.raise_if_cancelled()
-                if self.core <= 48 or len(shot.frames) <= 96:
+                if self.split_limit:
+                    if not self.stall_minutes or self.split_limit != shot.spec["split_frames"]:
+                        raise
+                    shared = shot.spec["split_overlap"]
+                    smaller = max(32, 3 * shared, self.split_limit // 2)
+                    current = split_sections(first, last, request.frame_hold, self.split_limit, shared)
+                    if all(b - a + 1 <= smaller for a, b in current):
+                        raise
+                    self.split_limit = smaller
+                    self.reason = str(exc)
+                elif self.core <= 48 or len(shot.frames) <= 96:
                     raise
-                self.core = 48
+                else:
+                    self.core = 48
                 save()
                 continue
             if _fingerprint(shot, token) != self.fingerprint:
@@ -134,7 +148,7 @@ class Overnight:
             )
             save()
         result = self.results["combined"]
-        token.report_progress(.97, "Verifying the recovered EXR sequence")
+        token.report_progress(.97, "Verifying the combined EXR sequence")
         verify_output(output, first, last, size, result, token)
         self.verified = len(shot.frames)
         return {**self.prepared, **result, "split": True, "recovery_reason": self.reason}
@@ -142,7 +156,13 @@ class Overnight:
     def _parts(self, shot: Shot, client: KyvenClient, token: CancellationToken,
                save: Callable[[], None]) -> list[tuple[int, Path, list[str]]]:
         request = shot.request
-        plan = sections(request.first_frame, request.last_frame, self.core)
+        if self.split_limit:
+            plan = split_sections(request.first_frame, request.last_frame, request.frame_hold,
+                                  self.split_limit, shot.spec["split_overlap"])
+            base, span = .15, .78
+        else:
+            plan = sections(request.first_frame, request.last_frame, self.core)
+            base, span = .81, .12
         parts = []
         for i, (start, end) in enumerate(plan):
             token.raise_if_cancelled()
@@ -155,9 +175,10 @@ class Overnight:
                 payload.pop("mask_pattern", None)
                 payload.update(crop_mode="manual", roi=self.prepared["processing_roi"],
                                context_padding=0)
-            label = f"Recovery {i+1}/{len(plan)} · frames {start}–{end}"
-            result = self._submit(key, payload, client, token, save, .81 + .12 * i / len(plan),
-                                  .12 / len(plan), label)
+            mode = "Recovery" if self.reason else "Split"
+            label = f"{mode} {i+1}/{len(plan)} · frames {start}–{end}"
+            result = self._submit(key, payload, client, token, save, base + span * i / len(plan),
+                                  span / len(plan), label)
             token.report_progress(.81 + .12 * i / len(plan), f"{label} · verifying EXRs")
             hashes = verify_output(folder, start, end, tuple(self.prepared["source_size"]),
                                    result, token)
@@ -194,7 +215,7 @@ class Overnight:
             except (ValueError, KyvenError) as exc:
                 self.remote_id = None
                 self.submitting = False
-                if not isinstance(exc, RetrySavedDecode) or self.decode_retry == key:
+                if not self.stall_minutes or not isinstance(exc, RetrySavedDecode) or self.decode_retry == key:
                     raise
                 # Only this exact range and payload can reuse the saved latent. Journal
                 # the retry so a restart during its second OOM still goes to smaller parts.

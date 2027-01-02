@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
+from itertools import pairwise
 
 import numpy as np
 import pytest
 from PIL import Image
+from test_alpha_web_journal import _finish
 
 from kyven.alpha_web.monitor import RemoteUncertain, RetrySmaller
 from kyven.alpha_web.overnight import Overnight, sections
+from kyven.alpha_web.queue import BatchQueue
 from kyven.alpha_web.shots import Shot
+from kyven.alpha_web.split import split_sections
 from kyven.cancellation import CancellationToken
 from kyven.errors import ErrorCode, KyvenError
 from kyven.hashing import file_sha256
@@ -99,6 +103,97 @@ def test_whole_shot_success_is_reverified_without_resubmitting(tmp_path):
     with pytest.raises(ValueError, match="alpha.1007.exr"):
         restored.run(shot, client, CancellationToken(), lambda: None)
     assert client.requests == [shot.request]
+
+
+@pytest.mark.parametrize("overnight", [False, True])
+def test_planned_split_starts_with_parts_and_blends_matching_frames(tmp_path, overnight):
+    spec = dict(_shot(tmp_path, 120).spec, split_enabled=True, split_frames=80,
+                split_overlap=24, frame_hold=3)
+    client = FakeClient(0, 1)
+    journal = tmp_path / "night.json"
+    queue = BatchQueue(client, journal)
+    try:
+        queued, = queue.submit([spec], overnight=overnight, stall_minutes=7)
+        assert queued["split"] and queued["overnight"] is overnight
+        assert queued["stall_minutes"] == (7 if overnight else 0)
+        job, = _finish(queue)
+    finally:
+        queue.close()
+    assert journal.exists() is overnight
+    assert job["status"] == "succeeded", job["error"]
+    assert job["verified"] == job["result"]["output_count"] == 120
+    assert [(r.first_frame, r.last_frame) for r in client.requests] == [(1001, 1072), (1049, 1120)]
+    assert all(r.roi == (1, 0, 10, 7) and r.frame_hold == 3 and r.window == 97
+               and r.overlap_percent == 25 and r.seed == 123 for r in client.requests)
+    output = Shot.parse(spec).request.output_dir
+    weights = []
+    for frame in range(1049, 1073):
+        matte = read_exr(output / f"alpha.{frame}.exr")[1]["A"]
+        assert matte[2, 2] == (frame % 256) / 256
+        weights.append(matte[1, 1])
+    assert weights[:4] == [0] * 4 and weights[-4:] == [1] * 4
+    assert np.all(np.diff(weights[3:-3]) > 0)
+
+
+def test_planned_split_only_over_limit_and_validated_before_queueing(tmp_path):
+    spec = dict(_shot(tmp_path, 32).spec, split_enabled=True, split_frames=32, split_overlap=8)
+    client = FakeClient(.25)
+    queue = BatchQueue(client)
+    try:
+        with pytest.raises(ValueError, match="overlap"):
+            queue.submit([spec, dict(spec, name="bad", split_overlap=32)])
+        assert not queue.list()
+        queue.submit([spec], overnight=False)
+        assert _finish(queue)[0]["status"] == "succeeded"
+        assert client.requests == [Shot.parse(spec).request]
+    finally:
+        queue.close()
+
+
+def test_planned_split_resumes_at_same_section_then_retries_smaller_only_with_overnight(tmp_path):
+    shot = Shot.parse(dict(_shot(tmp_path, 128).spec, split_enabled=True, split_frames=80,
+                           split_overlap=12))
+    client = FakeClient(0, OOM, .25, .25, .25, .25, .25)
+    saved = Overnight(stall_minutes=5, split_limit=80)
+
+    def interrupt():
+        if saved.remote_id == "2":
+            raise RuntimeError("interrupted")
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        saved.run(shot, client, CancellationToken(), interrupt)
+    resumed = Overnight(**json.loads(json.dumps(asdict(saved))))
+    result = resumed.run(shot, client, CancellationToken(), lambda: None)
+    assert result["split"] and resumed.verified == 128 and resumed.split_limit == 40
+    assert len(client.requests) == 7
+    assert all(r.last_frame - r.first_frame < 40 for r in client.requests[2:])
+    assert all(a.last_frame - b.first_frame + 1 == 12 for a, b in pairwise(client.requests[2:]))
+    manual = Shot.parse(dict(shot.spec, version="v002"))
+    client = FakeClient(OOM)
+    with pytest.raises(RetrySmaller):
+        Overnight(stall_minutes=0, split_limit=80).run(manual, client, CancellationToken(), lambda: None)
+    assert len(client.requests) == 1
+
+
+def test_overnight_does_not_repeat_same_planned_sections_when_overlap_limits_recovery(tmp_path):
+    shot = Shot.parse(dict(_shot(tmp_path, 67).spec, split_enabled=True, split_frames=65,
+                           split_overlap=21))
+    client = FakeClient(OOM)
+    with pytest.raises(RetrySmaller):
+        Overnight(stall_minutes=5, split_limit=65).run(shot, client, CancellationToken(), lambda: None)
+    assert len(client.requests) == 1
+
+
+@pytest.mark.parametrize("hold", [1, 2, 3, 4, 8])
+def test_planned_ranges_respect_cap_and_exact_overlap_even_with_uneven_tails(hold):
+    for limit, shared in ((32, 8), (65, 21), (200, 40), (208, 40)):
+        for length in (limit + 1, 2 * limit - shared, 2 * limit - shared + 1, 693, 700, 100_000):
+            ranges = split_sections(-7, length - 8, hold, limit, shared)
+            assert ranges[0][0] == -7 and ranges[-1][-1] == length - 8
+            assert len(ranges) == 1 + (length - shared - 1) // (limit - shared)
+            assert all(shared < b - a + 1 <= limit for a, b in ranges)
+            assert all(b - c + 1 == shared for (_, b), (c, _) in pairwise(ranges))
+            assert all(b < c for (_, b), (c, _) in zip(ranges, ranges[2:]))
 
 
 def test_saved_samples_get_one_identical_request_before_splitting(tmp_path):

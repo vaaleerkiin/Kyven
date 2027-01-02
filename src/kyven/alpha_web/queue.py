@@ -18,6 +18,7 @@ from kyven.errors import ErrorCode, KyvenError
 from .monitor import RemoteUncertain
 from .overnight import Overnight
 from .shots import Shot
+from .split import split_limit
 
 ACTIVE = {"queued", "running", "cancelling"}
 
@@ -80,8 +81,11 @@ class Entry:
         if self.status in {"running", "cancelling"}:
             data.update(self.token.timing())
         if self.checkpoint:
-            data.update(overnight=True, stall_minutes=self.checkpoint["stall_minutes"],
-                        split=bool(self.checkpoint["core"]), verified=self.checkpoint["verified"],
+            minutes = self.checkpoint["stall_minutes"]
+            limit = self.checkpoint.get("split_limit", 0)
+            data.update(overnight=bool(minutes), stall_minutes=minutes,
+                        split=bool(limit or self.checkpoint["core"]), split_limit=limit,
+                        verified=self.checkpoint["verified"],
                         attempts=self.checkpoint["attempts"])
         return data
 
@@ -104,7 +108,7 @@ class BatchQueue:
             return
         entries = []
         for job in self._entries.values():
-            if job.checkpoint:
+            if job.checkpoint and job.checkpoint["stall_minutes"]:
                 entries.append({**job.snapshot(True), "checkpoint": job.checkpoint,
                                 "uncertain": job.uncertain})
         if entries:
@@ -144,9 +148,11 @@ class BatchQueue:
                 or not 1 <= stall_minutes <= 1440)):
             raise ValueError("Overnight renders need a queue file and a timeout of 1–1440 minutes.")
         new = [Entry(Shot.parse(spec), action) for spec in specs]
-        if overnight:
+        if action == "render":
             for job in new:
-                job.checkpoint = asdict(Overnight(stall_minutes))
+                limit = split_limit(job.shot.spec, len(job.shot.frames))
+                if overnight or limit:
+                    job.checkpoint = asdict(Overnight(stall_minutes if overnight else 0, split_limit=limit))
         with self._lock:
             active = [job for job in self._entries.values() if job.status in ACTIVE or job.uncertain]
             # Reserve an entire version including its input cache for one job.
@@ -219,7 +225,7 @@ class BatchQueue:
             token = job.token
             token.report_progress(.005, "Checking input files and output folder")
             if job.checkpoint:
-                self._overnight(job)
+                self._run_checked(job)
                 return
             with token.cache_io():
                 job.shot.validate_paths(token, render=job.action == "render")
@@ -245,13 +251,14 @@ class BatchQueue:
                 if job.checkpoint:
                     self._save()
 
-    def _overnight(self, job: Entry) -> None:
+    def _run_checked(self, job: Entry) -> None:
         state = Overnight(**job.checkpoint)
 
         def save() -> None:
             with self._lock:
                 job.checkpoint = asdict(state)
-                self._save()
+                if state.stall_minutes:
+                    self._save()
 
         try:
             with job.token.cache_io():
@@ -259,7 +266,8 @@ class BatchQueue:
         finally:
             with self._lock:
                 job.checkpoint = asdict(state)
-        job.token.report_progress(1, "Recovered alpha verified" if state.core else "Alpha verified")
+        message = "Recovered alpha verified" if state.reason else "Alpha verified"
+        job.token.report_progress(1, message)
         with self._lock:
             job.result, job.status = info, "succeeded"
             self._save()
